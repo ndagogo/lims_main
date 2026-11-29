@@ -45,7 +45,11 @@
             <td>{% for item in invoice.items.all %}{{ item.description }}{% if not forloop.last %}, {% endif %}{% empty %}No tests{% endfor %}</td>
             <td>₦{{ invoice.balance|floatformat:2 }}</td>
             <td>
-              {{ invoice.get_status_display }}
+              {% if invoice.status == 'PAID' %}<span class="badge badge-soft">Paid</span>
+              {% elif invoice.status == 'UNPAID' %}<span class="badge badge-danger-soft">Unpaid</span>
+              {% elif invoice.status == 'PART_PAID' %}<span class="badge badge-warn">Part paid</span>
+              {% elif invoice.status == 'CANCELLED' %}<span class="badge text-bg-light border">Cancelled</span>
+              {% else %}<span class="badge text-bg-light border">{{ invoice.get_status_display }}</span>{% endif %}
               {% if invoice.discount_amount %}<div class="small muted">Discount ₦{{ invoice.discount_amount|floatformat:2 }}</div>{% endif %}
             </td>
             <td><a class="btn btn-sm btn-primary" href="?q={{ due_query|urlencode }}&due={{ invoice.pk }}">Select</a></td>
@@ -224,7 +228,13 @@
             <td>{{ invoice.visit.visit_id }}</td>
             <td>{{ invoice.visit.patient.first_name }} {{ invoice.visit.patient.last_name }}</td>
             <td>₦{{ invoice.total|floatformat:2 }}</td>
-            <td>{{ invoice.status }}</td>
+            <td>
+              {% if invoice.status == 'PAID' %}<span class="badge badge-soft">Paid</span>
+              {% elif invoice.status == 'UNPAID' %}<span class="badge badge-danger-soft">Unpaid</span>
+              {% elif invoice.status == 'PART_PAID' %}<span class="badge badge-warn">Part paid</span>
+              {% elif invoice.status == 'CANCELLED' %}<span class="badge text-bg-light border">Cancelled</span>
+              {% else %}<span class="badge text-bg-light border">{{ invoice.get_status_display }}</span>{% endif %}
+            </td>
             <td>
               {% if can_cancel_invoice and invoice.status != 'CANCELLED' and invoice.status != 'PAID' %}
                 <form method="post" class="d-flex gap-2">
@@ -262,7 +272,11 @@
             <td>{{ payment.invoice.invoice_number }}</td>
             <td>{{ payment.method }}</td>
             <td>₦{{ payment.amount|floatformat:2 }}</td>
-            <td>{{ payment.status }}</td>
+            <td>
+              {% if payment.status == 'CONFIRMED' %}<span class="badge badge-soft">Confirmed</span>
+              {% elif payment.status == 'REVERSED' %}<span class="badge badge-danger-soft">Reversed</span>
+              {% else %}<span class="badge text-bg-light border">{{ payment.get_status_display }}</span>{% endif %}
+            </td>
             {% if can_reverse_payment %}
             <td>
               {% if payment.status == 'CONFIRMED' %}
