@@ -22,10 +22,15 @@ def password_reset_request(request):
 def password_reset_confirm(request, uidb64, token):
     error = None
     if request.method == 'POST':
-        user, error = reset_password_with_token(uidb64, token, request.POST.get('password'))
-        if user:
-            messages.success(request, 'Password updated. You can sign in now.')
-            return redirect('login')
+        password = request.POST.get('password') or ''
+        confirm = request.POST.get('password_confirm') or ''
+        if password != confirm:
+            error = 'The two passwords do not match.'
+        else:
+            user, error = reset_password_with_token(uidb64, token, password)
+            if user:
+                messages.success(request, 'Password updated. You can sign in now.')
+                return redirect('login')
     return render(request, 'core/password_reset_confirm.html', {'error': error, 'uidb64': uidb64, 'token': token})
 
 
