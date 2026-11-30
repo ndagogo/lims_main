@@ -353,6 +353,32 @@ class RadiologyWorkflowTests(TestCase):
         self.assertIn(self.visit.visit_id, text)
         self.assertIn('X-ray', text)
 
+    def test_pdf_markup_does_not_print_nbsp_entities(self):
+        from radiology.reports import _markup, build_radiology_report_pdf
+
+        self.assertNotIn('&nbsp;', _markup('Normal findings&nbsp;'))
+        self.assertNotIn('&nbsp;', _markup('<p>Normal routine prep with full bladder.&nbsp;</p>'))
+        self.assertIn('Normal findings', _markup('Normal findings&nbsp;'))
+
+        self.exam.status = 'ACQUIRED'
+        self.exam.save(update_fields=['status'])
+        report = RadiologyReport.objects.create(
+            exam=self.exam, author=self.user, status='FINAL',
+            findings='<p><strong>TECHNIQUE:</strong> Normal routine prep with full bladder.&nbsp;</p>'
+                     '<p><strong>FINDINGS:</strong> Liver unremarkable.</p>',
+            impression='Normal findings&nbsp;',
+        )
+        marked_technique = _markup(
+            'Normal routine prep with full bladder.&nbsp;</p>'
+        )
+        self.assertEqual(marked_technique, 'Normal routine prep with full bladder.')
+        text = build_radiology_report_pdf(report).decode('latin-1', errors='ignore')
+        self.assertNotIn('&nbsp;', text)
+        self.assertNotIn('&amp;nbsp', text)
+        self.assertIn('full bladder', text)
+        self.assertIn('Liver unremarkable', text)
+        self.assertNotIn('</p>', text)
+
     def test_rich_template_builder_update_and_variant(self):
         import json
         from django.test import Client

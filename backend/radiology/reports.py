@@ -593,15 +593,26 @@ def _image_readable(path):
 
 
 def _looks_like_html(text):
-    return bool(re.search(r'<[a-zA-Z][^>]*>', text or ''))
+    # Include closing tags so leftovers like "</p>" after section splits are stripped.
+    return bool(re.search(r'</?[a-zA-Z][^>]*>', text or ''))
+
+
+def _decode_entities(text):
+    """Expand HTML entities so &nbsp; never prints literally in the PDF."""
+    raw = text or ''
+    for _ in range(3):
+        next_raw = unescape(raw)
+        if next_raw == raw:
+            break
+        raw = next_raw
+    return raw.replace('\xa0', ' ').replace('\u00a0', ' ')
 
 
 def _markup(text):
     """Turn stored rich text into the small HTML subset ReportLab paragraphs accept."""
-    raw = text or ''
+    raw = _decode_entities(text or '')
     if not _looks_like_html(raw):
         return escape(raw).replace('\n', '<br/>')
-    raw = unescape(raw)
     raw = re.sub(r'(?i)<br\s*/?>', '\n', raw)
     raw = re.sub(r'(?i)</p>\s*', '\n\n', raw)
     raw = re.sub(r'(?i)</div>\s*', '\n', raw)
