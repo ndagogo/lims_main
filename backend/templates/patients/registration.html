@@ -43,19 +43,32 @@
     <div class="col-md-3"><label class="form-label">First name</label><input name="first_name" id="field-first-name" class="form-control" required maxlength="100"></div>
     <div class="col-md-3"><label class="form-label">Last name</label><input name="last_name" id="field-last-name" class="form-control" required maxlength="100"></div>
     <div class="col-md-4"><label class="form-label">Other names</label><input name="other_names" id="field-other-names" class="form-control" maxlength="100"></div>
-    <div class="col-md-4"><label class="form-label">Gender</label><select name="sex" id="field-sex" class="form-select">{% for value, label in sexes %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
-    <div class="col-md-4"><label class="form-label">Date of birth</label><input name="date_of_birth" id="field-dob" type="date" class="form-control dob-input"></div>
+    <div class="col-md-2"><label class="form-label">Gender</label><select name="sex" id="field-sex" class="form-select">{% for value, label in sexes %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="form-label">Date of birth</label><input name="date_of_birth" id="field-dob" type="date" class="form-control dob-input"></div>
+    <div class="col-md-2">
+      <label class="form-label">Age (years)</label>
+      <input id="field-age" class="form-control age-input" type="number" min="0" max="150" step="1" inputmode="numeric" placeholder="If DOB unknown">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Age from date of birth</label>
+      <div class="row g-2">
+        <div class="col-4">
+          <input class="form-control age-years" readonly tabindex="-1" aria-label="Years">
+          <div class="form-text">Years</div>
+        </div>
+        <div class="col-4">
+          <input class="form-control age-months" readonly tabindex="-1" aria-label="Months">
+          <div class="form-text">Months</div>
+        </div>
+        <div class="col-4">
+          <input class="form-control age-days" readonly tabindex="-1" aria-label="Days">
+          <div class="form-text">Days</div>
+        </div>
+      </div>
+    </div>
     <div class="col-md-4"><label class="form-label">Guardian name</label><input name="guardian_name" class="form-control" maxlength="120" placeholder="Required if under 18"></div>
     <div class="col-md-4"><label class="form-label">Guardian relationship</label><select name="guardian_relationship" class="form-select"><option value="">—</option><option>Parent</option><option>Mother</option><option>Father</option><option>Guardian</option><option>Other</option></select></div>
     <div class="col-md-4"><label class="form-label">Guardian mobile</label><input name="guardian_phone" class="form-control phone-10" maxlength="10" pattern="[0-9]{10}" placeholder="Required if under 18"></div>
-    <div class="col-md-4">
-      <label class="form-label">Age from date of birth</label>
-      <div class="row g-2">
-        <div class="col-4"><input class="form-control age-years" placeholder="Years" readonly tabindex="-1"></div>
-        <div class="col-4"><input class="form-control age-months" placeholder="Months" readonly tabindex="-1"></div>
-        <div class="col-4"><input class="form-control age-days" placeholder="Days" readonly tabindex="-1"></div>
-      </div>
-    </div>
     <div class="col-md-3">
       <label class="form-label">Alternate mobile</label>
       <input name="alt_phone" id="field-alt-phone" class="form-control phone-10" type="tel" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="Optional 10 digits">
@@ -337,7 +350,14 @@ function syncRegistration(form) {
   const years = form.querySelector('.age-years');
   const months = form.querySelector('.age-months');
   const days = form.querySelector('.age-days');
-  if (!dob.value) { years.value = ''; months.value = ''; days.value = ''; return; }
+  const ageInput = form.querySelector('.age-input');
+  if (!dob.value) {
+    years.value = '';
+    months.value = '';
+    days.value = '';
+    if (ageInput && document.activeElement !== ageInput) ageInput.value = '';
+    return;
+  }
   const born = new Date(dob.value + 'T00:00:00');
   const today = new Date();
   let year = today.getFullYear() - born.getFullYear();
@@ -348,6 +368,22 @@ function syncRegistration(form) {
   years.value = String(Math.max(year, 0));
   months.value = String(Math.max(month, 0));
   days.value = String(Math.max(day, 0));
+  if (ageInput && document.activeElement !== ageInput) {
+    ageInput.value = years.value;
+  }
+}
+
+function applyEstimatedAgeToDob(form) {
+  const ageInput = form.querySelector('.age-input');
+  const dob = form.querySelector('.dob-input');
+  if (!ageInput || !dob) return;
+  const raw = String(ageInput.value || '').trim();
+  if (!raw) return;
+  const age = Number.parseInt(raw, 10);
+  if (!Number.isFinite(age) || age < 0 || age > 150) return;
+  const year = new Date().getFullYear() - age;
+  const stamp = String(year).padStart(4, '0') + '-01-01';
+  dob.value = stamp;
 }
 
 function digitsOnly(value) {
@@ -389,7 +425,7 @@ function clearReturningPatient(keepPhone) {
   const phone = keepPhone ? document.getElementById('field-phone').value : '';
   setField('existing-patient', '');
   setField('field-uhid', '');
-  ['field-title','field-first-name','field-last-name','field-other-names','field-sex','field-dob',
+  ['field-title','field-first-name','field-last-name','field-other-names','field-sex','field-dob','field-age',
    'field-alt-phone','field-email','field-address','field-city','field-state','field-race',
    'field-health-card','field-passport'].forEach((id) => setField(id, ''));
   if (!keepPhone) setField('field-phone', '');
@@ -427,10 +463,16 @@ async function lookupPhone(phone) {
 }
 
 const form = document.getElementById('registration-form');
-form.addEventListener('change', () => syncRegistration(form));
+form.addEventListener('change', (event) => {
+  if (event.target.classList.contains('age-input')) applyEstimatedAgeToDob(form);
+  syncRegistration(form);
+});
 form.addEventListener('input', (event) => {
   if (event.target.classList.contains('phone-10')) {
     event.target.value = digitsOnly(event.target.value).slice(0, 10);
+  }
+  if (event.target.classList.contains('age-input')) {
+    applyEstimatedAgeToDob(form);
   }
   if (event.target.id === 'field-phone') {
     const phone = event.target.value;
