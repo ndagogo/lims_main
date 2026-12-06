@@ -26,7 +26,9 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
     )
     import io
 
-    from core.report_format import format_snapshot, status_watermark_text
+    from core.report_format import (
+        format_snapshot, resolve_authenticator_for_report, signature_media_path, status_watermark_text,
+    )
 
     snap = dict(report.configuration_snapshot or {})
     if not snap.get('format'):
@@ -36,7 +38,10 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
         fmt['watermark_text'] = watermark_text
     else:
         fmt['watermark_text'] = status_watermark_text(report.status, report.centre)
-    auth = snap.get('authenticator') or {}
+    auth = resolve_authenticator_for_report(
+        snap.get('authenticator') or {},
+        getattr(report, 'finalized_by', None),
+    )
     patient = report.exam.order.visit.patient
     visit = report.exam.order.visit
     centre = report.centre
@@ -179,10 +184,10 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
         if auth.get('name'):
             sign_bits.append(Spacer(1, 2))
             sign_bits.append(Paragraph(escape(auth['name']), sign_name))
-        sig_path = auth.get('signature_path') or ''
-        if sig_path and _image_readable(os.path.join(settings.MEDIA_ROOT, sig_path)):
+        abs_sig = signature_media_path(auth.get('signature_path') or '')
+        if abs_sig and _image_readable(abs_sig):
             sig_img = Image(
-                os.path.join(settings.MEDIA_ROOT, sig_path),
+                abs_sig,
                 width=42 * mm, height=18 * mm, kind='proportional',
             )
             sig_img.hAlign = 'LEFT'

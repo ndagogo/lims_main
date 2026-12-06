@@ -7,20 +7,63 @@
   <div class="col-xl-4">
     <div class="card p-4">
       <h2 class="h5">Create template</h2>
-      <form method="post" class="row g-2">
+      <p class="small muted mb-3">System sends look up keys as <code>{event}-{channel}</code> (example: <code>registration-success-sms</code>). Prefer editing an existing seeded row when the event already exists.</p>
+      <form method="post" class="row g-2" id="create-template-form">
         {% csrf_token %}<input type="hidden" name="action" value="create">
-        <div class="col-12"><label class="form-label">Key</label><input name="key" class="form-control" required placeholder="registration-success"></div>
-        <div class="col-12"><label class="form-label">Name</label><input name="name" class="form-control" required></div>
-        <div class="col-12"><label class="form-label">Channel</label><select name="channel" class="form-select">{% for v,l in channels %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
-        <div class="col-12"><label class="form-label">Subject</label><input name="subject_template" class="form-control"></div>
+        <div class="col-12">
+          <label class="form-label">Event</label>
+          <select id="create-event" class="form-select">
+            <option value="">Custom event…</option>
+            {% for event in event_keys %}
+            <option value="{{ event }}">{{ event }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12">
+          <label class="form-label">Channel</label>
+          <select name="channel" id="create-channel" class="form-select">
+            {% for v,l in channels %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-12">
+          <label class="form-label">Key</label>
+          <input name="key" id="create-key" class="form-control" required placeholder="registration-success-sms" autocomplete="off">
+          <div class="form-text">Must end with <code>-sms</code>, <code>-email</code>, or <code>-whatsapp</code>.</div>
+        </div>
+        <div class="col-12"><label class="form-label">Name</label><input name="name" id="create-name" class="form-control" required></div>
+        <div class="col-12"><label class="form-label">Subject</label><input name="subject_template" class="form-control" placeholder="Used for email"></div>
         <div class="col-12"><label class="form-label">Body</label><textarea name="body_template" class="form-control" rows="4" required></textarea></div>
         <div class="col-12"><button class="btn btn-primary" type="submit">Create</button></div>
       </form>
     </div>
   </div>
   <div class="col-xl-8">
+    <form method="get" class="row g-2 align-items-end mb-3">
+      <div class="col-md-5">
+        <label class="form-label">Search</label>
+        <input class="form-control" name="q" value="{{ query }}" placeholder="Key, name, subject, or body">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Channel</label>
+        <select name="channel" class="form-select">
+          <option value="">All channels</option>
+          {% for v,l in channels %}<option value="{{ v }}" {% if channel == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label">Per page</label>
+        <select name="per" class="form-select">
+          {% for size in page_sizes %}<option value="{{ size }}" {% if size == directory.paginator.per_page %}selected{% endif %}>{{ size }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2"><button class="btn btn-outline-dark w-100" type="submit">Filter</button></div>
+    </form>
+    <p class="small muted mb-3">
+      Showing {{ filtered_total }} of {{ template_total }} template{{ template_total|pluralize }}.
+      {% if query or channel %}Clear filters to see everything.{% endif %}
+    </p>
     {% for row in directory %}
-    <div class="card p-3 mb-3">
+    <div class="card p-3 mb-3" id="template-{{ row.key }}">
       <form method="post" class="row g-2">
         {% csrf_token %}<input type="hidden" name="action" value="update"><input type="hidden" name="template" value="{{ row.pk }}">
         <div class="col-md-4"><label class="form-label">Key</label><input class="form-control" value="{{ row.key }}" readonly></div>
@@ -32,8 +75,52 @@
         <div class="col-md-6 text-md-end"><button class="btn btn-sm btn-outline-dark" type="submit">Save</button></div>
       </form>
     </div>
-    {% empty %}<div class="card p-4 muted">No templates yet.</div>{% endfor %}
+    {% empty %}
+    <div class="card p-4 muted">
+      {% if query or channel %}No templates match this search.{% else %}No templates yet. Run <code>seed_notification_templates</code> or create one.{% endif %}
+    </div>
+    {% endfor %}
     {% include "includes/pagination.html" with page=directory %}
   </div>
 </div>
+<script>
+(function () {
+  const eventSelect = document.getElementById('create-event');
+  const channelSelect = document.getElementById('create-channel');
+  const keyInput = document.getElementById('create-key');
+  const nameInput = document.getElementById('create-name');
+  if (!eventSelect || !channelSelect || !keyInput) return;
+
+  function syncKeyFromEvent() {
+    const eventKey = eventSelect.value;
+    const channel = (channelSelect.value || 'SMS').toLowerCase();
+    if (!eventKey) return;
+    keyInput.value = eventKey + '-' + channel;
+    if (nameInput && !nameInput.value.trim()) {
+      nameInput.value = eventKey.replace(/-/g, ' ') + ' (' + channelSelect.value + ')';
+    }
+  }
+
+  function syncKeyChannelSuffix() {
+    const channel = (channelSelect.value || 'SMS').toLowerCase();
+    const suffixes = ['-sms', '-email', '-whatsapp'];
+    let base = (keyInput.value || '').trim().toLowerCase();
+    if (!base) {
+      syncKeyFromEvent();
+      return;
+    }
+    for (const suffix of suffixes) {
+      if (base.endsWith(suffix)) {
+        base = base.slice(0, -suffix.length);
+        break;
+      }
+    }
+    if (eventSelect.value) base = eventSelect.value;
+    if (base) keyInput.value = base + '-' + channel;
+  }
+
+  eventSelect.addEventListener('change', syncKeyFromEvent);
+  channelSelect.addEventListener('change', syncKeyChannelSuffix);
+})();
+</script>
 {% endblock %}

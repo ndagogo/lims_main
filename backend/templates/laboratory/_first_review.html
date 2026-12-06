@@ -1,0 +1,363 @@
+<style>
+  .fr-shell { display: grid; grid-template-columns: minmax(300px, 36%) 1fr; gap: .7rem; align-items: start; }
+  .fr-card { background: #fff; border: 1px solid #d7e3ea; border-radius: 6px; overflow: hidden; }
+  .fr-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .45rem .65rem; border-bottom: 1px solid #e6eef2; background: #f7fafc; }
+  .fr-topbar h1 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+  .fr-filters { display: grid; grid-template-columns: 78px 1fr 78px 1fr; gap: .3rem .4rem; align-items: center; padding: .6rem .7rem .35rem; }
+  .fr-filters label { margin: 0; font-size: .7rem; color: #5c6b76; }
+  .fr-filters .form-control, .fr-filters .form-select { font-size: .76rem; padding: .12rem .35rem; height: 27px; }
+  .fr-chips { display: flex; gap: .3rem; flex-wrap: wrap; padding: 0 .7rem .5rem; align-items: center; }
+  .fr-chips a { font-size: .7rem; border: 1px solid #c5d4de; border-radius: 4px; padding: .08rem .4rem; text-decoration: none; color: #245066; background: #f4f8fb; }
+  .fr-chips a.is-on { background: #1f6f8b; color: #fff; border-color: #1f6f8b; }
+  .fr-chips .fr-stat { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; margin-left: .25rem; }
+  .fr-scroll { max-height: 260px; overflow: auto; }
+  .fr-tests { width: 100%; border-collapse: collapse; font-size: .74rem; }
+  .fr-tests th { background: #eef5f8; text-align: left; font-weight: 650; padding: .3rem .35rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; position: sticky; top: 0; }
+  .fr-tests td { padding: .28rem .35rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
+  .fr-tests tr.is-selected { background: #e7f3f8; }
+  .fr-tests a { color: inherit; text-decoration: none; }
+  .fr-holds { border-top: 1px solid #e6eef2; padding: .45rem .7rem .55rem; }
+  .fr-holds h2 { font-size: .78rem; margin: 0 0 .3rem; }
+  .fr-foot { display: grid; grid-template-columns: 100px 1fr; gap: .3rem .45rem; align-items: center; padding: .55rem .7rem .7rem; border-top: 1px solid #e6eef2; }
+  .fr-foot label { margin: 0; font-size: .7rem; color: #5c6b76; }
+  .fr-banner { background: #d9ecf6; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .12rem .7rem; padding: .5rem .7rem; font-size: .76rem; }
+  .fr-banner b { font-weight: 650; }
+  .fr-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; padding: .4rem .55rem; border-bottom: 1px solid #e6eef2; align-items: center; }
+  .fr-toolbar .btn-first { background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 650; }
+  .fr-toolbar .btn-first:hover { background: #15803d; border-color: #15803d; color: #fff; }
+  .fr-grid-wrap { overflow: auto; max-height: 58vh; }
+  .fr-grid { width: 100%; border-collapse: collapse; font-size: .74rem; min-width: 980px; }
+  .fr-grid th { background: #f3f7f9; text-align: left; font-weight: 650; padding: .3rem .35rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+  .fr-grid td { padding: .24rem .3rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
+  .fr-grid .form-control, .fr-grid .form-select { font-size: .72rem; padding: .1rem .28rem; height: 25px; }
+  .fr-section { background: #e7f2fb; font-weight: 650; color: #1d4e89; }
+  .fr-abnormal { color: #b42318; font-weight: 700; }
+  .fr-alarm { color: #b42318; font-weight: 650; }
+  .fr-badge { display: inline-block; font-size: .65rem; font-weight: 700; padding: .05rem .3rem; border-radius: 3px; }
+  .fr-badge-sub { background: #dbeafe; color: #1e40af; }
+  .fr-badge-draft { background: #fef3c7; color: #92400e; }
+  .fr-badge-hold { background: #fee2e2; color: #991b1b; }
+  .fr-empty { padding: 1.5rem; color: #64748b; }
+  @media (max-width: 1100px) {
+    .fr-shell { grid-template-columns: 1fr; }
+    .fr-banner { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+
+<div class="fr-topbar mb-2">
+  <h1>First Review</h1>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <a class="btn btn-sm btn-outline-secondary" href="{{ review_clear_href }}">Clear</a>
+    <span class="small text-muted">Validate submitted results. Author cannot first-review their own entry.</span>
+  </div>
+</div>
+
+<div class="fr-shell">
+  <section class="fr-card">
+    <form method="get" class="fr-filters">
+      <input type="hidden" name="stage" value="review">
+      <input type="hidden" name="rlist" value="{{ review_filters.rlist }}">
+      {% if review_filters.rstat %}<input type="hidden" name="rstat" value="1">{% endif %}
+      {% if review_work %}<input type="hidden" name="rsel" value="{{ review_work.focus.pk }}">{% endif %}
+      <label>From Dt</label>
+      <input class="form-control" type="date" name="rfrom" value="{{ review_filters.rfrom }}">
+      <label>To Dt</label>
+      <input class="form-control" type="date" name="rto" value="{{ review_filters.rto }}">
+      <label>VIS#</label>
+      <input class="form-control" name="rvid" value="{{ review_filters.rvid }}">
+      <label>Sample ID</label>
+      <input class="form-control" name="rsid" value="{{ review_filters.rsid }}">
+      <label>Srv Group</label>
+      <select class="form-select" name="rgroup">
+        <option value="">All</option>
+        {% for group in review_groups %}
+        <option value="{{ group.pk }}" {% if review_filters.rgroup == group.pk|stringformat:"s" %}selected{% endif %}>{{ group.name }}</option>
+        {% endfor %}
+      </select>
+      <label>Test Name</label>
+      <input class="form-control" name="rtest" value="{{ review_filters.rtest }}">
+      <label>Client Type</label>
+      <select class="form-select" name="rchannel">
+        <option value="">All</option>
+        {% for value, label in review_channels %}
+        <option value="{{ value }}" {% if review_filters.rchannel == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <label>Collected By</label>
+      <input class="form-control" name="rcollector" value="{{ review_filters.rcollector }}" placeholder="Staff / name">
+      <label>Location</label>
+      <select class="form-select" name="rloc">
+        <option value="">All</option>
+        {% for centre in review_centres %}
+        <option value="{{ centre.pk }}" {% if review_filters.rloc == centre.pk|stringformat:"s" %}selected{% endif %}>{{ centre.code }}</option>
+        {% endfor %}
+      </select>
+      <div></div>
+      <button class="btn btn-sm btn-outline-primary" type="submit">Search</button>
+    </form>
+
+    <div class="fr-chips">
+      <a class="{% if review_filters.rlist == 'queue' %}is-on{% endif %}" href="?stage=review&amp;rlist=queue{% if review_filters.rstat %}&amp;rstat=1{% endif %}">Queue</a>
+      <a class="{% if review_filters.rlist == 'submitted' %}is-on{% endif %}" href="?stage=review&amp;rlist=submitted{% if review_filters.rstat %}&amp;rstat=1{% endif %}">Submitted</a>
+      <a class="{% if review_filters.rlist == 'draft' %}is-on{% endif %}" href="?stage=review&amp;rlist=draft{% if review_filters.rstat %}&amp;rstat=1{% endif %}">Drafts</a>
+      <a class="{% if review_filters.rlist == 'holds' %}is-on{% endif %}" href="?stage=review&amp;rlist=holds{% if review_filters.rstat %}&amp;rstat=1{% endif %}">Holds</a>
+      <a class="{% if review_filters.rlist == 'skipped' %}is-on{% endif %}" href="?stage=review&amp;rlist=skipped{% if review_filters.rstat %}&amp;rstat=1{% endif %}">Skipped</a>
+      <label class="fr-stat"><input type="checkbox" {% if review_filters.rstat %}checked{% endif %} onchange="window.location='?stage=review&rlist={{ review_filters.rlist }}&rstat='+(this.checked?'1':'0')"> STAT</label>
+    </div>
+
+    <form method="post" id="fr-desk-form">
+      {% csrf_token %}
+      <input type="hidden" name="stage" value="review">
+      <input type="hidden" name="note" id="fr-note-field" value="">
+      <input type="hidden" name="rlist" value="{{ review_filters.rlist }}">
+      {% if review_filters.rstat %}<input type="hidden" name="rstat" value="1">{% endif %}
+      {% if review_work %}<input type="hidden" name="result" value="{{ review_work.focus.pk }}"><input type="hidden" name="rsel" value="{{ review_work.focus.pk }}">{% endif %}
+      <div class="fr-scroll">
+        <table class="fr-tests">
+          <thead>
+            <tr>
+              <th></th>
+              <th>VIS#</th>
+              <th>Sample ID</th>
+              <th>Test Name</th>
+              <th>TAT</th>
+              <th>Status</th>
+              <th>Visit Date</th>
+              <th>Dept</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in review_results %}
+            <tr class="{% if review_work and review_work.focus.pk == row.pk %}is-selected{% endif %}">
+              <td>
+                <input type="checkbox" name="result_ids" value="{{ row.pk }}" {% if review_work and review_work.focus.pk == row.pk %}checked{% endif %} aria-label="Select {{ row.sample.sample_id }}">
+              </td>
+              <td class="font-monospace"><a href="?stage=review&amp;rsel={{ row.pk }}&amp;{{ review_filter_qs }}">{{ row.sample.order.visit.visit_id }}</a></td>
+              <td class="font-monospace"><a href="?stage=review&amp;rsel={{ row.pk }}&amp;{{ review_filter_qs }}">{{ row.sample.sample_id }}</a></td>
+              <td>
+                <a href="?stage=review&amp;rsel={{ row.pk }}&amp;{{ review_filter_qs }}">{{ row.sample.order.test.name }}</a>
+                {% if row.has_critical %}<span class="fr-badge fr-badge-hold">CRIT</span>{% elif row.has_abnormal %}<span class="fr-badge fr-badge-draft">ABN</span>{% endif %}
+              </td>
+              <td>{{ row.tat_label }}</td>
+              <td>
+                {% if row.on_hold %}<span class="fr-badge fr-badge-hold">Hold</span>
+                {% elif row.status == 'SUBMITTED' %}<span class="fr-badge fr-badge-sub">Submitted</span>
+                {% else %}<span class="fr-badge fr-badge-draft">Draft</span>{% endif %}
+              </td>
+              <td>{% if row.sample.order.visit.created_at %}{{ row.sample.order.visit.created_at|date:"d-M-Y" }}{% else %}—{% endif %}</td>
+              <td>{{ row.sample.order.test.service_group.name|default:row.sample.order.test.department|default:"—" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="8" class="text-muted">No results in this First Review list.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "includes/pagination.html" with page=review_results %}
+
+      <div class="fr-holds">
+        <h2>Pending Holds: {{ review_hold_count }}</h2>
+        {% if review_holds %}
+        <div class="table-responsive">
+          <table class="fr-tests mb-0">
+            <thead><tr><th>Sample</th><th>Test</th><th>Held by</th><th>Note</th><th></th></tr></thead>
+            <tbody>
+              {% for hold in review_holds %}
+              <tr>
+                <td class="font-monospace"><a href="?stage=review&amp;rlist=holds&amp;rsel={{ hold.pk }}">{{ hold.sample.sample_id }}</a></td>
+                <td>{{ hold.sample.order.test.name }}</td>
+                <td>{{ hold.held_by.get_username|default:"—" }}</td>
+                <td class="small">{{ hold.hold_note|default:"—" }}</td>
+                <td>
+                  <form method="post" class="d-inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="clear_hold">
+                    <input type="hidden" name="stage" value="review">
+                    <input type="hidden" name="result" value="{{ hold.pk }}">
+                    <button class="btn btn-sm btn-outline-dark" type="submit">Clear</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="small text-muted mb-0">No Record(s) Found</p>
+        {% endif %}
+      </div>
+
+      {% if review_work %}
+      <div class="fr-foot">
+        <label>Comments</label>
+        <input class="form-control form-control-sm" name="narrative" form="fr-notes-form" value="{{ review_work.narrative }}">
+        <label>Remarks</label>
+        <input class="form-control form-control-sm" name="remarks" form="fr-notes-form" value="{{ review_work.remarks }}">
+        <label>Critical Info Dt</label>
+        <input class="form-control form-control-sm" readonly value="{% if review_work.critical_at %}{{ review_work.critical_at|date:'d-M-Y H:i' }}{% else %}—{% endif %}">
+        <label>Help / entered by</label>
+        <input class="form-control form-control-sm" readonly value="{{ review_work.focus.entered_by.get_username|default:'—' }} · {{ review_work.focus.get_status_display }}">
+      </div>
+      {% endif %}
+    </form>
+    {% if review_work %}
+    <form method="post" id="fr-notes-form" class="px-3 pb-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_review_notes">
+      <input type="hidden" name="stage" value="review">
+      <input type="hidden" name="result" value="{{ review_work.focus.pk }}">
+      <button class="btn btn-sm btn-outline-secondary" type="submit">Save comments / remarks</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="fr-card">
+    {% if review_work %}
+    <div class="fr-toolbar">
+      <span class="small text-muted me-auto ps-1">Focus: {{ review_work.focus.sample.sample_id }} · {{ review_work.focus.sample.order.test.name }}</span>
+      <button class="btn btn-sm btn-outline-secondary" type="submit" form="fr-desk-form" name="action" value="skip_review" onclick="return frConfirmNote('Optional skip note', false)">Skip</button>
+      {% if review_work.focus.on_hold %}
+      <button class="btn btn-sm btn-outline-warning" type="submit" form="fr-desk-form" name="action" value="clear_hold">Clear hold</button>
+      {% else %}
+      <button class="btn btn-sm btn-outline-warning" type="submit" form="fr-desk-form" name="action" value="hold_review" onclick="return frConfirmNote('Hold reason (optional)', false)">On Hold</button>
+      {% endif %}
+      {% if review_work.focus.status == 'DRAFT' and not review_work.focus.on_hold %}
+      <button class="btn btn-sm btn-outline-dark" type="submit" form="fr-desk-form" name="action" value="submit_review">Submit for review</button>
+      {% endif %}
+      {% if review_work.focus.status == 'SUBMITTED' and not review_work.focus.on_hold %}
+      <button class="btn btn-sm btn-outline-danger" type="submit" form="fr-desk-form" name="action" value="reject_review" onclick="return frConfirmNote('Rejection reason (required)', true)">Reject</button>
+      <button class="btn btn-sm btn-first" type="submit" form="fr-desk-form" name="action" value="first_review" onclick="return frConfirmNote('Approval note (optional)', false)">First Review</button>
+      {% endif %}
+    </div>
+
+    <div class="fr-banner">
+      <div><b>UHID</b> : {{ review_work.patient.uhid }}</div>
+      <div><b>Name</b> : {% if review_work.patient.title %}{{ review_work.patient.title }} {% endif %}{{ review_work.patient.name }}</div>
+      <div><b>Gender / Age</b> : {{ review_work.patient.sex }}{% if review_work.patient.age %} / {{ review_work.patient.age }}{% endif %}</div>
+      <div><b>VIS#</b> : {{ review_work.patient.visit_id }}</div>
+      <div><b>Mobile#</b> : {{ review_work.patient.mobile|default:"—" }}</div>
+      <div><b>Visit Date</b> : {{ review_work.patient.visit_date|date:"d-M-Y" }}</div>
+      <div><b>Client Name</b> : {{ review_work.patient.client|default:"—" }}</div>
+      <div><b>Ref. Dr</b> : {{ review_work.patient.doctor|default:"—" }}</div>
+      <div><b>Ward Name</b> : {{ review_work.patient.ward|default:"—" }}</div>
+      <div><b>Channel</b> : {{ review_work.patient.channel|default:"—" }}</div>
+      <div><b>Reg. centre</b> : {{ review_work.patient.centre }}</div>
+      <div><b>Sample</b> : {{ review_work.focus.sample.sample_id }}</div>
+    </div>
+
+    <div class="fr-grid-wrap">
+      <table class="fr-grid">
+        <thead>
+          <tr>
+            <th>Parameter Name</th>
+            <th>Parameter Value</th>
+            <th>Units</th>
+            <th>Normal Value</th>
+            <th>Method</th>
+            <th>Param Note</th>
+            <th>L/H/N</th>
+            <th>Alarm</th>
+            <th>Is Show Report</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for panel in review_work.panels %}
+          <tr class="fr-section">
+            <td colspan="9">
+              Test Name : {{ panel.sample.order.test.name }}
+              <span class="small fw-normal text-muted ms-2">{{ panel.sample.sample_id }} · {{ panel.result.get_status_display }}{% if panel.result.on_hold %} · On hold{% endif %}</span>
+            </td>
+          </tr>
+          {% for field in panel.fields %}
+            {% if field.widget == 'section' %}
+            <tr class="fr-section"><td colspan="9">{{ field.section_label|default:field.parameter.name }}</td></tr>
+            {% else %}
+            <tr>
+              <td>{{ field.parameter.name }}{% if field.is_required %} *{% endif %}</td>
+              <td>
+                {% if panel.editable %}
+                  {% if field.widget == 'calculated' %}
+                  <input class="form-control {% if field.is_abnormal %}fr-abnormal{% endif %}" form="fr-entry-{{ panel.result.pk }}" value="{% if field.saved_value %}{{ field.saved_value }}{% else %}Calculated{% endif %}" readonly>
+                  {% elif field.widget == 'select' %}
+                  <select class="form-select {% if field.is_abnormal %}fr-abnormal{% endif %}" form="fr-entry-{{ panel.result.pk }}" name="param-{{ field.parameter.pk }}">
+                    <option value="">—</option>
+                    {% for choice in field.choices %}<option value="{{ choice }}" {% if field.saved_value == choice %}selected{% endif %}>{{ choice }}</option>{% endfor %}
+                  </select>
+                  {% elif field.widget == 'textarea' %}
+                  <textarea class="form-control {% if field.is_abnormal %}fr-abnormal{% endif %}" form="fr-entry-{{ panel.result.pk }}" name="param-{{ field.parameter.pk }}" rows="2">{{ field.saved_value }}</textarea>
+                  {% else %}
+                  <input class="form-control {% if field.is_abnormal %}fr-abnormal{% endif %}" form="fr-entry-{{ panel.result.pk }}" name="param-{{ field.parameter.pk }}" value="{{ field.saved_value }}">
+                  {% endif %}
+                {% else %}
+                  <span class="{% if field.is_abnormal %}fr-abnormal{% endif %}">{{ field.saved_value|default:"—" }}</span>
+                {% endif %}
+              </td>
+              <td>{{ field.unit }}</td>
+              <td>{% if field.show_reference_range %}{{ field.reference_text }}{% endif %}</td>
+              <td>{{ field.parameter.method_name }}</td>
+              <td>
+                {% if panel.editable %}
+                <input class="form-control" form="fr-entry-{{ panel.result.pk }}" name="comment-{{ field.parameter.pk }}" value="{{ field.saved_comment }}">
+                {% else %}{{ field.saved_comment|default:"—" }}{% endif %}
+              </td>
+              <td>
+                {% if panel.editable %}
+                <select class="form-select" form="fr-entry-{{ panel.result.pk }}" name="flag-{{ field.parameter.pk }}">
+                  {% for value, label in review_flags %}
+                  <option value="{{ value }}" {% if field.saved_flag == value %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+                {% else %}
+                <span class="{% if field.is_abnormal %}fr-abnormal{% endif %}">{% if field.saved_flag == 'HIGH' or field.saved_flag == 'CRITICAL_HIGH' %}High{% elif field.saved_flag == 'LOW' or field.saved_flag == 'CRITICAL_LOW' %}Low{% elif field.saved_flag == 'NORMAL' %}N{% else %}{{ field.saved_flag|default:"—" }}{% endif %}</span>
+                {% endif %}
+              </td>
+              <td class="{% if field.alarm %}fr-alarm{% endif %}">{% if field.alarm %}Critical{% else %}—{% endif %}</td>
+              <td>{% if field.saved_show %}Yes{% else %}No{% endif %}</td>
+            </tr>
+            {% endif %}
+          {% empty %}
+            <tr><td colspan="9" class="text-muted">No parameters configured for this test.</td></tr>
+          {% endfor %}
+          {% if panel.editable %}
+          <tr>
+            <td colspan="9" class="text-end py-2">
+              <form method="post" id="fr-entry-{{ panel.result.pk }}" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="enter_result">
+                <input type="hidden" name="stage" value="review">
+                <input type="hidden" name="sample" value="{{ panel.sample.pk }}">
+                <input type="hidden" name="rsel" value="{{ review_work.focus.pk }}">
+                {% if panel.template %}<input type="hidden" name="template" value="{{ panel.template.pk }}">{% endif %}
+                <input type="hidden" name="narrative" value="{{ panel.result.narrative }}">
+                <input type="hidden" name="remarks" value="{{ panel.result.remarks }}">
+                <input type="hidden" name="instrument_name" value="{{ panel.result.instrument_name }}">
+                <button class="btn btn-sm btn-outline-primary" type="submit">Save draft corrections</button>
+              </form>
+            </td>
+          </tr>
+          {% endif %}
+          {% empty %}
+          <tr><td colspan="9" class="text-muted">No review panels for this visit.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="fr-empty">Select a draft or submitted result from the services list to review parameters, place holds, skip, or complete First Review.</div>
+    {% endif %}
+  </section>
+</div>
+
+<script>
+function frConfirmNote(promptText, required) {
+  var note = window.prompt(promptText, '');
+  if (note === null) return false;
+  note = (note || '').trim();
+  if (required && !note) {
+    window.alert('A note is required.');
+    return false;
+  }
+  document.getElementById('fr-note-field').value = note;
+  return true;
+}
+</script>

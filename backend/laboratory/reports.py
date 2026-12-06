@@ -12,9 +12,14 @@ def build_result_pdf(result, *, letterhead=True):
 
     sample = result.sample
     patient = sample.order.visit.patient
+    from core.report_format import resolve_authenticator_for_report, signature_media_path
+
     snap = result.configuration_snapshot or {}
     fmt = snap.get('format') or {}
-    auth = snap.get('authenticator') or {}
+    auth = resolve_authenticator_for_report(
+        snap.get('authenticator') or {},
+        getattr(result, 'authenticated_by', None),
+    )
     margin = max(12, int(fmt.get('margin_mm') or 18)) * 2.834
     font = fmt.get('font_family') or 'Helvetica'
     size = int(fmt.get('body_font_size') or 10)
@@ -105,26 +110,39 @@ def build_result_pdf(result, *, letterhead=True):
         pdf.setFont(bold, 11)
         pdf.drawString(margin, y, 'AMENDED — this copy is not the current released report.')
         y -= 18
-    pdf.setFont(font, size)
+
     from referrals.services import report_referring_name
     referred = report_referring_name(sample.order.visit)
-    lines = [
-        f'Patient: {patient.first_name} {patient.last_name}    UHID: {patient.uhid}',
-        f'Visit: {sample.order.visit.visit_id}    Sample: {sample.sample_id}',
-        f'Test: {sample.order.test.name}    Status: {result.status}    Version: {result.version}',
+    age = _patient_age_label(patient)
+    sex = patient.get_sex_display() if getattr(patient, 'sex', None) else ''
+    specimen = sample.specimen_type or sample.order.test.specimen or ''
+    # Two-column patient grid (matches catalog preview).
+    pdf.setStrokeColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
+    pdf.setLineWidth(0.7)
+    pdf.line(margin, y + 4, width - margin, y + 4)
+    y -= 12
+    pdf.setFont(font, max(8, size - 1))
+    left_col = [
+        f'Name: {patient.first_name} {patient.last_name}'.strip(),
+        f'UHID: {patient.uhid or "—"}',
+        f'Sample type: {specimen or "—"}',
+        f'Sample ID: {sample.sample_id}',
     ]
-    if referred:
-        lines.append(f'Referred by: {referred}')
-    for line in lines:
-        pdf.drawString(margin, y, line[:110])
-        y -= 14
-    y -= 8
+    right_col = [
+        f'Age / Gender: {age or "—"}{" / " + sex if sex else ""}',
+        f'Visit: {sample.order.visit.visit_id}',
+        f'Ref. doctor: {referred or "—"}',
+        f'Status: {result.get_status_display() if hasattr(result, "get_status_display") else result.status}',
+    ]
+    mid = width / 2
+    for left, right in zip(left_col, right_col):
+        pdf.drawString(margin, y, left[:52])
+        pdf.drawString(mid, y, right[:52])
+        y -= 12
+    pdf.line(margin, y + 4, width - margin, y + 4)
+    y -= 14
+
     tpl = snap.get('template') if isinstance(snap.get('template'), dict) else {}
-    if tpl:
-        pdf.setFont(font, 8)
-        label = tpl.get('format_code') or tpl.get('name') or ''
-        pdf.drawString(margin, y, f"Format: {label} v{tpl.get('version', '')}".strip()[:110])
-        y -= 14
     if tpl.get('report_header'):
         pdf.setFont(f'{font}-Oblique' if font == 'Helvetica' else font, max(8, size - 1))
         for chunk in _wrap(tpl['report_header'], 95):
@@ -135,28 +153,39 @@ def build_result_pdf(result, *, letterhead=True):
             y -= 12
         y -= 4
     captions = (
-        tpl.get('column_caption_1') or 'Test',
-        tpl.get('column_caption_2') or 'Result',
-        tpl.get('column_caption_3') or 'Units',
-        tpl.get('column_caption_4') or 'Biological Reference Interval',
+        tpl.get('column_caption_1') or 'TEST DESCRIPTION',
+        tpl.get('column_caption_2') or 'RESULT',
+        tpl.get('column_caption_3') or 'UNITS',
+        tpl.get('column_caption_4') or 'BIOLOGICAL REFERENCE INTERVAL',
     )
-    report_title = (tpl.get('report_title') or '').strip()
+    report_title = (tpl.get('report_title') or sample.order.test.name or '').strip()
+    accent = _hex_rgb(fmt.get('accent_color') or '#0f766e')
     if report_title:
+        pdf.setFillColorRGB(*accent)
         pdf.setFont(bold, size + 1)
-        pdf.drawString(margin, y, report_title[:90])
-        y -= 16
-    pdf.setFont(bold, max(8, size - 1))
-    value_x = margin + 190
-    unit_x = margin + 300
-    range_x = margin + 360
-    pdf.drawString(margin, y, captions[0][:24])
-    pdf.drawString(value_x, y, captions[1][:16])
+        pdf.drawString(margin, y, report_title.upper()[:90])
+        pdf.setFillColorRGB(0, 0, 0)
+        y -= 14
+    # Column geometry aligned like the HTML preview table.
+    usable = width - (2 * margin)
+    name_w = usable * 0.38
+    value_x = margin + name_w
+    unit_x = margin + usable * 0.55
+    range_x = margin + usable * 0.68
+    pdf.setFont(bold, max(7, size - 2))
+    pdf.setFillColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
+    pdf.drawString(margin, y, captions[0][:34])
+    pdf.drawString(value_x, y, captions[1][:14])
     pdf.drawString(unit_x, y, captions[2][:12])
-    pdf.drawString(range_x, y, captions[3][:28])
-    y -= 8
+    pdf.drawString(range_x, y, captions[3][:36])
+    pdf.setFillColorRGB(0, 0, 0)
+    y -= 6
+    pdf.setStrokeColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
+    pdf.setLineWidth(1.1)
     pdf.line(margin, y, width - margin, y)
-    y -= 16
+    y -= 14
     pdf.setFont(font, size)
+    last_section = None
     for row_snap, row in _ordered_result_rows(result, snap):
         if row_snap.get('include_in_report') is False:
             continue
@@ -167,14 +196,22 @@ def build_result_pdf(result, *, letterhead=True):
             y = height - margin
             pdf.setFont(font, size)
         subtitle = (row_snap.get('section_label') or '').strip()
-        if subtitle:
+        if subtitle and subtitle != last_section:
+            pdf.setFillColorRGB(*accent)
             pdf.setFont(bold, size)
-            pdf.drawString(margin, y, subtitle[:80])
-            y -= 14
+            pdf.drawString(margin, y, subtitle.upper()[:80])
+            pdf.setFillColorRGB(0, 0, 0)
+            y -= 13
+            last_section = subtitle
             pdf.setFont(font, size)
         name = row_snap.get('name') or (row.parameter.name if row else '')
+        # Avoid repeating the section title as a blank parameter row.
+        if subtitle and name and name.strip().lower() == subtitle.strip().lower() and not (
+            (row.value if row else row_snap.get('value')) or ''
+        ).strip():
+            continue
         value = (row.value if row else row_snap.get('value')) or ''
-        flag = (row.flag if row else row_snap.get('flag')) or ''
+        flag = ((row.flag if row else row_snap.get('flag')) or '').upper()
         unit = row_snap.get('unit') or (row.parameter.unit if row else '')
         range_text = ''
         if row_snap.get('show_reference_range', True):
@@ -182,26 +219,43 @@ def build_result_pdf(result, *, letterhead=True):
         name_font = bold if row_snap.get('parameter_in_bold') else font
         name_size = size + (1 if row_snap.get('text_size') == 'BIG' else -1 if row_snap.get('text_size') == 'SMALL' else 0)
         pdf.setFont(name_font, max(8, name_size))
-        pdf.drawString(margin, y, name[:28])
+        pdf.drawString(margin, y, name[:42])
+        abnormal = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
+        pdf.setFont(bold if abnormal else font, size)
+        if abnormal:
+            pdf.setFillColorRGB(0.71, 0.14, 0.09)
+        shown = value[:18]
+        if flag in ('LOW', 'CRITICAL_LOW'):
+            shown = f'{shown} L'.strip()
+        elif flag in ('HIGH', 'CRITICAL_HIGH'):
+            shown = f'{shown} H'.strip()
+        pdf.drawString(value_x, y, shown[:20])
+        pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont(font, size)
-        shown = value[:16] + (f' {flag}' if flag else '')
-        pdf.drawString(value_x, y, shown[:18])
-        pdf.drawString(unit_x, y, (unit or '')[:12])
-        pdf.drawString(range_x, y, range_text[:28])
-        y -= 12
+        pdf.drawString(unit_x, y, (unit or '')[:14])
+        pdf.drawString(range_x, y, range_text[:34])
+        y -= 11
         method = (row_snap.get('method_name') or '').strip()
         if not method and row is not None:
             method = (getattr(row.parameter, 'method_name', '') or '').strip()
         if method:
+            pdf.setFillColorRGB(0.42, 0.38, 0.34)
             pdf.setFont(font, max(7, size - 2))
-            pdf.drawString(margin, y, f'Method : {method}'[:48])
-            y -= 11
+            pdf.drawString(margin, y, f'Method : {method}'[:70])
+            pdf.setFillColorRGB(0, 0, 0)
+            y -= 10
             pdf.setFont(font, size)
         else:
             y -= 2
+        pdf.setStrokeColorRGB(0.93, 0.91, 0.87)
+        pdf.setLineWidth(0.4)
+        pdf.line(margin, y + 6, width - margin, y + 6)
     interpretation = (tpl.get('interpretation') or '').strip()
     if interpretation:
-        y -= 8
+        y -= 10
+        pdf.setFont(bold, max(8, size - 1))
+        pdf.drawString(margin, y, 'Interpretation')
+        y -= 12
         pdf.setFont(font, max(8, size - 1))
         for chunk in _wrap(interpretation, 95):
             if y < margin + 72:
@@ -211,6 +265,9 @@ def build_result_pdf(result, *, letterhead=True):
             y -= 12
     if result.narrative:
         y -= 10
+        pdf.setFont(bold, max(8, size - 1))
+        pdf.drawString(margin, y, 'Comments')
+        y -= 12
         pdf.setFont(f'{font}-Oblique' if font == 'Helvetica' else font, size)
         for chunk in _wrap(result.narrative, 90):
             if y < margin + 72:
@@ -219,41 +276,44 @@ def build_result_pdf(result, *, letterhead=True):
             pdf.drawString(margin, y, chunk)
             y -= 13
 
-    if result.status in ('AUTHENTICATED', 'RELEASED', 'AMENDED'):
-        if not auth and getattr(result, 'authenticated_by_id', None):
-            from core.report_format import signature_snapshot
-            auth = signature_snapshot(result.authenticated_by)
-    if auth and result.status in ('AUTHENTICATED', 'RELEASED', 'AMENDED'):
-        if y < margin + 110:
+    if auth and result.status in ('AUTHENTICATED', 'RELEASED', 'AMENDED') and fmt.get('show_authenticator_signature', True):
+        if y < margin + 120:
             pdf.showPage()
             y = height - margin
-        y -= 14
+        y -= 18
+        sig_box_w = 180
+        sig_x = width - margin - sig_box_w
         pdf.setFont(font, max(8, size - 1))
-        pdf.drawString(margin, y, fmt.get('signature_label') or 'Authenticated by')
+        pdf.drawCentredString(sig_x + sig_box_w / 2, y, fmt.get('signature_label') or 'Authenticated by')
         y -= 8
-        sig_path = auth.get('signature_path') or ''
-        if sig_path:
-            abs_sig = os.path.join(settings.MEDIA_ROOT, sig_path)
-            if os.path.isfile(abs_sig):
-                try:
-                    pdf.drawImage(ImageReader(abs_sig), margin, y - 48, width=140, height=48, preserveAspectRatio=True, mask='auto')
-                    y -= 52
-                except Exception:
-                    y -= 4
+        abs_sig = signature_media_path(auth.get('signature_path') or '')
+        if abs_sig and os.path.isfile(abs_sig):
+            try:
+                pdf.drawImage(
+                    ImageReader(abs_sig), sig_x + 20, y - 48,
+                    width=140, height=48, preserveAspectRatio=True, mask='auto',
+                )
+                y -= 52
+            except Exception:
+                y -= 4
+        pdf.setStrokeColorRGB(0.11, 0.14, 0.19)
+        pdf.setLineWidth(0.8)
+        pdf.line(sig_x, y, sig_x + sig_box_w, y)
+        y -= 12
         pdf.setFont(bold, size)
-        pdf.drawString(margin, y, auth.get('name') or '')
+        pdf.drawCentredString(sig_x + sig_box_w / 2, y, auth.get('name') or '')
         y -= 12
         if auth.get('title'):
             pdf.setFont(font, max(8, size - 1))
-            pdf.drawString(margin, y, auth['title'])
-            y -= 12
+            pdf.drawCentredString(sig_x + sig_box_w / 2, y, auth['title'])
+            y -= 11
         if auth.get('qualifications'):
             pdf.setFont(font, max(8, size - 1))
-            pdf.drawString(margin, y, auth['qualifications'][:90])
-            y -= 12
+            pdf.drawCentredString(sig_x + sig_box_w / 2, y, auth['qualifications'][:60])
+            y -= 11
         if auth.get('license_number'):
             pdf.setFont(font, max(8, size - 1))
-            pdf.drawString(margin, y, f"Reg. No: {auth['license_number']}"[:90])
+            pdf.drawCentredString(sig_x + sig_box_w / 2, y, f"Reg. No: {auth['license_number']}"[:60])
 
     if letterhead:
         footer = (fmt.get('footer_text') or '').strip() or 'Released copies are the copies authorised for clinical use. Analyzer import never releases a result.'
@@ -368,3 +428,18 @@ def _wrap(text, size):
             line = trial
     if line:
         yield line
+
+
+def _patient_age_label(patient):
+    dob = getattr(patient, 'date_of_birth', None)
+    if not dob:
+        return ''
+    from django.utils import timezone
+    today = timezone.localdate()
+    years = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    if years < 1:
+        months = (today.year - dob.year) * 12 + today.month - dob.month
+        if today.day < dob.day:
+            months -= 1
+        return f'{max(months, 0)} Month(s)'
+    return f'{years} Years'

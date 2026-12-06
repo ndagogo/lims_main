@@ -81,6 +81,13 @@
         </div>
         <div class="col-md-6"><label class="form-label">Timezone</label><input class="form-control" name="timezone" value="Africa/Lagos"></div>
         <div class="col-md-3"><label class="form-label">Sample digit</label><input class="form-control" name="sample_digit" maxlength="1"></div>
+        <div class="col-md-6">
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" name="allow_same_user_result_lifecycle" id="create-same-user-lifecycle">
+            <label class="form-check-label" for="create-same-user-lifecycle">Allow same-user result lifecycle (entry → review → authenticate → release)</label>
+          </div>
+          <div class="form-text">For small centres where one lab manager holds all privileges. Leave off to keep separation of duties.</div>
+        </div>
         <div class="col-md-3 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="is_active" id="create-centre-active" checked><label class="form-check-label" for="create-centre-active">Active</label></div></div>
         <div class="col-12"><button class="btn btn-primary" type="submit">Create centre</button></div>
       </form>
@@ -151,6 +158,13 @@
           </div>
           <div class="col-md-6"><label class="form-label">Timezone</label><input class="form-control" name="timezone" value="{{ selected.timezone }}"></div>
           <div class="col-md-3"><label class="form-label">Sample digit</label><input class="form-control" name="sample_digit" value="{% if selected.sample_code_config %}{{ selected.sample_code_config.numeric_code }}{% endif %}" maxlength="1"></div>
+          <div class="col-md-6">
+            <div class="form-check mb-2">
+              <input class="form-check-input" type="checkbox" name="allow_same_user_result_lifecycle" id="edit-same-user-lifecycle" {% if selected.allow_same_user_result_lifecycle %}checked{% endif %}>
+              <label class="form-check-label" for="edit-same-user-lifecycle">Allow same-user result lifecycle (entry → review → authenticate → release)</label>
+            </div>
+            <div class="form-text">For small centres where one lab manager holds all privileges. Leave off to keep separation of duties.</div>
+          </div>
           <div class="col-md-3 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="is_active" id="edit-centre-active" {% if selected.is_active %}checked{% endif %}><label class="form-check-label" for="edit-centre-active">Active</label></div></div>
           <div class="col-12"><button class="btn btn-outline-dark btn-sm" type="submit">Save centre</button></div>
         </form>

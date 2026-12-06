@@ -12,7 +12,9 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from billing.models import BillAmendment, Refund
-from communications.messaging import ALLOWED_TEMPLATE_VARIABLES, validate_template_text
+from communications.messaging import (
+    ALLOWED_TEMPLATE_VARIABLES, DEFAULT_BODIES, template_key, validate_template_text,
+)
 from communications.models import NotificationOutbox, NotificationTemplate
 from core.access import can_access_platform_controls
 from core.models import AuditEvent, Centre
@@ -34,7 +36,10 @@ from portals.models import PhysicianInvite
 from radiology.models import ImagingProcedure, PacsFailure
 from referrals.models import ReferralDoctor
 from workflows.models import WorkflowAssignment, WorkflowDefinition, WorkflowStep, WorkflowTransition
-from workflows.services import clone_workflow_version, preview_workflow, publish_workflow
+from workflows.services import (
+    COMPLIANCE_STEP_CODES, clone_workflow_version, preview_workflow, publish_workflow,
+    refresh_expected_tat, sync_linear_transitions, validate_workflow_definition,
+)
 
 
 def require_platform_controls(request):
@@ -391,10 +396,40 @@ def build_workflows_context(request):
     for name in WORKFLOW_ROLE_CHOICES:
         if name not in role_names:
             role_names.append(name)
+    checks = validate_workflow_definition(selected) if selected else []
+    step_tat_total = 0
+    ordered_steps = []
+    if selected:
+        ordered_steps = list(selected.steps.order_by('sort_order', 'code'))
+        for step in ordered_steps:
+            step.canvas_label = STEP_CANVAS_LABELS.get(step.code, step.name)
+            step.is_compliance = step.code in COMPLIANCE_STEP_CODES
+            step_tat_total += step.expected_tat_minutes or 0
+    coverage_tests = list(
+        Test.objects.filter(is_active=True).select_related('service_group').order_by('code')[:200]
+    )
+    coverage_procedures = list(
+        ImagingProcedure.objects.filter(is_active=True).order_by('code')[:200]
+    )
+    published_codes = {
+        row.code: row for row in WorkflowDefinition.objects.filter(status='PUBLISHED', is_active=True)
+    }
+    coverage_gaps = 0
+    for test in coverage_tests:
+        mapped = (test.default_workflow_code or '').strip()
+        if not mapped:
+            coverage_gaps += 1
+        test.coverage_workflow = mapped
+    for procedure in coverage_procedures:
+        mapped = (procedure.default_workflow_code or '').strip()
+        if not mapped:
+            coverage_gaps += 1
+        procedure.coverage_workflow = mapped
     return {
         'directory': paginate(request, rows, 'page'),
         'selected': selected,
         'selected_step': selected_step,
+        'ordered_steps': ordered_steps,
         'preview': preview,
         'show_preview': request.GET.get('preview') == '1' or bool(selected),
         'assignments': assignments,
@@ -418,6 +453,14 @@ def build_workflows_context(request):
         'lane': lane,
         'step_labels': STEP_CANVAS_LABELS,
         'lane_labels': LANE_LABELS,
+        'workflow_checks': checks,
+        'workflow_errors': sum(1 for row in checks if row['level'] == 'error'),
+        'step_tat_total': step_tat_total,
+        'coverage_tests': coverage_tests,
+        'coverage_procedures': coverage_procedures,
+        'coverage_gaps': coverage_gaps,
+        'published_codes': list(published_codes.keys()),
+        'compliance_codes': sorted(COMPLIANCE_STEP_CODES),
     }
 
 
@@ -471,8 +514,9 @@ def handle_workflows_post(request):
             except IntegrityError:
                 messages.error(request, 'That step code already exists on this workflow.')
                 return redirect(_wf_url(workflow.pk, q=q))
+            sync_linear_transitions(workflow)
             _audit(request, 'WORKFLOW_STEP_ADDED', step, {'workflow': workflow.code, 'step': code})
-            messages.success(request, f'Step {code} added.')
+            messages.success(request, f'Step {code} added. Path updated automatically.')
             return redirect(_wf_url(workflow.pk, q=q) + f'&step={step.pk}')
 
         if action == 'update_step':
@@ -485,6 +529,7 @@ def handle_workflows_post(request):
             for key, value in payload.items():
                 setattr(step, key, value)
             step.save()
+            sync_linear_transitions(step.workflow)
             _audit(request, 'WORKFLOW_STEP_UPDATED', step, {'step': step.code})
             messages.success(request, f'Step {step.code} updated.')
             return redirect(_wf_url(step.workflow_id, q=q) + f'&step={step.pk}')
@@ -492,11 +537,12 @@ def handle_workflows_post(request):
         if action == 'delete_step':
             step = get_object_or_404(WorkflowStep.objects.select_related('workflow'), pk=request.POST.get('step'))
             _require_draft(step.workflow)
-            workflow_id = step.workflow_id
+            workflow = step.workflow
             label = step.code
             step.delete()
-            messages.success(request, f'Step {label} removed.')
-            return redirect(_wf_url(workflow_id, q=q))
+            sync_linear_transitions(workflow)
+            messages.success(request, f'Step {label} removed. Path updated automatically.')
+            return redirect(_wf_url(workflow.pk, q=q))
 
         if action == 'reorder_steps':
             workflow = get_object_or_404(WorkflowDefinition, pk=request.POST.get('workflow'))
@@ -511,8 +557,65 @@ def handle_workflows_post(request):
                 if step:
                     step.sort_order = (index + 1) * 10
                     step.save(update_fields=['sort_order', 'updated_at'])
+            sync_linear_transitions(workflow)
             _audit(request, 'WORKFLOW_STEPS_REORDERED', workflow, {'count': len(order)})
-            messages.success(request, 'Step order saved.')
+            messages.success(request, 'Step order saved. Transitions were rebuilt from the steps.')
+            return redirect(_wf_url(workflow.pk, q=q))
+
+        if action == 'guided_setup':
+            code = _text(request.POST, 'code').upper().replace(' ', '_') or 'NEW_WORKFLOW'
+            name = _text(request.POST, 'name') or 'New workflow'
+            latest = WorkflowDefinition.objects.filter(code=code).order_by('-version').first()
+            version = (latest.version + 1) if latest else 1
+            workflow = WorkflowDefinition.objects.create(
+                code=code, name=name, version=version, status='DRAFT', is_active=False,
+                description='Built from guided setup.',
+            )
+            sequence = ['ORDERED']
+            if _checked(request.POST, 'pay'):
+                sequence.append('PAYMENT_CLEARED')
+            sequence.append('COLLECTED')
+            if _checked(request.POST, 'batch'):
+                sequence.append('BATCHED')
+            sequence.extend(['RECEIVED', 'PROCESSING', 'RESULT_ENTRY'])
+            if _checked(request.POST, 'rev'):
+                sequence.append('REVIEW')
+            sequence.extend(['AUTHENTICATED', 'RELEASED'])
+            label_map = {c: label for c, label, _ in STEP_CATALOGUE}
+            status_map = {c: status for c, _, status in STEP_CATALOGUE}
+            for index, step_code in enumerate(sequence):
+                roles = []
+                fields = []
+                if step_code == 'COLLECTED':
+                    roles = ['Phlebotomist']
+                    fields = ['collector']
+                elif step_code == 'RESULT_ENTRY':
+                    roles = ['Laboratory Scientist', 'Lab Manager']
+                    fields = ['narrative_or_values']
+                elif step_code == 'AUTHENTICATED':
+                    roles = ['Pathologist'] if _checked(request.POST, 'sep') else ['Lab Manager', 'Pathologist']
+                elif step_code == 'RELEASED':
+                    roles = ['Lab Manager'] if _checked(request.POST, 'sep') else ['Lab Manager', 'Pathologist']
+                elif step_code in ('ORDERED', 'PAYMENT_CLEARED'):
+                    roles = ['Front Desk', 'Cashier', 'Accounts']
+                else:
+                    roles = ['Laboratory Scientist', 'Lab Manager']
+                WorkflowStep.objects.create(
+                    workflow=workflow,
+                    code=step_code,
+                    name=label_map.get(step_code, step_code),
+                    sort_order=(index + 1) * 10,
+                    sample_status=status_map.get(step_code, ''),
+                    required=True,
+                    allowed_roles=roles,
+                    required_fields=fields,
+                    expected_tat_minutes=15 if step_code != 'PROCESSING' else 30,
+                    escalation_after_minutes=60,
+                    skip_allowed=False,
+                )
+            sync_linear_transitions(workflow)
+            _audit(request, 'WORKFLOW_GUIDED_SETUP', workflow, {'code': workflow.code})
+            messages.success(request, f'Draft {workflow.code} v{workflow.version} built from your answers.')
             return redirect(_wf_url(workflow.pk, q=q))
 
         if action == 'add_transition':
@@ -1246,33 +1349,77 @@ def build_refunds_context(request):
 
 # --- Notifications ---------------------------------------------------------
 
+def _notification_templates_redirect(**params):
+    from django.urls import reverse
+    from urllib.parse import urlencode
+    query = {key: value for key, value in params.items() if value not in (None, '')}
+    url = reverse('platform-notification-templates')
+    return redirect(f'{url}?{urlencode(query)}' if query else url)
+
+
+def _normalize_template_key(key, channel):
+    """Ensure keys match template_key(event, channel), e.g. registration-success-sms."""
+    key = (key or '').strip().lower().replace('_', '-')
+    channel = (channel or '').upper()
+    if not key or channel not in dict(NotificationOutbox.CHANNELS):
+        return key
+    suffix = f'-{channel.lower()}'
+    channel_suffixes = ('-sms', '-email', '-whatsapp')
+    if key in DEFAULT_BODIES:
+        return template_key(key, channel)
+    if key.endswith(channel_suffixes):
+        event = key.rsplit('-', 1)[0]
+        return template_key(event, channel)
+    if not key.endswith(suffix):
+        return template_key(key, channel)
+    return key
+
+
 def build_notification_templates_context(request):
+    query = _text(request.GET, 'q')
+    channel = _text(request.GET, 'channel').upper()
     rows = NotificationTemplate.objects.order_by('key')
+    if channel in dict(NotificationOutbox.CHANNELS):
+        rows = rows.filter(channel=channel)
+    else:
+        channel = ''
+    if query:
+        rows = rows.filter(
+            Q(key__icontains=query)
+            | Q(name__icontains=query)
+            | Q(body_template__icontains=query)
+            | Q(subject_template__icontains=query)
+        )
     return {
-        'directory': paginate(request, rows, 'page'),
+        'directory': paginate(request, rows, 'page', default_per=25),
         'channels': NotificationOutbox.CHANNELS,
         'allowed_variables': sorted(ALLOWED_TEMPLATE_VARIABLES),
         'page_sizes': PAGE_SIZES,
+        'query': query,
+        'channel': channel,
+        'event_keys': sorted(DEFAULT_BODIES.keys()),
+        'template_total': NotificationTemplate.objects.count(),
+        'filtered_total': rows.count(),
     }
 
 
 def handle_notification_templates_post(request):
     action = request.POST.get('action')
     if action == 'create':
-        key = _text(request.POST, 'key')
         name = _text(request.POST, 'name')
         channel = _text(request.POST, 'channel')
         body = _text(request.POST, 'body_template')
         subject = _text(request.POST, 'subject_template')
+        key = _normalize_template_key(_text(request.POST, 'key'), channel)
         if not key or not name or channel not in dict(NotificationOutbox.CHANNELS) or not body:
             messages.error(request, 'Key, name, channel, and body are required.')
-            return redirect('platform-notification-templates')
+            return _notification_templates_redirect()
         try:
             validate_template_text(subject)
             validate_template_text(body)
         except ValidationError as exc:
             messages.error(request, ' '.join(exc.messages))
-            return redirect('platform-notification-templates')
+            return _notification_templates_redirect()
         try:
             row = NotificationTemplate.objects.create(
                 key=key, name=name, channel=channel,
@@ -1280,11 +1427,14 @@ def handle_notification_templates_post(request):
                 body_template=body, is_active=True,
             )
         except IntegrityError:
-            messages.error(request, 'That template key already exists.')
-            return redirect('platform-notification-templates')
+            messages.error(
+                request,
+                f'Template key "{key}" already exists. Search for it below and edit that row instead of creating a duplicate.',
+            )
+            return _notification_templates_redirect(q=key, channel=channel, per=25)
         _audit(request, 'NOTIFICATION_TEMPLATE_CREATED', row, {'key': key})
-        messages.success(request, f'Template {name} created.')
-        return redirect('platform-notification-templates')
+        messages.success(request, f'Template {name} created ({key}).')
+        return _notification_templates_redirect(q=key, channel=channel, per=25)
     if action == 'update':
         row = get_object_or_404(NotificationTemplate, pk=request.POST.get('template'))
         row.name = _text(request.POST, 'name') or row.name
@@ -1300,12 +1450,12 @@ def handle_notification_templates_post(request):
                 validate_template_text(row.body_template)
             except ValidationError as exc:
                 messages.error(request, ' '.join(exc.messages))
-                return redirect('platform-notification-templates')
+                return _notification_templates_redirect(q=row.key, channel=row.channel, per=25)
         row.save()
         _audit(request, 'NOTIFICATION_TEMPLATE_UPDATED', row, {'key': row.key})
         messages.success(request, f'Template {row.name} saved.')
-        return redirect('platform-notification-templates')
-    return redirect('platform-notification-templates')
+        return _notification_templates_redirect(q=row.key, channel=row.channel, per=25)
+    return _notification_templates_redirect()
 
 
 def build_notification_outbox_context(request):

@@ -743,7 +743,6 @@
 </script>
 {% endif %}
 {% if request.user.is_authenticated and not portal_chrome and idle_timeout_minutes %}
-<form id="idle-logout-form" method="post" action="{% url 'logout' %}" class="d-none" hidden>{% csrf_token %}</form>
 <script>
 (function () {
   var minutes = Number({{ idle_timeout_minutes|default:0 }}) || 0;
@@ -754,9 +753,8 @@
   function logoutIdle() {
     if (loggingOut) return;
     loggingOut = true;
-    var form = document.getElementById('idle-logout-form');
-    if (form) form.submit();
-    else window.location.href = '{% url "login" %}';
+    // GET avoids posting a stale CSRF token after the session ages out.
+    window.location.href = '{% url "logout" %}?reason=idle';
   }
   function bump() {
     if (loggingOut) return;

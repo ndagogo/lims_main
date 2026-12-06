@@ -1204,6 +1204,7 @@ def _save_centre(request, centre):
         'email': _text(request.POST, 'email'),
         'timezone': _text(request.POST, 'timezone') or 'Africa/Lagos',
         'receipt_footer': _text(request.POST, 'receipt_footer'),
+        'allow_same_user_result_lifecycle': _checked(request.POST, 'allow_same_user_result_lifecycle'),
         'is_active': _checked(request.POST, 'is_active') if centre or request.POST.get('is_active_submitted') else True,
     }
     with transaction.atomic():

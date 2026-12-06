@@ -20,26 +20,61 @@ LABELS = {
 
 
 class Command(BaseCommand):
-    help = 'Seed notification templates for SMS, email, and WhatsApp.'
+    help = (
+        'Seed notification templates for SMS, email, and WhatsApp. '
+        'By default only creates missing keys; use --force to overwrite existing copy.'
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--force',
+            action='store_true',
+            help='Overwrite existing template name/subject/body with the built-in defaults.',
+        )
 
     def handle(self, *args, **options):
+        force = bool(options.get('force'))
         created = 0
+        updated = 0
+        skipped = 0
         for event_key, body in DEFAULT_BODIES.items():
             validate_template_text(body)
             validate_template_text(DEFAULT_SUBJECTS.get(event_key, ''))
             for channel in CHANNELS:
                 key = template_key(event_key, channel)
-                _, was_created = NotificationTemplate.objects.update_or_create(
-                    key=key,
-                    defaults={
-                        'name': f'{LABELS.get(event_key, event_key)} ({channel})',
-                        'channel': channel,
-                        'subject_template': DEFAULT_SUBJECTS.get(event_key, '') if channel == 'EMAIL' else '',
-                        'body_template': body,
-                        'is_active': True,
-                    },
+                defaults = {
+                    'name': f'{LABELS.get(event_key, event_key)} ({channel})',
+                    'channel': channel,
+                    'subject_template': DEFAULT_SUBJECTS.get(event_key, '') if channel == 'EMAIL' else '',
+                    'body_template': body,
+                    'is_active': True,
+                }
+                if force:
+                    _, was_created = NotificationTemplate.objects.update_or_create(
+                        key=key, defaults=defaults,
+                    )
+                    if was_created:
+                        created += 1
+                        self.stdout.write(self.style.SUCCESS(f'created {key}'))
+                    else:
+                        updated += 1
+                        self.stdout.write(self.style.WARNING(f'updated {key}'))
+                    continue
+
+                _, was_created = NotificationTemplate.objects.get_or_create(
+                    key=key, defaults=defaults,
                 )
                 if was_created:
                     created += 1
-                self.stdout.write(self.style.SUCCESS(key))
-        self.stdout.write(self.style.SUCCESS(f'Notification templates ready ({created} new).'))
+                    self.stdout.write(self.style.SUCCESS(f'created {key}'))
+                else:
+                    skipped += 1
+                    self.stdout.write(f'skipped {key}')
+
+        summary = f'Notification templates ready ({created} new'
+        if force:
+            summary += f', {updated} overwritten'
+        else:
+            summary += f', {skipped} left unchanged'
+        summary += ').'
+        self.stdout.write(self.style.SUCCESS(summary))

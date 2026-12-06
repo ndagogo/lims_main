@@ -96,6 +96,14 @@ class Centre(TimeStampedModel):
         default='',
         help_text='Notes printed at the bottom of payment receipts for this centre.',
     )
+    allow_same_user_result_lifecycle = models.BooleanField(
+        default=False,
+        help_text=(
+            'When enabled, one staff member who holds entry + review + authenticate + release '
+            'privileges may complete the full laboratory result path. Keep off for larger centres '
+            'that require separation of duties.'
+        ),
+    )
     is_active = models.BooleanField(default=True)
     class Meta:
         ordering = ['name']

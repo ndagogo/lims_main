@@ -701,10 +701,19 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         require_workspace(request.user, 'laboratory')
         result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
         if result.status!='SUBMITTED': raise ValidationError('Only submitted results can be reviewed.')
-        if result.entered_by_id==request.user.id: raise PermissionDenied('The result author cannot perform the first review of their own result.')
+        from .sod import assert_not_same_person
+        assert_not_same_person(
+            user=request.user, other_user_id=result.entered_by_id, centre=result.sample.centre,
+            stage='review',
+            message='The result author cannot perform the first review of their own result.',
+        )
+        if result.on_hold:
+            raise ValidationError('Clear the review hold before approving or rejecting this result.')
         approve=request.data.get('decision')=='APPROVE'; note=(request.data.get('note') or '').strip()
         if not approve and not note: raise ValidationError({'note':'A reason is required when rejecting a result.'})
-        result.reviewed_by=request.user; result.reviewed_at=timezone.now(); result.status='REVIEWED' if approve else 'DRAFT'; result.save(update_fields=['reviewed_by','reviewed_at','status','updated_at'])
+        result.reviewed_by=request.user; result.reviewed_at=timezone.now(); result.status='REVIEWED' if approve else 'DRAFT'
+        result.review_skipped=False
+        result.save(update_fields=['reviewed_by','reviewed_at','status','review_skipped','updated_at'])
         ResultReview.objects.create(result=result,action='APPROVED' if approve else 'REJECTED',reviewer=request.user,note=note)
         set_status(result.sample,request,'UNDER_REVIEW' if approve else 'RESULT_ENTERED','RESULT_REVIEWED' if approve else 'RESULT_REJECTED',note)
         from core.audit import record_audit
@@ -723,12 +732,74 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         )
         return Response(LabResultSerializer(result).data)
     @action(detail=True,methods=['post'])
+    def hold_review(self,request,pk=None):
+        require_workspace(request.user, 'laboratory')
+        result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
+        if result.status not in ('DRAFT', 'SUBMITTED'):
+            raise ValidationError('Only draft or submitted results can be placed on hold.')
+        note=(request.data.get('note') or '').strip()
+        result.on_hold=True
+        result.hold_note=note
+        result.hold_at=timezone.now()
+        result.held_by=request.user
+        result.review_skipped=False
+        result.save(update_fields=['on_hold','hold_note','hold_at','held_by','review_skipped','updated_at'])
+        ResultReview.objects.create(result=result,action='HELD',reviewer=request.user,note=note)
+        return Response(LabResultSerializer(result).data)
+    @action(detail=True,methods=['post'])
+    def clear_hold(self,request,pk=None):
+        require_workspace(request.user, 'laboratory')
+        result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
+        if not result.on_hold:
+            raise ValidationError('This result is not on hold.')
+        note=(request.data.get('note') or '').strip()
+        result.on_hold=False
+        result.hold_note=''
+        result.hold_at=None
+        result.held_by=None
+        result.save(update_fields=['on_hold','hold_note','hold_at','held_by','updated_at'])
+        ResultReview.objects.create(result=result,action='UNHELD',reviewer=request.user,note=note)
+        return Response(LabResultSerializer(result).data)
+    @action(detail=True,methods=['post'])
+    def skip_review(self,request,pk=None):
+        require_workspace(request.user, 'laboratory')
+        result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
+        if result.status not in ('DRAFT', 'SUBMITTED'):
+            raise ValidationError('Only draft or submitted results can be skipped.')
+        note=(request.data.get('note') or '').strip()
+        result.review_skipped=True
+        result.on_hold=False
+        result.save(update_fields=['review_skipped','on_hold','updated_at'])
+        ResultReview.objects.create(result=result,action='SKIPPED',reviewer=request.user,note=note)
+        return Response(LabResultSerializer(result).data)
+    @action(detail=True,methods=['post'])
+    def unskip_review(self,request,pk=None):
+        require_workspace(request.user, 'laboratory')
+        result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
+        if not result.review_skipped:
+            raise ValidationError('This result is not skipped.')
+        note=(request.data.get('note') or '').strip()
+        result.review_skipped=False
+        result.save(update_fields=['review_skipped','updated_at'])
+        ResultReview.objects.create(result=result,action='UNSKIPPED',reviewer=request.user,note=note)
+        return Response(LabResultSerializer(result).data)
+    @action(detail=True,methods=['post'])
     def authenticate(self,request,pk=None):
         result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
         require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.authenticate_labresult')
         if result.status!='REVIEWED': raise ValidationError('Only reviewed results can be authenticated.')
-        if result.entered_by_id==request.user.id: raise PermissionDenied('The result author cannot authenticate their own result.')
-        if result.reviewed_by_id==request.user.id: raise PermissionDenied('The first reviewer cannot authenticate the same result.')
+        from .sod import assert_authenticator_has_signature, assert_not_same_person
+        assert_not_same_person(
+            user=request.user, other_user_id=result.entered_by_id, centre=result.sample.centre,
+            stage='authenticate',
+            message='The result author cannot authenticate their own result.',
+        )
+        assert_not_same_person(
+            user=request.user, other_user_id=result.reviewed_by_id, centre=result.sample.centre,
+            stage='authenticate',
+            message='The first reviewer cannot authenticate the same result.',
+        )
+        assert_authenticator_has_signature(request.user)
         enforce_workflow(result.sample.order, 'authenticate', user=request.user)
         from .templates_svc import freeze_result_configuration
         freeze_result_configuration(result, signer=request.user)
@@ -744,9 +815,17 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         result=self.get_object(); require(request.user,result.sample.centre,'can_edit')
         require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.release_labresult')
         if result.status!='AUTHENTICATED': raise ValidationError('Only authenticated results can be released.')
-        if result.authenticated_by_id==request.user.id: raise PermissionDenied('The authenticating user cannot release the same result.')
+        from .sod import assert_not_same_person
+        assert_not_same_person(
+            user=request.user, other_user_id=result.authenticated_by_id, centre=result.sample.centre,
+            stage='release',
+            message='The authenticating user cannot release the same result.',
+        )
         from billing.eligibility import assert_lab_result_releasable
-        assert_lab_result_releasable(result)
+        confirm_partial = str(request.data.get('confirm_partial_release') or '').lower() in (
+            '1', 'true', 'yes', 'on',
+        )
+        assert_lab_result_releasable(result, confirm_partial=confirm_partial)
         enforce_workflow(result.sample.order, 'release', user=request.user)
         result.released_by=request.user; result.released_at=timezone.now(); result.status='RELEASED'; result.save(update_fields=['released_by','released_at','status','updated_at'])
         ResultReview.objects.create(result=result,action='RELEASED',reviewer=request.user,note=request.data.get('note',''))

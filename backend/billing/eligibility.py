@@ -44,7 +44,7 @@ def visit_invoices_fully_paid(visit):
     return True
 
 
-def check_visit_release(visit, *, check_workflow=True):
+def check_visit_release(visit, *, check_workflow=True, exclude_lab_order_id=None):
     blockers = []
     if not visit.documents.filter(document_type__in=['REFERRAL', 'REGISTRATION']).exists():
         blockers.append(ReleaseBlocker(
@@ -56,9 +56,8 @@ def check_visit_release(visit, *, check_workflow=True):
         blockers.append(ReleaseBlocker('unpaid_invoice', UNPAID_DISPATCH_MESSAGE))
     if check_workflow:
         try:
-            from workflows.services import workflow_blocks_release
-            reason = workflow_blocks_release(visit)
-            if reason:
+            from workflows.services import workflow_release_blockers
+            for reason in workflow_release_blockers(visit, exclude_lab_order_id=exclude_lab_order_id):
                 blockers.append(ReleaseBlocker('workflow', reason))
         except ImportError:
             pass
@@ -70,6 +69,8 @@ def _raise_release_blocked(blockers):
     if not blockers:
         return
     message = blockers[0].message
+    if len(blockers) > 1:
+        message = ' '.join(row.message for row in blockers)
     try:
         from rest_framework.exceptions import ValidationError as APIValidationError
         raise APIValidationError(message)
@@ -77,9 +78,30 @@ def _raise_release_blocked(blockers):
         raise ValidationError(message)
 
 
-def assert_lab_result_releasable(result):
-    blockers = check_visit_release(result.sample.order.visit)
-    _raise_release_blocked(blockers)
+def sibling_workflow_release_blockers(result):
+    """Soft blockers: other orders on the same visit that are not release-ready."""
+    try:
+        from workflows.services import workflow_release_blockers
+    except ImportError:
+        return []
+    return workflow_release_blockers(
+        result.sample.order.visit,
+        exclude_lab_order_id=result.sample.order_id,
+    )
+
+
+def assert_lab_result_releasable(result, *, confirm_partial=False):
+    """Hard blockers always apply. Sibling workflow waits ask for confirm_partial=True."""
+    visit = result.sample.order.visit
+    hard = check_visit_release(visit, check_workflow=False)
+    _raise_release_blocked(hard)
+    soft = sibling_workflow_release_blockers(result)
+    if soft and not confirm_partial:
+        joined = ' '.join(soft)
+        message = (
+            f'{joined} Confirm release of the ready result and leave unfinished test(s) for later.'
+        )
+        _raise_release_blocked([ReleaseBlocker('partial_release_confirm', message)])
     return True
 
 

@@ -220,9 +220,21 @@ def assert_transition(lab_order, action, *, user=None, payload=None, note='', en
         action=action,
     ).select_related('to_step', 'from_step').first()
     if not transition:
+        hint = ''
+        if action == 'start' and instance.current_step.code == 'RECEIVED':
+            hint = (
+                ' Add a Sample processing step after Dept receiving, publish that version, '
+                'then click Start processing again.'
+            )
+        elif action == 'enter_result' and instance.current_step.code == 'RECEIVED':
+            hint = (
+                ' Samples must Start processing before Result entry. '
+                'Add Sample processing between Dept receiving and Result entry.'
+            )
         raise ValidationError(
             f'Workflow {instance.workflow.code} v{instance.workflow.version} does not allow '
             f'"{action}" from step "{instance.current_step.name}" ({instance.current_step.code}).'
+            f'{hint}'
         )
 
     step = instance.current_step
@@ -268,23 +280,279 @@ def assert_transition(lab_order, action, *, user=None, payload=None, note='', en
     return instance
 
 
-def workflow_blocks_release(visit):
+def workflow_blocks_release(visit, *, exclude_lab_order_id=None):
+    """Return a message when any open visit order (optionally excluding one) is not release-ready."""
+    blockers = workflow_release_blockers(visit, exclude_lab_order_id=exclude_lab_order_id)
+    return blockers[0] if blockers else None
+
+
+def workflow_release_blockers(visit, *, exclude_lab_order_id=None):
+    """List unfinished sibling (or all) lab orders that still block visit-wide release."""
     open_instances = OrderWorkflowInstance.objects.filter(
         lab_order__visit=visit, completed=False,
-    ).select_related('current_step', 'lab_order')
+    ).select_related('current_step', 'lab_order', 'lab_order__test')
+    if exclude_lab_order_id is not None:
+        open_instances = open_instances.exclude(lab_order_id=exclude_lab_order_id)
+    blockers = []
     for row in open_instances:
         if row.current_step.code not in RELEASE_READY_STEPS:
-            return (
-                f'Order {row.lab_order.test.code if row.lab_order_id else row.lab_order_id} '
-                f'is still at workflow step {row.current_step.name}.'
+            code = row.lab_order.test.code if row.lab_order_id else row.lab_order_id
+            blockers.append(
+                f'Order {code} is still at workflow step {row.current_step.name}.'
             )
-    return None
+    return blockers
+
+
+# Destination step code → (action, label) for the linear path the builder generates.
+DEFAULT_ACTION_BY_TO = {
+    'PAYMENT_CLEARED': ('confirm_payment', 'Confirm payment'),
+    'COLLECTED': ('collect', 'Collect sample'),
+    'BATCHED': ('batch', 'Add to batch'),
+    'RECEIVED': ('receive', 'Department receive'),
+    'PROCESSING': ('start', 'Start processing'),
+    'CULTURE': ('start', 'Start culture'),
+    'INCUBATION': ('incubate', 'Begin incubation'),
+    'CYTO_PENDING': ('to_pending', 'Cytology pending'),
+    'CYTO_PROCESSING': ('start', 'Start cytology processing'),
+    'ACCESSIONING': ('accession', 'Accession'),
+    'GROSSING': ('gross', 'Grossing'),
+    'EMBEDDING': ('embed', 'Embedding / sectioning'),
+    'MICROSCOPY': ('microscopy', 'Microscopy'),
+    'RESULT_ENTRY': ('enter_result', 'Enter results'),
+    'REVIEW': ('submit', 'Submit for review'),
+    'UNDER_REVIEW': ('submit', 'Submit for review'),
+    'AUTHENTICATED': ('authenticate', 'Authenticate'),
+    'RELEASED': ('release', 'Release'),
+    'COMPLETED': ('complete', 'Complete'),
+}
+
+COMPLIANCE_STEP_CODES = frozenset({'AUTHENTICATED', 'RELEASED'})
+# Steps that cover the lab "Start processing" desk action after department receive.
+PROCESSING_STEP_CODES = frozenset({
+    'PROCESSING', 'CULTURE', 'INCUBATION', 'CYTO_PENDING', 'CYTO_PROCESSING',
+    'GROSSING', 'EMBEDDING', 'MICROSCOPY',
+})
+
+
+def action_for_step(step):
+    action, label = DEFAULT_ACTION_BY_TO.get(step.code, ('advance', f'Advance to {step.name}'))
+    return action, label
+
+
+def _is_processing_step(step):
+    return step.code in PROCESSING_STEP_CODES or (step.sample_status or '') == 'PROCESSING'
+
+
+def refresh_expected_tat(workflow):
+    """Overall TAT is the sum of step times — clients should not type it by hand."""
+    total = sum((step.expected_tat_minutes or 0) for step in workflow.steps.all())
+    if workflow.expected_tat_minutes != total:
+        workflow.expected_tat_minutes = total
+        workflow.save(update_fields=['expected_tat_minutes', 'updated_at'])
+    return workflow.expected_tat_minutes
+
+
+def sync_linear_transitions(workflow):
+    """Rebuild server transitions from the ordered step list.
+
+    Clients edit steps only. The engine still enforces WorkflowTransition rows.
+    Preserves payment shortcuts and skip edges implied by skip_allowed.
+    """
+    steps = list(workflow.steps.order_by('sort_order', 'code'))
+    with transaction.atomic():
+        workflow.transitions.all().delete()
+        if len(steps) < 2:
+            refresh_expected_tat(workflow)
+            return 0
+
+        created = 0
+        by_code = {step.code: step for step in steps}
+
+        def add(frm, to, action, label, condition=None):
+            nonlocal created
+            WorkflowTransition.objects.create(
+                workflow=workflow,
+                from_step=frm,
+                to_step=to,
+                action=action,
+                label=label,
+                condition=condition or {},
+                require_fields_complete=True,
+            )
+            created += 1
+
+        for index, to_step in enumerate(steps[1:], start=1):
+            from_step = steps[index - 1]
+            action, label = action_for_step(to_step)
+            condition = {}
+            if from_step.code == 'ORDERED' and to_step.code == 'PAYMENT_CLEARED':
+                condition = {'require_paid': True}
+            add(from_step, to_step, action, label, condition)
+
+        # Payment shortcut used by the lab collect API (ORDERED → COLLECTED).
+        ordered = by_code.get('ORDERED')
+        collected = by_code.get('COLLECTED')
+        if ordered and collected:
+            exists = workflow.transitions.filter(
+                from_step=ordered, to_step=collected, action='collect',
+            ).exists()
+            if not exists:
+                add(
+                    ordered, collected, 'collect', 'Collect (payment cleared)',
+                    {'require_paid': True},
+                )
+
+        # Skip arcs: previous → next around a skippable middle step.
+        for index, step in enumerate(steps):
+            if not step.skip_allowed or index == 0 or index >= len(steps) - 1:
+                continue
+            prev_step, next_step = steps[index - 1], steps[index + 1]
+            skip_action = 'skip_receive' if step.code == 'RECEIVED' else f'skip_{step.code.lower()}'
+            add(
+                prev_step, next_step, skip_action,
+                f'Skip {step.name}',
+                {'flag_skip_receive': True} if step.code == 'RECEIVED' else {'flag_skip': True},
+            )
+
+        refresh_expected_tat(workflow)
+        return created
+
+
+def validate_workflow_definition(workflow):
+    """Plain-language checks before publish. Returns [{'level','message'}, ...]."""
+    steps = list(workflow.steps.order_by('sort_order', 'code'))
+    issues = []
+    if not steps:
+        issues.append({'level': 'error', 'message': 'Add at least one step.'})
+        return issues
+
+    codes = [step.code for step in steps]
+    names = [step.name for step in steps]
+    if codes[0] != 'ORDERED':
+        issues.append({
+            'level': 'error',
+            'message': 'The first step should be Registration (ORDERED), where a new order starts.',
+        })
+    if 'AUTHENTICATED' not in codes:
+        issues.append({'level': 'error', 'message': 'No Authenticate step. Results can’t be signed off.'})
+    if 'RELEASED' not in codes:
+        issues.append({'level': 'error', 'message': 'No Release step. Results can’t reach the patient.'})
+
+    try:
+        auth_i = codes.index('AUTHENTICATED')
+        rel_i = codes.index('RELEASED')
+        if rel_i < auth_i:
+            issues.append({
+                'level': 'error',
+                'message': 'Release comes before Authenticate. Move Release after it.',
+            })
+        if rel_i < len(codes) - 1:
+            issues.append({
+                'level': 'error',
+                'message': f'“{names[-1]}” comes after Release. Nothing should follow the final step.',
+            })
+    except ValueError:
+        pass
+
+    seen = {}
+    for step in steps:
+        if step.code in seen:
+            issues.append({
+                'level': 'error',
+                'message': f'“{step.name}” appears twice. Remove the duplicate.',
+            })
+        seen[step.code] = step
+        if step.code in COMPLIANCE_STEP_CODES and not (step.allowed_roles or []):
+            issues.append({
+                'level': 'error',
+                'message': f'{step.name} needs at least one role allowed to act.',
+            })
+        if (
+            step.escalation_after_minutes
+            and step.expected_tat_minutes
+            and step.escalation_after_minutes < step.expected_tat_minutes
+        ):
+            issues.append({
+                'level': 'warning',
+                'message': f'{step.name}: escalation is earlier than the step time.',
+            })
+        if step.code == 'RESULT_ENTRY' and 'narrative_or_values' not in (step.required_fields or []):
+            issues.append({
+                'level': 'warning',
+                'message': 'Result entry doesn’t require a result value or narrative.',
+            })
+
+    if 'RECEIVED' in seen and 'RESULT_ENTRY' in seen:
+        recv_i = codes.index('RECEIVED')
+        entry_i = codes.index('RESULT_ENTRY')
+        between = steps[recv_i + 1:entry_i]
+        if entry_i <= recv_i:
+            issues.append({
+                'level': 'error',
+                'message': 'Result entry must come after Dept receiving.',
+            })
+        elif not any(_is_processing_step(step) for step in between):
+            issues.append({
+                'level': 'error',
+                'message': (
+                    'Add “Sample processing” between Dept receiving and Result entry. '
+                    'Department Receiving uses Start processing before results can be entered.'
+                ),
+            })
+
+    auth = seen.get('AUTHENTICATED')
+    release = seen.get('RELEASED')
+    if auth and release:
+        shared = set(auth.allowed_roles or []) & set(release.allowed_roles or [])
+        if shared:
+            issues.append({
+                'level': 'warning',
+                'message': 'Authenticate and Release share a role. Prefer different people for release.',
+            })
+
+    if len(steps) >= 2 and not workflow.transitions.exists():
+        issues.append({
+            'level': 'error',
+            'message': 'Transitions are missing. Save the step order so the path can be generated.',
+        })
+    return issues
+
+
+def rematch_open_instances_to_workflow(workflow):
+    """Move open orders on older versions of the same code onto this published version.
+
+    Matches by step code so a RECEIVED sample stays at Dept receiving on the new graph.
+    """
+    by_code = {step.code: step for step in workflow.steps.all()}
+    if not by_code:
+        return 0
+    opens = (
+        OrderWorkflowInstance.objects
+        .filter(workflow__code=workflow.code, completed=False)
+        .exclude(workflow_id=workflow.pk)
+        .select_related('current_step')
+    )
+    moved = 0
+    for instance in opens:
+        new_step = by_code.get(instance.current_step.code)
+        if new_step is None:
+            continue
+        instance.workflow = workflow
+        instance.current_step = new_step
+        instance.bound_version = workflow.version
+        instance.save(update_fields=['workflow', 'current_step', 'bound_version', 'updated_at'])
+        moved += 1
+    return moved
 
 
 def publish_workflow(workflow, user=None, notes=''):
     """Publish a draft version and retire other active versions of the same code."""
     if workflow.status == 'PUBLISHED' and workflow.is_active:
         return workflow
+    sync_linear_transitions(workflow)
+    errors = [row for row in validate_workflow_definition(workflow) if row['level'] == 'error']
+    if errors:
+        raise ValidationError(errors[0]['message'])
     if not workflow.steps.exists():
         raise ValidationError('Add at least one step before publishing.')
     if not workflow.transitions.exists():
@@ -300,6 +568,7 @@ def publish_workflow(workflow, user=None, notes=''):
         if notes:
             workflow.notes = notes
         workflow.save()
+        rematch_open_instances_to_workflow(workflow)
     return workflow
 
 

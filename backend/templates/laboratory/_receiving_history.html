@@ -1,0 +1,60 @@
+{% comment %}Audit trail for batch generation / batch receiving / department receiving.{% endcomment %}
+<section class="card p-4 mt-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h2 class="h5 mb-0">Activity history</h2>
+      <p class="muted small mb-0">Who batched, dispatched, or received samples, and when.</p>
+    </div>
+  </div>
+  <form method="get" class="row g-2 align-items-end mb-3">
+    <input type="hidden" name="stage" value="{{ history_stage|default:active_stage }}">
+    {% if dept_selected_batch %}<input type="hidden" name="batch" value="{{ dept_selected_batch.pk }}">{% endif %}
+    {% if selected_batch %}<input type="hidden" name="batch" value="{{ selected_batch.pk }}">{% endif %}
+    {% if dept_view %}<input type="hidden" name="view" value="{{ dept_view }}">{% endif %}
+    {% if desk_view %}<input type="hidden" name="view" value="{{ desk_view }}">{% endif %}
+    <div class="col-md-4">
+      <label class="form-label small">Search</label>
+      <input class="form-control form-control-sm" name="hq" value="{{ history_query }}" placeholder="Sample, patient, user, note">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small">From</label>
+      <input class="form-control form-control-sm" type="date" name="hfrom" value="{{ history_from }}">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small">To</label>
+      <input class="form-control form-control-sm" type="date" name="hto" value="{{ history_to }}">
+    </div>
+    <div class="col-md-2"><button class="btn btn-sm btn-outline-dark w-100" type="submit">Filter</button></div>
+  </form>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Action</th>
+          <th>Sample</th>
+          <th>Patient</th>
+          <th>Test</th>
+          <th>Who</th>
+          <th>Note / batch</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in receiving_history %}
+        <tr>
+          <td class="text-nowrap">{{ row.when|date:"d-M-Y H:i" }}</td>
+          <td>{{ row.action_label }}</td>
+          <td class="font-monospace fw-semibold">{{ row.sample_id }}</td>
+          <td>{{ row.patient }}</td>
+          <td>{{ row.test }}</td>
+          <td>{{ row.who }}</td>
+          <td class="small">{{ row.note|default:"—" }}{% if row.centre %} <span class="muted">· {{ row.centre }}</span>{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="muted py-3">No batch or receiving activity yet for this desk.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "includes/pagination.html" with page=receiving_history %}
+</section>

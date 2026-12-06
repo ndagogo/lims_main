@@ -1,6 +1,11 @@
 """Centre report formatting and authenticator signature snapshots."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+from django.conf import settings
+
 from core.models import CentreReportFormat
 
 
@@ -92,6 +97,58 @@ def signature_snapshot(user) -> dict:
         'signature_path': path,
         'has_signature': bool(path),
     }
+
+
+def signature_media_path(relative_path: str) -> str:
+    """Absolute filesystem path for a media-relative signature/logo file."""
+    rel = (relative_path or '').replace('\\', '/').lstrip('/')
+    if not rel:
+        return ''
+    return str(Path(settings.MEDIA_ROOT) / Path(rel))
+
+
+def signature_file_exists(relative_path: str) -> bool:
+    abs_path = signature_media_path(relative_path)
+    return bool(abs_path) and os.path.isfile(abs_path)
+
+
+def resolve_authenticator_for_report(frozen_auth, signer=None) -> dict:
+    """
+    Authenticator block for PDF printing.
+
+    Prefer the frozen snapshot from authentication. If that snapshot has no
+    usable signature image (older authentications before the upload gate, or a
+    missing media file), fall back to the live authenticator's uploaded signature
+    so released reports still show the signer's mark.
+    """
+    auth = dict(frozen_auth or {})
+    path = (auth.get('signature_path') or '').strip()
+    if path and signature_file_exists(path):
+        auth['has_signature'] = True
+        return auth
+
+    live = signature_snapshot(signer) if signer is not None else {}
+    live_path = (live.get('signature_path') or '').strip()
+    if live_path and signature_file_exists(live_path):
+        merged = {**live, **{k: v for k, v in auth.items() if v not in (None, '', [], {})}}
+        # Live signature wins when frozen path is missing/unreadable.
+        merged['signature_path'] = live_path
+        merged['has_signature'] = True
+        if not merged.get('name') and live.get('name'):
+            merged['name'] = live['name']
+        if not merged.get('title') and live.get('title'):
+            merged['title'] = live['title']
+        if not merged.get('qualifications') and live.get('qualifications'):
+            merged['qualifications'] = live['qualifications']
+        if not merged.get('license_number') and live.get('license_number'):
+            merged['license_number'] = live['license_number']
+        return merged
+
+    if not auth and live:
+        return live
+    if path:
+        auth['has_signature'] = False
+    return auth
 
 
 def apply_format_and_signature(snapshot: dict, *, centre, signer=None, kind='lab') -> dict:

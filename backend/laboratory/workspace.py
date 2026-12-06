@@ -14,7 +14,7 @@ from laboratory.models import LabOrder, LabResult, Sample, SampleActivity, Sampl
 LAB_STAGES = [
     ('batch', 'Batch Generation', 'Create and dispatch sample batches'),
     ('receive', 'Batch Receiving', 'Scan, accept, missing, or reject tubes at department receiving'),
-    ('process', 'Department Receiving', 'Accept, hold, mark missing, or reject tubes arriving at the department'),
+    ('process', 'Department Receiving', 'Accept tubes at the department, then start processing before result entry'),
     ('entry', 'Result Entry', 'Result entry'),
     ('review', 'First Review', 'First review / validation'),
     ('auth', 'Authenticate', 'Result authentication'),
@@ -75,8 +75,12 @@ def _receive_desk_save(request):
     return False, describe(body)
 
 
-def _values(post, prefix):
+def _values(post, prefix, *, comment_prefix=None, flag_prefix=None, alarm_prefix=None, show_prefix=None):
     """Collect parameter values; MULTI_CHOICE may post multiple values for one key."""
+    comment_prefix = comment_prefix or 'comment-'
+    flag_prefix = flag_prefix or 'flag-'
+    alarm_prefix = alarm_prefix or 'alarm-'
+    show_prefix = show_prefix or 'show-'
     rows = []
     seen = set()
     for key in post.keys():
@@ -89,11 +93,11 @@ def _values(post, prefix):
         parts = [str(v).strip() for v in post.getlist(key) if str(v).strip()]
         if not parts:
             continue
-        comment = (post.get(f'comment-{param_id}') or '').strip()
-        flag = (post.get(f'flag-{param_id}') or '').strip()
-        if (post.get(f'alarm-{param_id}') or '').strip() == 'CRITICAL' and flag in ('', 'NORMAL'):
+        comment = (post.get(f'{comment_prefix}{param_id}') or '').strip()
+        flag = (post.get(f'{flag_prefix}{param_id}') or '').strip()
+        if (post.get(f'{alarm_prefix}{param_id}') or '').strip() == 'CRITICAL' and flag in ('', 'NORMAL'):
             flag = 'CRITICAL_HIGH'
-        show = post.get(f'show-{param_id}')
+        show = post.get(f'{show_prefix}{param_id}')
         rows.append({
             'parameter': param_id,
             'value': ', '.join(parts),
@@ -102,6 +106,19 @@ def _values(post, prefix):
             'show_on_report': show not in ('0', 'no', 'No', 'false'),
         })
     return rows
+
+
+def _values_for_sample(post, sample_key):
+    """Namespaced fields for multi-test result entry: param-<sample>-<parameter>."""
+    key = str(sample_key)
+    return _values(
+        post,
+        f'param-{key}-',
+        comment_prefix=f'comment-{key}-',
+        flag_prefix=f'flag-{key}-',
+        alarm_prefix=f'alarm-{key}-',
+        show_prefix=f'show-{key}-',
+    )
 
 
 def handle_laboratory_post(request):
@@ -151,6 +168,11 @@ def handle_laboratory_post(request):
     if action == 'complete_processing':
         return _finish(*call_action(SampleViewSet, 'complete_processing', user, post.get('sample'), {'notes': post.get('notes', '')}), 'Processing completed.')
     if action == 'enter_result':
+        sample_ids = [v for v in post.getlist('sample_ids') if v]
+        if not sample_ids and post.get('sample'):
+            sample_ids = [post.get('sample')]
+        if len(sample_ids) > 1 or (sample_ids and any(k.startswith(f'param-{sample_ids[0]}-') for k in post.keys())):
+            return _enter_results_multi(request, sample_ids)
         payload = {
             'narrative': post.get('narrative', ''),
             'remarks': post.get('remarks', ''),
@@ -160,16 +182,35 @@ def handle_laboratory_post(request):
         if post.get('template'):
             payload['template'] = post.get('template')
         return _finish(*call_action(SampleViewSet, 'enter_result', user, post.get('sample'), payload), 'Draft result saved.')
+    if action == 'enter_results':
+        return _enter_results_multi(request, [v for v in post.getlist('sample_ids') if v])
     if action == 'submit_review':
         return _finish(*call_action(LabResultViewSet, 'submit_review', user, post.get('result'), {'note': post.get('note', '')}), 'Result submitted for review.')
     if action == 'review':
         return _finish(*call_action(LabResultViewSet, 'review', user, post.get('result'), {
             'decision': post.get('decision'), 'note': post.get('note', ''),
         }), 'Review recorded.')
+    if action == 'first_review':
+        return _first_review_desk_action(request, decision='APPROVE')
+    if action == 'reject_review':
+        return _first_review_desk_action(request, decision='REJECT')
+    if action == 'hold_review':
+        return _first_review_desk_action(request, decision='HOLD')
+    if action == 'clear_hold':
+        return _first_review_desk_action(request, decision='CLEAR_HOLD')
+    if action == 'skip_review':
+        return _first_review_desk_action(request, decision='SKIP')
+    if action == 'unskip_review':
+        return _first_review_desk_action(request, decision='UNSKIP')
+    if action == 'save_review_notes':
+        return _save_review_notes(request)
     if action == 'authenticate':
         return _finish(*call_action(LabResultViewSet, 'authenticate', user, post.get('result'), {'note': post.get('note', '')}), 'Result authenticated.')
     if action == 'release':
-        return _finish(*call_action(LabResultViewSet, 'release', user, post.get('result'), {'note': post.get('note', '')}), 'Result released.')
+        payload = {'note': post.get('note', '')}
+        if (post.get('confirm_partial_release') or '').strip() in ('1', 'true', 'yes', 'on'):
+            payload['confirm_partial_release'] = '1'
+        return _finish(*call_action(LabResultViewSet, 'release', user, post.get('result'), payload), 'Result released.')
     if action == 'amend':
         return _finish(*call_action(LabResultViewSet, 'amend', user, post.get('result'), {
             'reason': post.get('reason', ''), 'narrative': post.get('narrative', ''), 'values': _values(post, 'amend-'),
@@ -663,6 +704,15 @@ def _tat_label(sample):
 
 
 def _entry_filters(request):
+    selected = []
+    for raw in request.GET.getlist('emulti'):
+        for part in str(raw).split(','):
+            part = part.strip()
+            if part and part not in selected:
+                selected.append(part)
+    esel = (request.GET.get('esel') or '').strip()
+    if esel and esel not in selected:
+        selected.insert(0, esel)
     return {
         'evid': (request.GET.get('evid') or '').strip(),
         'esid': (request.GET.get('esid') or '').strip(),
@@ -673,19 +723,231 @@ def _entry_filters(request):
         'eloc': (request.GET.get('eloc') or '').strip(),
         'echannel': (request.GET.get('echannel') or '').strip(),
         'elist': (request.GET.get('elist') or 'completed').strip().lower(),
-        'esel': (request.GET.get('esel') or '').strip(),
+        'esel': esel,
         'etemplate': (request.GET.get('etemplate') or '').strip(),
+        'emulti': selected,
+    }
+
+
+def _enter_results_multi(request, sample_ids):
+    """Save draft results for one or many selected samples on the entry desk."""
+    ids = []
+    seen = set()
+    for value in sample_ids or []:
+        value = str(value).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ids.append(value)
+    if not ids:
+        return False, 'Select at least one test to save.'
+    shared_narrative = (request.POST.get('narrative') or '').strip()
+    shared_remarks = (request.POST.get('remarks') or '').strip()
+    shared_instrument = (request.POST.get('instrument_name') or '').strip()
+    ok = 0
+    errors = []
+    attempted = 0
+    for sample_id in ids:
+        values = _values_for_sample(request.POST, sample_id)
+        narrative = (request.POST.get(f'narrative-{sample_id}') or shared_narrative or '').strip()
+        remarks = (request.POST.get(f'remarks-{sample_id}') or shared_remarks or '').strip()
+        instrument = (request.POST.get(f'instrument-{sample_id}') or shared_instrument or '').strip()
+        if not values and not narrative:
+            continue
+        attempted += 1
+        payload = {
+            'narrative': narrative,
+            'remarks': remarks,
+            'instrument_name': instrument,
+            'values': values,
+        }
+        template = (request.POST.get(f'template-{sample_id}') or request.POST.get('template') or '').strip()
+        if template:
+            payload['template'] = template
+        status, body = call_action(SampleViewSet, 'enter_result', request.user, sample_id, payload)
+        if 200 <= status < 300:
+            ok += 1
+        else:
+            errors.append(describe(body))
+    if not attempted:
+        return False, 'Enter at least one parameter value or a comment before saving.'
+    if ok and not errors:
+        return True, f'Draft result saved for {ok} test(s).'
+    if ok and errors:
+        return False, f'Saved {ok} test(s); others failed: {errors[0]}'
+    return False, errors[0] if errors else 'Could not save draft results.'
+
+
+def _review_filters(request):
+    return {
+        'rvid': (request.GET.get('rvid') or '').strip(),
+        'rsid': (request.GET.get('rsid') or '').strip(),
+        'rgroup': (request.GET.get('rgroup') or '').strip(),
+        'rtest': (request.GET.get('rtest') or '').strip(),
+        'rfrom': (request.GET.get('rfrom') or '').strip(),
+        'rto': (request.GET.get('rto') or '').strip(),
+        'rloc': (request.GET.get('rloc') or '').strip(),
+        'rchannel': (request.GET.get('rchannel') or '').strip(),
+        'rcollector': (request.GET.get('rcollector') or '').strip(),
+        'rlist': (request.GET.get('rlist') or 'queue').strip().lower(),
+        'rsel': (request.GET.get('rsel') or '').strip(),
+        'rstat': (request.GET.get('rstat') or '').strip() in ('1', 'on', 'true'),
+    }
+
+
+def _review_filter_qs(filters, *, extra=None):
+    from urllib.parse import urlencode
+    data = {k: v for k, v in filters.items() if v not in ('', False, None)}
+    if filters.get('rstat'):
+        data['rstat'] = '1'
+    if extra:
+        data.update(extra)
+    return urlencode(data)
+
+
+def _first_review_result_ids(post):
+    ids = [value for value in post.getlist('result_ids') if value]
+    if post.get('result'):
+        ids.append(post.get('result'))
+    # Preserve order, drop blanks/duplicates.
+    seen = set()
+    ordered = []
+    for value in ids:
+        if value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
+def _first_review_desk_action(request, *, decision):
+    """Apply First Review / hold / skip to one or many selected results."""
+    ids = _first_review_result_ids(request.POST)
+    if not ids:
+        return False, 'Select at least one result in the worklist.'
+    note = (request.POST.get('note') or '').strip()
+    ok = 0
+    errors = []
+    for result_id in ids:
+        if decision == 'APPROVE':
+            status, body = call_action(LabResultViewSet, 'review', request.user, result_id, {
+                'decision': 'APPROVE', 'note': note,
+            })
+        elif decision == 'REJECT':
+            status, body = call_action(LabResultViewSet, 'review', request.user, result_id, {
+                'decision': 'REJECT', 'note': note,
+            })
+        elif decision == 'HOLD':
+            status, body = call_action(LabResultViewSet, 'hold_review', request.user, result_id, {'note': note})
+        elif decision == 'CLEAR_HOLD':
+            status, body = call_action(LabResultViewSet, 'clear_hold', request.user, result_id, {'note': note})
+        elif decision == 'SKIP':
+            status, body = call_action(LabResultViewSet, 'skip_review', request.user, result_id, {'note': note})
+        elif decision == 'UNSKIP':
+            status, body = call_action(LabResultViewSet, 'unskip_review', request.user, result_id, {'note': note})
+        else:
+            return False, 'Unknown first-review action.'
+        if 200 <= status < 300:
+            ok += 1
+        else:
+            errors.append(describe(body))
+    labels = {
+        'APPROVE': 'First review approved',
+        'REJECT': 'Result rejected for correction',
+        'HOLD': 'Placed on hold',
+        'CLEAR_HOLD': 'Hold cleared',
+        'SKIP': 'Skipped in worklist',
+        'UNSKIP': 'Returned to worklist',
+    }
+    if ok and not errors:
+        return True, f'{labels[decision]} for {ok} result(s).'
+    if ok and errors:
+        return False, f'{labels[decision]} for {ok}; others failed: {errors[0]}'
+    return False, errors[0] if errors else 'First review action failed.'
+
+
+def _save_review_notes(request):
+    from django.core.exceptions import PermissionDenied, ValidationError
+
+    from laboratory.api import require
+    from laboratory.models import LabResult
+
+    result_id = (request.POST.get('result') or '').strip()
+    if not result_id:
+        return False, 'Open a result before saving review notes.'
+    result = LabResult.objects.select_related('sample__centre').filter(pk=result_id).first()
+    if result is None:
+        return False, 'Result not found.'
+    try:
+        require(request.user, result.sample.centre, 'can_edit')
+    except (PermissionDenied, ValidationError) as exc:
+        return False, str(exc)
+    if result.status not in ('DRAFT', 'SUBMITTED'):
+        return False, 'Notes can only be updated on draft or submitted results.'
+    result.narrative = (request.POST.get('narrative') or '').strip()
+    result.remarks = (request.POST.get('remarks') or '').strip()
+    result.save(update_fields=['narrative', 'remarks', 'updated_at'])
+    return True, 'Review comments and remarks saved.'
+
+
+def _entry_panel_for_sample(sample, *, preferred_template=None):
+    """Build one test panel (fields + saved values) for the result-entry grid."""
+    from laboratory.templates_svc import entry_fields_for_sample
+    from laboratory.models import ResultTemplate
+
+    sample.result_row = _result_of(sample)
+    sample.tat_label = _tat_label(sample)
+    template, fields = entry_fields_for_sample(sample, preferred_template)
+    saved = {}
+    if sample.result_row:
+        for row in sample.result_row.values.select_related('parameter'):
+            saved[row.parameter_id] = row
+    for field in fields:
+        row = saved.get(field['parameter'].pk)
+        field['saved_value'] = row.value if row else ''
+        field['saved_choices'] = [part.strip() for part in (row.value or '').split(',') if part.strip()] if row else []
+        field['saved_flag'] = row.flag if row else ''
+        field['saved_comment'] = row.comment if row else ''
+        field['saved_show'] = row.show_on_report if row else field['include_in_report']
+        field['alarm'] = 'CRITICAL' if (field['saved_flag'] or '').startswith('CRITICAL') else ''
+        # Plain preview for the param-note cell (HTML comments from the word editor).
+        comment = field['saved_comment'] or ''
+        field['comment_preview'] = (
+            comment.replace('<br>', ' ').replace('<br/>', ' ').replace('<br />', ' ')
+        )
+        for tag in ('</p>', '</div>', '</li>'):
+            field['comment_preview'] = field['comment_preview'].replace(tag, ' ')
+        while '<' in field['comment_preview'] and '>' in field['comment_preview']:
+            start = field['comment_preview'].find('<')
+            end = field['comment_preview'].find('>', start)
+            if end < 0:
+                break
+            field['comment_preview'] = field['comment_preview'][:start] + field['comment_preview'][end + 1:]
+        field['comment_preview'] = ' '.join(field['comment_preview'].split())
+    templates = list(
+        ResultTemplate.objects.filter(test=sample.order.test, is_active=True)
+        .exclude(status='RETIRED')
+        .order_by('-version', 'name')
+    )
+    return {
+        'sample': sample,
+        'template': template,
+        'fields': fields,
+        'templates': templates,
+        'narrative': sample.result_row.narrative if sample.result_row else '',
+        'remarks': sample.result_row.remarks if sample.result_row else '',
+        'instrument_name': sample.result_row.instrument_name if sample.result_row else '',
     }
 
 
 def _build_entry_context(request, samples, centre_rows):
-    """Result-entry workbench: filtered worklist plus the selected sample's parameter grid."""
+    """Result-entry workbench: filtered worklist plus multi-select parameter panels."""
     from django.db.models import Exists, OuterRef, Q
     from django.utils.dateparse import parse_date
+    from urllib.parse import urlencode
 
     from integrations.models import Analyzer
     from laboratory.models import ResultTemplate, SampleProcessing, ServiceGroup
-    from laboratory.templates_svc import entry_fields_for_sample
     from patients.models import CHANNEL_CHOICES
     from referrals.models import ReferralAttribution
 
@@ -724,54 +986,76 @@ def _build_entry_context(request, samples, centre_rows):
     for sample in page.object_list:
         sample.tat_label = _tat_label(sample)
         sample.result_row = _result_of(sample)
-    selected = None
-    if filters['esel']:
+
+    selected_ids = list(filters['emulti'])
+    selected_rows = []
+    if selected_ids:
         from django.core.exceptions import ValidationError
-        try:
-            selected = queue.filter(pk=filters['esel']).first()
-        except (ValidationError, ValueError):
-            selected = None
-    if selected is None:
-        selected = page.object_list[0] if page.object_list else None
+        for sid in selected_ids:
+            try:
+                row = queue.filter(pk=sid).first()
+            except (ValidationError, ValueError):
+                row = None
+            if row is not None:
+                selected_rows.append(row)
+    if not selected_rows and page.object_list:
+        selected_rows = [page.object_list[0]]
+        selected_ids = [str(selected_rows[0].pk)]
+        filters['esel'] = selected_ids[0]
+        filters['emulti'] = selected_ids
+
+    # Keep multi-select on one visit (same patient) like the enterprise desk.
+    if selected_rows:
+        visit_id = selected_rows[0].order.visit_id
+        selected_rows = [row for row in selected_rows if row.order.visit_id == visit_id]
+        selected_ids = [str(row.pk) for row in selected_rows]
+        filters['emulti'] = selected_ids
+        filters['esel'] = selected_ids[0]
+        # Prefer showing other ready tests from the same visit in the worklist.
+        visit_peers = list(
+            queue.filter(order__visit_id=visit_id).order_by('order__test__name', 'sample_id')[:40]
+        )
+        if visit_peers:
+            for sample in visit_peers:
+                sample.tat_label = _tat_label(sample)
+                sample.result_row = _result_of(sample)
+            # Merge peers into the visible page list without breaking pagination object.
+            page_ids = {str(s.pk) for s in page.object_list}
+            for peer in visit_peers:
+                if str(peer.pk) not in page_ids:
+                    page.object_list.append(peer)
+                    page_ids.add(str(peer.pk))
+
+    selected_set = set(selected_ids)
+    for sample in page.object_list:
+        sample.is_entry_selected = str(sample.pk) in selected_set
+
     work = None
-    if selected is not None:
-        selected.result_row = _result_of(selected)
-        selected.tat_label = _tat_label(selected)
+    if selected_rows:
+        focus = selected_rows[0]
         preferred = None
         if filters['etemplate'].isdigit():
             preferred = ResultTemplate.objects.filter(
-                pk=int(filters['etemplate']), test=selected.order.test, is_active=True,
+                pk=int(filters['etemplate']), test=focus.order.test, is_active=True,
             ).first()
-        template, fields = entry_fields_for_sample(selected, preferred)
-        saved = {}
-        if selected.result_row:
-            for row in selected.result_row.values.select_related('parameter'):
-                saved[row.parameter_id] = row
-        for field in fields:
-            row = saved.get(field['parameter'].pk)
-            field['saved_value'] = row.value if row else ''
-            field['saved_choices'] = [part.strip() for part in (row.value or '').split(',') if part.strip()] if row else []
-            field['saved_flag'] = row.flag if row else ''
-            field['saved_comment'] = row.comment if row else ''
-            field['saved_show'] = row.show_on_report if row else field['include_in_report']
-            field['alarm'] = 'CRITICAL' if (field['saved_flag'] or '').startswith('CRITICAL') else ''
-        visit = selected.order.visit
+        panels = []
+        for index, sample in enumerate(selected_rows):
+            pref = preferred if index == 0 else None
+            panels.append(_entry_panel_for_sample(sample, preferred_template=pref))
+        visit = focus.order.visit
         patient = visit.patient
         doctor = ''
         attribution = ReferralAttribution.objects.select_related('doctor').filter(visit=visit).first()
         if attribution and attribution.doctor_id:
             doctor = str(attribution.doctor)
-        templates = list(
-            ResultTemplate.objects.filter(test=selected.order.test, is_active=True)
-            .exclude(status='RETIRED')
-            .order_by('-version', 'name')
-        )
         work = {
-            'sample': selected,
-            'template': template,
-            'fields': fields,
-            'templates': templates,
-            'analyzers': list(Analyzer.objects.filter(centre=selected.centre, is_active=True).order_by('name')),
+            'sample': focus,
+            'panels': panels,
+            'selected_ids': selected_ids,
+            'template': panels[0]['template'] if panels else None,
+            'fields': panels[0]['fields'] if panels else [],
+            'templates': panels[0]['templates'] if panels else [],
+            'analyzers': list(Analyzer.objects.filter(centre=focus.centre, is_active=True).order_by('name')),
             'patient': {
                 'uhid': patient.uhid,
                 'name': f'{patient.first_name} {patient.last_name}'.strip(),
@@ -786,10 +1070,24 @@ def _build_entry_context(request, samples, centre_rows):
                 'doctor': doctor,
                 'client_phone': (visit.client.phone if visit.client_id else '') or '',
             },
-            'narrative': selected.result_row.narrative if selected.result_row else '',
-            'remarks': selected.result_row.remarks if selected.result_row else '',
-            'instrument_name': selected.result_row.instrument_name if selected.result_row else '',
+            'narrative': panels[0]['narrative'] if panels else '',
+            'remarks': panels[0]['remarks'] if panels else '',
+            'instrument_name': panels[0]['instrument_name'] if panels else '',
         }
+
+    base_filter = {
+        'stage': 'entry',
+        'elist': filters['elist'],
+        'evid': filters['evid'],
+        'esid': filters['esid'],
+        'egroup': filters['egroup'],
+        'etest': filters['etest'],
+        'efrom': filters['efrom'],
+        'eto': filters['eto'],
+        'eloc': filters['eloc'],
+        'echannel': filters['echannel'],
+    }
+    base_filter = {k: v for k, v in base_filter.items() if v}
     return {
         'entry_samples': page,
         'entry_filters': filters,
@@ -797,6 +1095,7 @@ def _build_entry_context(request, samples, centre_rows):
         'entry_groups': ServiceGroup.objects.order_by('name'),
         'entry_centres': centre_rows,
         'entry_channels': CHANNEL_CHOICES,
+        'entry_base_qs': urlencode(base_filter),
         'entry_flags': [
             ('', '—'),
             ('NORMAL', 'N'),
@@ -805,6 +1104,172 @@ def _build_entry_context(request, samples, centre_rows):
             ('CRITICAL_LOW', 'CL'),
             ('CRITICAL_HIGH', 'CH'),
         ],
+    }
+
+
+def _build_review_context(request, results, centre_rows):
+    """First Review desk: filtered services worklist + visit-scoped parameter grid."""
+    from django.db.models import Q
+    from django.utils.dateparse import parse_date
+
+    from laboratory.models import ServiceGroup
+    from laboratory.templates_svc import entry_fields_for_sample
+    from patients.models import CHANNEL_CHOICES
+    from referrals.models import ReferralAttribution
+
+    filters = _review_filters(request)
+    base = results.filter(status__in=['DRAFT', 'SUBMITTED']).select_related(
+        'sample__centre', 'sample__order__test__service_group', 'sample__order__stat',
+        'sample__order__visit__patient', 'sample__order__visit__centre', 'sample__order__visit__client',
+        'sample__collected_by', 'entered_by', 'held_by',
+    ).prefetch_related('values__parameter')
+
+    queue = base
+    if filters['rvid']:
+        queue = queue.filter(sample__order__visit__visit_id__icontains=filters['rvid'])
+    if filters['rsid']:
+        queue = queue.filter(sample__sample_id__icontains=filters['rsid'])
+    if filters['rgroup'].isdigit():
+        queue = queue.filter(sample__order__test__service_group_id=int(filters['rgroup']))
+    if filters['rtest']:
+        queue = queue.filter(sample__order__test__name__icontains=filters['rtest'])
+    start = parse_date(filters['rfrom'])
+    end = parse_date(filters['rto'])
+    if start:
+        queue = queue.filter(Q(sample__collected_at__date__gte=start) | Q(entered_at__date__gte=start))
+    if end:
+        queue = queue.filter(Q(sample__collected_at__date__lte=end) | Q(entered_at__date__lte=end))
+    if filters['rloc']:
+        queue = queue.filter(sample__centre_id=filters['rloc'])
+    if filters['rchannel']:
+        queue = queue.filter(sample__order__visit__referral_source=filters['rchannel'])
+    if filters['rcollector']:
+        queue = queue.filter(
+            Q(sample__collected_by__username__icontains=filters['rcollector'])
+            | Q(sample__collected_by__first_name__icontains=filters['rcollector'])
+            | Q(sample__collected_by__last_name__icontains=filters['rcollector'])
+            | Q(sample__collected_by__staff_id__icontains=filters['rcollector'])
+        )
+    if filters['rstat']:
+        queue = queue.filter(sample__order__stat__name__icontains='stat')
+
+    chip = filters['rlist']
+    if chip == 'holds':
+        queue = queue.filter(on_hold=True)
+    elif chip == 'skipped':
+        queue = queue.filter(review_skipped=True)
+    elif chip == 'draft':
+        queue = queue.filter(status='DRAFT', on_hold=False, review_skipped=False)
+    elif chip == 'submitted':
+        queue = queue.filter(status='SUBMITTED', on_hold=False, review_skipped=False)
+    else:
+        # Active queue: not held, not skipped.
+        queue = queue.filter(on_hold=False, review_skipped=False)
+
+    queue = queue.order_by('-updated_at')
+    page = paginate(request, queue, 'rpage')
+    for row in page.object_list:
+        row.tat_label = _tat_label(row.sample)
+        row.has_critical = any((v.flag or '').startswith('CRITICAL') for v in row.values.all())
+        row.has_abnormal = any((v.flag or '') in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH') for v in row.values.all())
+
+    selected = None
+    if filters['rsel']:
+        from django.core.exceptions import ValidationError
+        try:
+            selected = base.filter(pk=filters['rsel']).first()
+        except (ValidationError, ValueError):
+            selected = None
+    if selected is None and page.object_list:
+        selected = page.object_list[0]
+
+    work = None
+    if selected is not None:
+        visit = selected.sample.order.visit
+        patient = visit.patient
+        doctor = ''
+        attribution = ReferralAttribution.objects.select_related('doctor').filter(visit=visit).first()
+        if attribution and attribution.doctor_id:
+            doctor = str(attribution.doctor)
+        siblings = list(
+            base.filter(sample__order__visit=visit)
+            .filter(Q(pk=selected.pk) | Q(on_hold=False, review_skipped=False) | Q(on_hold=True))
+            .order_by('sample__order__test__name', 'sample__sample_id')
+        )
+        # Prefer showing active + currently selected held item for the visit.
+        if selected.on_hold or selected.review_skipped:
+            if selected not in siblings:
+                siblings.insert(0, selected)
+        panels = []
+        critical_at = None
+        for result in siblings:
+            template, fields = entry_fields_for_sample(result.sample, result.template)
+            saved = {row.parameter_id: row for row in result.values.all()}
+            for field in fields:
+                row = saved.get(field['parameter'].pk)
+                flag = row.flag if row else ''
+                field['saved_value'] = row.value if row else ''
+                field['saved_flag'] = flag
+                field['saved_comment'] = row.comment if row else ''
+                field['saved_show'] = row.show_on_report if row else field['include_in_report']
+                field['reference_text'] = (row.reference_display if row and row.reference_display else field.get('reference_display') or '')
+                field['alarm'] = 'CRITICAL' if (flag or '').startswith('CRITICAL') else ''
+                field['is_abnormal'] = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
+                if field['alarm'] and (critical_at is None or result.updated_at > critical_at):
+                    critical_at = result.updated_at
+            panels.append({
+                'result': result,
+                'sample': result.sample,
+                'template': template,
+                'fields': fields,
+                'editable': result.status == 'DRAFT' and not result.on_hold,
+                'can_approve': result.status == 'SUBMITTED' and not result.on_hold,
+                'can_submit': result.status == 'DRAFT' and not result.on_hold,
+            })
+        work = {
+            'focus': selected,
+            'panels': panels,
+            'patient': {
+                'uhid': patient.uhid,
+                'name': f'{patient.first_name} {patient.last_name}'.strip().upper(),
+                'title': getattr(patient, 'title', '') or '',
+                'sex': patient.get_sex_display() if patient.sex else '',
+                'age': _age_label(patient),
+                'mobile': f'{patient.phone_country_code} {patient.phone_number}'.strip(),
+                'visit_id': visit.visit_id,
+                'visit_date': visit.created_at,
+                'client': (visit.client.name if visit.client_id else visit.client_name) or '',
+                'channel': visit.get_referral_source_display(),
+                'centre': visit.centre.name,
+                'doctor': doctor,
+                'ward': getattr(visit, 'ward_name', '') or getattr(visit, 'ward', '') or '',
+            },
+            'narrative': selected.narrative or '',
+            'remarks': selected.remarks or '',
+            'critical_at': critical_at,
+            'filter_qs': _review_filter_qs(filters),
+        }
+
+    holds = base.filter(on_hold=True).order_by('-hold_at', '-updated_at')[:20]
+    return {
+        'review_results': page,
+        'review_filters': filters,
+        'review_work': work,
+        'review_holds': holds,
+        'review_hold_count': base.filter(on_hold=True).count(),
+        'review_groups': ServiceGroup.objects.order_by('name'),
+        'review_centres': centre_rows,
+        'review_channels': CHANNEL_CHOICES,
+        'review_flags': [
+            ('', '—'),
+            ('NORMAL', 'N'),
+            ('LOW', 'L'),
+            ('HIGH', 'H'),
+            ('CRITICAL_LOW', 'CL'),
+            ('CRITICAL_HIGH', 'CH'),
+        ],
+        'review_clear_href': '?stage=review',
+        'review_filter_qs': _review_filter_qs(filters),
     }
 
 
@@ -863,12 +1328,23 @@ def build_laboratory_context(request):
     recent_qc = QcRun.objects.filter(material__in=qc_materials).select_related('material', 'parameter').order_by('-run_at')[:20]
 
     sample_counts = {status: samples.filter(status=status).count() for status, _label in Sample.STATUS_CHOICES}
+    # Badges must match what each desk can open. Do not count already-accepted /
+    # in-processing samples on Department Receiving — that left a non-zero badge
+    # with an empty tube grid after accept.
+    dispatched_batches = batches.filter(status='DISPATCHED')
+    pending_receive_tubes = samples.filter(
+        status='BATCHED',
+        batch_memberships__batch__status='DISPATCHED',
+    ).distinct().count()
+    awaiting_dept_start = sample_counts.get('RECEIVED', 0)
     stage_counts = {
         'batch': sample_counts.get('COLLECTED', 0),
-        'receive': batches.filter(status='DISPATCHED').count() + sample_counts.get('BATCHED', 0),
-        'process': sample_counts.get('RECEIVED', 0) + sample_counts.get('PROCESSING', 0),
+        'receive': pending_receive_tubes or dispatched_batches.count(),
+        'process': pending_receive_tubes + awaiting_dept_start,
         'entry': samples.filter(status='PROCESSING').count() + sample_counts.get('RESULT_ENTERED', 0),
-        'review': results.filter(status__in=['DRAFT', 'SUBMITTED']).count(),
+        'review': results.filter(
+            status__in=['DRAFT', 'SUBMITTED'], on_hold=False, review_skipped=False,
+        ).count(),
         'auth': results.filter(status='REVIEWED').count(),
         'release': results.filter(status='AUTHENTICATED').count(),
         'overview': samples.exclude(status__in=['RELEASED', 'CANCELLED', 'REJECTED', 'SUPERSEDED']).count(),
@@ -892,30 +1368,42 @@ def build_laboratory_context(request):
 
     if stage == 'batch':
         ctx.update(_build_batch_generation_context(request, collected, batches, centre_rows, batch_centre))
+        ctx.update(_build_receiving_history_context(request, samples, stage='batch'))
     elif stage == 'receive':
         ctx.update(_build_batch_receiving_context(request, batches))
+        ctx.update(_build_receiving_history_context(request, samples, stage='receive'))
     elif stage == 'process':
         ctx.update(_build_department_receiving_context(request, batches, samples))
+        ctx.update(_build_receiving_history_context(request, samples, stage='process'))
     elif stage == 'entry':
         ctx.update(_build_entry_context(request, samples, centre_rows))
     elif stage == 'review':
-        ctx['review_results'] = paginate(
-            request,
-            results.filter(status__in=['DRAFT', 'SUBMITTED']).order_by('-updated_at'),
-            'rpage',
-        )
+        ctx.update(_build_review_context(request, results, centre_rows))
     elif stage == 'auth':
         ctx['auth_results'] = paginate(
             request,
             results.filter(status='REVIEWED').order_by('-reviewed_at'),
             'rpage',
         )
+        ctx['auth_user_has_signature'] = bool(getattr(getattr(user, 'signature', None), 'name', ''))
+        ctx['auth_same_user_lifecycle_centres'] = {
+            str(row.centre_id)
+            for row in user.centre_access.filter(can_view=True, centre__allow_same_user_result_lifecycle=True)
+        } if hasattr(user, 'centre_access') else set()
     elif stage == 'release':
-        ctx['release_results'] = paginate(
+        from billing.eligibility import sibling_workflow_release_blockers
+        release_page = paginate(
             request,
             results.filter(status='AUTHENTICATED').order_by('-authenticated_at'),
             'rpage',
         )
+        for row in release_page.object_list:
+            row.sibling_blockers = sibling_workflow_release_blockers(row)
+            row.partial_confirm_message = (
+                ' '.join(row.sibling_blockers)
+                + ' Release this ready result anyway and leave unfinished test(s) for later?'
+            ) if row.sibling_blockers else ''
+        ctx['release_results'] = release_page
         ctx['recent_released'] = results.filter(status__in=['RELEASED', 'AMENDED']).order_by('-released_at')[:15]
     else:
         recent_activity = SampleActivity.objects.select_related(
@@ -1123,11 +1611,14 @@ def _build_batch_receiving_context(request, batches):
             | Q(department__icontains=service_group)
         ).distinct()
 
+    browse = (request.GET.get('browse') or '') == '1'
     selected = None
     if batch_key:
         selected = queue.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
         if selected is None:
             selected = batches.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
+    elif not query and not browse:
+        selected = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at').first()
 
     desk_rows = []
     pending_count = 0
@@ -1187,7 +1678,8 @@ def _build_batch_receiving_context(request, batches):
     if service_group:
         filters['service_group'] = service_group
     filter_qs = urlencode(filters)
-    clear_params = {'stage': 'receive', 'browse': '1', **filters}
+    # Clear resets filters and re-enables auto-open of the next dispatched batch.
+    clear_params = {'stage': 'receive', **filters}
     grid_params = {'stage': 'receive', 'view': 'grid', **filters}
     if selected is not None:
         grid_params['batch'] = str(selected.pk)
@@ -1283,6 +1775,14 @@ def _build_department_receiving_context(request, batches, samples):
             selected = batches.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
     elif not query and not browse:
         selected = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at').first()
+        if selected is None:
+            # After accept, keep the desk useful: open a recently received batch
+            # that still has tubes to start/complete processing.
+            selected = (
+                queue.filter(status='RECEIVED', items__sample__status__in=['RECEIVED', 'PROCESSING'])
+                .order_by('-received_at', '-created_at')
+                .first()
+            )
 
     desk_rows = []
     pending_count = 0
@@ -1360,11 +1860,13 @@ def _build_department_receiving_context(request, batches, samples):
         filters['hold_bills'] = '1'
     if selected is not None:
         filters['batch'] = str(selected.pk)
-    clear_href = '?stage=process&browse=1'
-    grid_filters = dict(filters)
+    # Clear resets search/filters and re-opens the next pending/received batch.
+    clear_href = '?stage=process'
+    grid_filters = {k: v for k, v in filters.items()}
     grid_filters['view'] = '' if view == 'grid' else 'grid'
     service_groups = list(ServiceGroup.objects.filter(is_active=True).order_by('name').values_list('name', flat=True))
     pending_batches = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at')
+    recent_received = queue.filter(status='RECEIVED').order_by('-received_at', '-created_at')
     return {
         'dept_selected_batch': selected,
         'dept_rows': desk_rows,
@@ -1382,5 +1884,83 @@ def _build_department_receiving_context(request, batches, samples):
         'dept_grid_href': '?' + urlencode(grid_filters),
         'dept_editable': bool(selected and selected.status == 'DISPATCHED'),
         'dept_pending_batches': paginate(request, pending_batches, 'ppage'),
+        'dept_recent_received': paginate(request, recent_received, 'rpage'),
         'dept_filter_qs': urlencode({k: v for k, v in filters.items() if k not in ('stage', 'batch')}),
+    }
+
+
+def _build_receiving_history_context(request, samples, *, stage):
+    """Who batched / dispatched / department-received samples, and when."""
+    from django.db.models import Q
+    from django.utils.dateparse import parse_date
+
+    action_map = {
+        'batch': ('BATCHED', 'DISPATCHED'),
+        'receive': ('DISPATCHED', 'DEPARTMENT_RECEIVED', 'RECEIVE_HOLD', 'RECEIVE_MISSING', 'REJECTED'),
+        'process': ('DEPARTMENT_RECEIVED', 'RECEIVE_HOLD', 'RECEIVE_MISSING', 'REJECTED', 'BATCHED', 'DISPATCHED'),
+    }
+    actions = action_map.get(stage, ('BATCHED', 'DISPATCHED', 'DEPARTMENT_RECEIVED'))
+    query = (request.GET.get('hq') or '').strip()
+    date_from = (request.GET.get('hfrom') or '').strip()
+    date_to = (request.GET.get('hto') or '').strip()
+    start = parse_date(date_from)
+    end = parse_date(date_to)
+
+    history = SampleActivity.objects.filter(
+        action__in=actions,
+        sample_id__in=samples.values_list('pk', flat=True),
+    ).select_related(
+        'sample', 'sample__centre', 'sample__order__test', 'sample__order__visit__patient', 'performed_by',
+    )
+    if query:
+        history = history.filter(
+            Q(sample__sample_id__icontains=query)
+            | Q(note__icontains=query)
+            | Q(performed_by__username__icontains=query)
+            | Q(performed_by__first_name__icontains=query)
+            | Q(performed_by__last_name__icontains=query)
+            | Q(sample__order__visit__patient__uhid__icontains=query)
+            | Q(sample__order__visit__patient__first_name__icontains=query)
+            | Q(sample__order__visit__patient__last_name__icontains=query)
+        )
+    if start:
+        history = history.filter(created_at__date__gte=start)
+    if end:
+        history = history.filter(created_at__date__lte=end)
+
+    labels = {
+        'BATCHED': 'Batch generation',
+        'DISPATCHED': 'Batch dispatched',
+        'DEPARTMENT_RECEIVED': 'Department received',
+        'RECEIVE_HOLD': 'Receive hold',
+        'RECEIVE_MISSING': 'Marked missing',
+        'REJECTED': 'Rejected at receiving',
+    }
+    rows = []
+    for row in history.order_by('-created_at')[:500]:
+        actor = row.performed_by
+        rows.append({
+            'when': row.created_at,
+            'action': row.action,
+            'action_label': labels.get(row.action, row.action),
+            'sample_id': row.sample.sample_id,
+            'patient': f'{row.sample.order.visit.patient.first_name} {row.sample.order.visit.patient.last_name}'.strip(),
+            'test': row.sample.order.test.name,
+            'centre': row.sample.centre.code if row.sample.centre_id else '',
+            'note': row.note or '',
+            'who': (
+                getattr(actor, 'get_full_name', lambda: '')()
+                or getattr(actor, 'username', '')
+                or getattr(actor, 'staff_id', '')
+                or '—'
+            ) if actor else '—',
+            'from_status': row.from_status,
+            'to_status': row.to_status,
+        })
+    return {
+        'receiving_history': paginate(request, rows, 'hpage'),
+        'history_query': query,
+        'history_from': date_from,
+        'history_to': date_to,
+        'history_stage': stage,
     }

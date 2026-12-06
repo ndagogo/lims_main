@@ -6,279 +6,300 @@
     <div>
       <div class="eyebrow">Settings · Workflows</div>
       <h1>Workflow builder</h1>
+      <p class="muted small mb-0">Build the path as a list of steps. Transitions are created for you. Existing orders keep their bound version when you publish.</p>
     </div>
-    {% if editable %}
-    <button class="btn btn-primary" type="submit" form="reorder-form">Save workflow</button>
-    {% else %}
-    <button class="btn btn-primary" type="button" disabled title="Open a draft version to save step order">Save workflow</button>
-    {% endif %}
-    <a class="btn btn-outline-dark" href="{% url 'platform-workflow-guide' %}">Download guide (PDF)</a>
+    <div class="d-flex flex-wrap gap-2">
+      <button class="btn btn-outline-dark" type="button" data-wf-open="wf-coverage">Coverage{% if coverage_gaps %} ({{ coverage_gaps }} gaps){% endif %}</button>
+      <button class="btn btn-outline-dark" type="button" data-wf-open="wf-guided">Guided setup</button>
+      {% if selected %}
+      <button class="btn btn-outline-dark" type="button" data-wf-open="wf-sim">Test this workflow</button>
+      {% endif %}
+      <a class="btn btn-outline-dark" href="{% url 'platform-workflow-guide' %}">Guide (PDF)</a>
+    </div>
   </div>
 
   <div class="wf-filters mb-3">
     <a class="wf-filter {% if lane == 'ALL' %}is-on{% endif %}" href="?lane=ALL">All workflows</a>
     {% for row in canvas_workflows %}
-    <a class="wf-filter {% if lane == row.code %}is-on{% endif %}" href="?lane={{ row.code }}&workflow={{ row.pk }}">{{ row.lane_label }}</a>
+    <a class="wf-filter {% if lane == row.code or selected and selected.code == row.code and lane != 'ALL' and lane != 'NEW' %}is-on{% endif %}" href="?lane={{ row.code }}&workflow={{ row.pk }}">{{ row.lane_label }}</a>
     {% endfor %}
     <a class="wf-filter {% if lane == 'NEW' %}is-on{% endif %}" href="?lane=NEW">+ New</a>
   </div>
 
   <div class="wf-layout">
-    <section class="wf-card wf-steps">
-      <h2>Steps</h2>
-      <div class="wf-palette" id="step-palette">
-        {% for step in step_palette %}
-        <div class="wf-chip" draggable="true" data-code="{{ step.code }}" data-name="{{ step.canvas_label }}" data-sample-status="{{ step.sample_status }}">
-          <span class="wf-grip" aria-hidden="true">⋮⋮</span>{{ step.canvas_label }}
-        </div>
-        {% empty %}
-        <p class="muted small mb-0">No steps yet. Create a workflow, then add steps.</p>
-        {% endfor %}
-      </div>
-      <p class="wf-hint">Drag onto the canvas.{% if editable %} Drag to reorder the open draft.{% endif %}</p>
-    </section>
-
-    <section class="wf-card wf-canvas">
-      <h2>Canvas</h2>
+    <section class="wf-card wf-flow-panel">
       {% if lane == 'NEW' or not canvas_workflows %}
-      <form method="post" class="wf-new row g-2 mb-3">
+      <form method="post" class="row g-2 mb-3">
         {% csrf_token %}<input type="hidden" name="action" value="create">
         <div class="col-md-3"><input name="code" class="form-control form-control-sm" placeholder="Code e.g. NORMAL" required></div>
-        <div class="col-md-4"><input name="name" class="form-control form-control-sm" placeholder="Display name" required></div>
-        <div class="col-md-3"><input name="expected_tat_minutes" type="number" min="1" class="form-control form-control-sm" placeholder="Overall TAT (minutes)"></div>
-        <div class="col-md-2"><button class="btn btn-primary btn-sm w-100" type="submit">Create draft</button></div>
-        <div class="col-12"><textarea name="description" class="form-control form-control-sm" rows="2" placeholder="Description"></textarea></div>
+        <div class="col-md-5"><input name="name" class="form-control form-control-sm" placeholder="Display name" required></div>
+        <div class="col-md-4"><button class="btn btn-primary btn-sm w-100" type="submit">Create draft</button></div>
+        <div class="col-12"><textarea name="description" class="form-control form-control-sm" rows="2" placeholder="Description (optional)"></textarea></div>
       </form>
       {% endif %}
 
-      {% for row in visible_canvas %}
-      <div class="wf-lane">
-        <div class="wf-lane-title">{{ row.lane_label }} workflow</div>
-        {% if editable and selected.pk == row.pk %}
-        <form method="post" id="reorder-form">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="reorder_steps">
-          <input type="hidden" name="workflow" value="{{ selected.pk }}">
-          <ul class="wf-track" id="step-list" data-drop="1" data-workflow="{{ selected.pk }}">
-            {% for step in selected.steps.all %}
-            <li draggable="true" data-step-id="{{ step.pk }}">
-              <input type="hidden" name="step_order" value="{{ step.pk }}">
-              <a class="wf-node {% if selected_step and selected_step.pk == step.pk %}is-current{% endif %} {% if step.skip_allowed %}is-optional{% endif %}" href="?lane={{ lane }}&workflow={{ selected.pk }}&step={{ step.pk }}">{{ step.canvas_label }}</a>
-            </li>
-            {% empty %}
-            <li class="muted small">Drop a step here.</li>
-            {% endfor %}
-          </ul>
-        </form>
-        {% else %}
-        <div class="wf-track" {% if row.status == 'DRAFT' %}data-drop="1" data-workflow="{{ row.pk }}"{% else %}data-locked="1"{% endif %}>
-          {% for step in row.steps.all %}
-          <a class="wf-node {% if selected_step and selected_step.pk == step.pk %}is-current{% endif %} {% if step.skip_allowed %}is-optional{% endif %}" href="?lane={{ row.code }}&workflow={{ row.pk }}&step={{ step.pk }}">{{ step.canvas_label }}</a>
-          {% empty %}<span class="muted small">No steps on this workflow.</span>{% endfor %}
+      {% if selected %}
+      <div class="wf-meta">
+        <div>
+          <b>{{ selected.name }}</b>
+          <span>Version {{ selected.version }} ·
+            <span class="badge {% if selected.status == 'PUBLISHED' %}text-bg-success{% elif selected.status == 'DRAFT' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ selected.status }}</span>
+            {% if selected.is_active %}<span class="badge text-bg-primary">Active for new orders</span>{% endif %}
+          </span>
         </div>
-        {% endif %}
+        <div><b>{{ step_tat_total|default:0 }} min</b><span>Overall time (sum of steps)</span></div>
+        <div><b>{{ ordered_steps|length }}</b><span>Steps</span></div>
+        <div><b class="{% if workflow_errors %}text-danger{% else %}text-success{% endif %}">{% if workflow_errors %}{{ workflow_errors }} to fix{% else %}Ready{% endif %}</b><span>Checks</span></div>
       </div>
-      {% empty %}
-      <p class="muted mb-0">No workflows yet. Use + New to create a draft.</p>
-      {% endfor %}
-    </section>
-  </div>
 
-  {% if selected %}
-  <div class="wf-card wf-detail mt-3">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-      <div>
-        <h2 class="h5 mb-1">{{ selected.name }}</h2>
-        <div class="small muted">{{ selected.code }} · version {{ selected.version }} ·
-          <span class="badge {% if selected.status == 'PUBLISHED' %}text-bg-success{% elif selected.status == 'DRAFT' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ selected.status }}</span>
-          {% if selected.is_active %}<span class="badge text-bg-primary">Active for new orders</span>{% endif %}
-        </div>
-      </div>
-      <div class="d-flex flex-wrap gap-2">
+      <div class="d-flex flex-wrap gap-2 mb-3">
         {% if selected.status == 'DRAFT' %}
         <form method="post" class="d-inline">{% csrf_token %}
           <input type="hidden" name="action" value="publish"><input type="hidden" name="workflow" value="{{ selected.pk }}">
           <input type="hidden" name="notes" value="Published from platform workflow builder">
-          <button class="btn btn-sm btn-outline-dark" type="submit" onclick="return confirm('Publish this version? It becomes active for new orders. Existing orders keep their bound version.')">Publish / activate</button>
+          <button class="btn btn-sm btn-primary" type="submit" {% if workflow_errors %}disabled title="Fix checks before publishing"{% endif %}
+            onclick="return confirm('Publish this version? It becomes active for new orders. Orders already in progress keep their bound version.')">Publish</button>
         </form>
         {% endif %}
         <form method="post" class="d-inline">{% csrf_token %}
           <input type="hidden" name="action" value="clone_version"><input type="hidden" name="workflow" value="{{ selected.pk }}">
-          <button class="btn btn-sm btn-outline-dark" type="submit">New version (clone)</button>
+          <button class="btn btn-sm btn-outline-dark" type="submit">{% if selected.status == 'PUBLISHED' %}Edit as new draft{% else %}Clone version{% endif %}</button>
         </form>
-        <a class="btn btn-sm btn-outline-secondary" href="?lane={{ lane }}&workflow={{ selected.pk }}&preview=1#preview">Preview</a>
       </div>
-    </div>
-    {% if not editable %}
-    <div class="alert alert-info py-2 small mb-3">This version is locked. Use <strong>New version (clone)</strong> to edit steps and transitions without affecting orders already in progress.</div>
-    {% endif %}
+      {% if not editable %}
+      <div class="alert alert-info py-2 small">This version is locked. Use <strong>Edit as new draft</strong> to change steps without affecting orders already in progress.</div>
+      {% endif %}
 
-    {% if editable %}
-    <form method="post" class="row g-2 mb-3">
-      {% csrf_token %}<input type="hidden" name="action" value="update"><input type="hidden" name="workflow" value="{{ selected.pk }}">
-      <div class="col-md-6"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" value="{{ selected.name }}"></div>
-      <div class="col-md-3"><label class="form-label small">Overall TAT (min)</label><input name="expected_tat_minutes" type="number" class="form-control form-control-sm" value="{{ selected.expected_tat_minutes|default_if_none:'' }}"></div>
-      <div class="col-md-3 d-flex align-items-end"><button class="btn btn-sm btn-outline-dark w-100" type="submit">Save metadata</button></div>
-      <div class="col-12"><label class="form-label small">Description</label><textarea name="description" class="form-control form-control-sm" rows="2">{{ selected.description }}</textarea></div>
-      <div class="col-12"><label class="form-label small">Leadership notes</label><textarea name="notes" class="form-control form-control-sm" rows="2">{{ selected.notes }}</textarea></div>
-    </form>
-    {% endif %}
-
-    <div class="mb-4">
-      <h3 class="h6">{% if selected_step %}{% if editable %}Configure step{% else %}Step{% endif %} {{ selected_step.code }}{% else %}{% if editable %}Add step{% else %}Step detail{% endif %}{% endif %}</h3>
       {% if editable %}
-      <form method="post" class="row g-2" id="step-editor">
+      <form method="post" id="reorder-form">
         {% csrf_token %}
-        <input type="hidden" name="action" value="{% if selected_step %}update_step{% else %}add_step{% endif %}">
+        <input type="hidden" name="action" value="reorder_steps">
         <input type="hidden" name="workflow" value="{{ selected.pk }}">
-        <input type="hidden" name="required_submitted" value="1">
-        {% if selected_step %}<input type="hidden" name="step" value="{{ selected_step.pk }}">{% endif %}
-        {% if not selected_step %}
-        <div class="col-md-4"><label class="form-label small">Code</label><input name="step_code" class="form-control form-control-sm" required placeholder="REVIEW"></div>
-        {% endif %}
-        <div class="col-md-8"><label class="form-label small">Name</label><input name="step_name" class="form-control form-control-sm" required value="{{ selected_step.name|default:'' }}"></div>
-        <div class="col-md-6">
-          <label class="form-label small">Department</label>
-          <input name="department" class="form-control form-control-sm" list="dept-list" value="{{ selected_step.department|default:'' }}">
-          <datalist id="dept-list">{% for d in department_choices %}<option value="{{ d }}">{% endfor %}</datalist>
+        <div class="wf-flow" id="step-list" data-drop="1" data-workflow="{{ selected.pk }}">
+          {% for step in ordered_steps %}
+          <div class="wf-row" draggable="true" data-step-id="{{ step.pk }}">
+            <input type="hidden" name="step_order" value="{{ step.pk }}">
+            {% if step.skip_allowed %}<div class="wf-skiparc" title="Can be skipped"><span>skip</span></div>{% endif %}
+            <div class="wf-rail"><div class="wf-dot {% if workflow_errors %}{% endif %}"></div>{% if not forloop.last %}<div class="wf-line"></div>{% endif %}</div>
+            <a class="wf-step {% if selected_step and selected_step.pk == step.pk %}is-sel{% endif %} {% if step.skip_allowed %}is-skip{% endif %}"
+               href="?lane={{ lane }}&workflow={{ selected.pk }}&step={{ step.pk }}">
+              <div>
+                <span class="wf-step-name">{{ step.canvas_label }}</span>
+                <div class="wf-chips">
+                  <span class="wf-chip">{{ step.allowed_roles|join:", "|default:"Any lab role" }}</span>
+                  {% if step.skip_allowed %}<span class="wf-chip sk">Can be skipped</span>{% endif %}
+                  {% if step.is_compliance %}<span class="wf-chip lk">Compliance</span>{% endif %}
+                  {% if step.required_fields %}<span class="wf-chip">{{ step.required_fields|length }} required field{{ step.required_fields|length|pluralize }}</span>{% endif %}
+                </div>
+              </div>
+              <span class="wf-tat">{{ step.expected_tat_minutes|default:0 }} min</span>
+            </a>
+          </div>
+          {% empty %}
+          <p class="muted small">Drop a step from the palette, or use Guided setup.</p>
+          {% endfor %}
         </div>
-        <div class="col-md-3"><label class="form-label small">Sample status</label><input name="sample_status" class="form-control form-control-sm" value="{{ selected_step.sample_status|default:'' }}"></div>
-        <div class="col-md-3"><label class="form-label small">Result status</label><input name="result_status" class="form-control form-control-sm" value="{{ selected_step.result_status|default:'' }}"></div>
-        <div class="col-12"><label class="form-label small">Allowed roles (who may leave this step)</label>
-          <select name="allowed_roles" class="form-select form-select-sm" multiple size="4">
-            {% for role in role_choices %}
-            <option value="{{ role }}" {% if selected_step and role in selected_step.allowed_roles %}selected{% endif %}>{{ role }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-6"><label class="form-label small">Required fields</label>
-          <select name="required_fields" class="form-select form-select-sm" multiple size="4">
-            {% for f in field_choices %}
-            <option value="{{ f }}" {% if selected_step and f in selected_step.required_fields %}selected{% endif %}>{{ f }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-6"><label class="form-label small">Required documents</label>
-          <select name="required_documents" class="form-select form-select-sm" multiple size="4">
-            {% for d in doc_choices %}
-            <option value="{{ d }}" {% if selected_step and d in selected_step.required_documents %}selected{% endif %}>{{ d }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-4"><label class="form-label small">Step TAT (min)</label><input name="expected_tat_minutes" type="number" class="form-control form-control-sm" value="{{ selected_step.expected_tat_minutes|default_if_none:'' }}"></div>
-        <div class="col-md-4"><label class="form-label small">Escalate after (min)</label><input name="escalation_after_minutes" type="number" class="form-control form-control-sm" value="{{ selected_step.escalation_after_minutes|default_if_none:'' }}"></div>
-        <div class="col-md-4"><label class="form-label small">Escalation roles</label>
-          <select name="escalation_roles" class="form-select form-select-sm" multiple size="3">
-            {% for role in role_choices %}
-            <option value="{{ role }}" {% if selected_step and role in selected_step.escalation_roles %}selected{% endif %}>{{ role }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-12"><label class="form-label small">Instructions</label><textarea name="instructions" class="form-control form-control-sm" rows="2">{{ selected_step.instructions|default:'' }}</textarea></div>
-        <div class="col-md-4"><div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="required" id="step-req" {% if not selected_step or selected_step.required %}checked{% endif %}><label class="form-check-label" for="step-req">Mandatory step</label></div></div>
-        <div class="col-md-4"><div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="skip_allowed" id="step-skip" {% if selected_step and selected_step.skip_allowed %}checked{% endif %}><label class="form-check-label" for="step-skip">Skip allowed</label></div></div>
-        <div class="col-md-4 d-flex align-items-end"><button class="btn btn-sm btn-dark" type="submit">{% if selected_step %}Save step{% else %}Add step{% endif %}</button></div>
       </form>
+      {% else %}
+      <div class="wf-flow">
+        {% for step in ordered_steps %}
+        <div class="wf-row">
+          {% if step.skip_allowed %}<div class="wf-skiparc"><span>skip</span></div>{% endif %}
+          <div class="wf-rail"><div class="wf-dot"></div>{% if not forloop.last %}<div class="wf-line"></div>{% endif %}</div>
+          <a class="wf-step {% if selected_step and selected_step.pk == step.pk %}is-sel{% endif %}" href="?lane={{ lane }}&workflow={{ selected.pk }}&step={{ step.pk }}">
+            <div>
+              <span class="wf-step-name">{{ step.canvas_label }}</span>
+              <div class="wf-chips"><span class="wf-chip">{{ step.allowed_roles|join:", "|default:"Any lab role" }}</span></div>
+            </div>
+            <span class="wf-tat">{{ step.expected_tat_minutes|default:0 }} min</span>
+          </a>
+        </div>
+        {% empty %}<p class="muted small">No steps on this workflow.</p>{% endfor %}
+      </div>
+      {% endif %}
+
+      {% if editable %}
+      <div class="wf-add mt-3">
+        <form method="post" class="d-flex flex-wrap gap-2 align-items-center" id="add-from-palette">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_step">
+          <input type="hidden" name="workflow" value="{{ selected.pk }}">
+          <input type="hidden" name="required_submitted" value="1">
+          <input type="hidden" name="required" value="on">
+          <select name="step_code" id="add-step-code" class="form-select form-select-sm" style="max-width:220px" required>
+            {% for step in step_palette %}
+            <option value="{{ step.code }}" data-name="{{ step.canvas_label }}" data-status="{{ step.sample_status }}">{{ step.canvas_label }}</option>
+            {% endfor %}
+          </select>
+          <input type="hidden" name="step_name" id="add-step-name" value="">
+          <input type="hidden" name="sample_status" id="add-step-status" value="">
+          <button class="btn btn-sm btn-outline-dark" type="submit">Add step</button>
+        </form>
+        <p class="wf-hint mb-0">Arrows between steps are created for you. Tick “Allow skip” on a step for a dashed skip path.</p>
+      </div>
+      {% endif %}
+      {% elif lane != 'NEW' %}
+      <p class="muted mb-0">Choose a workflow above, or create one with Guided setup.</p>
+      {% endif %}
+    </section>
+
+    <aside class="wf-card wf-side">
       {% if selected_step %}
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+        <h2 class="h5 mb-0">{{ selected_step.canvas_label|default:selected_step.name }}</h2>
+        <a class="btn btn-sm btn-outline-secondary" href="?lane={{ lane }}&workflow={{ selected.pk }}">Close</a>
+      </div>
+      {% if selected_step.is_compliance %}
+      <div class="alert alert-warning py-2 small">Compliance step. Keep Authenticate and Release in place for safe release.</div>
+      {% endif %}
+      {% if editable %}
+      <form method="post" class="wf-drawer">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_step">
+        <input type="hidden" name="workflow" value="{{ selected.pk }}">
+        <input type="hidden" name="step" value="{{ selected_step.pk }}">
+        <input type="hidden" name="required_submitted" value="1">
+        <input type="hidden" name="step_name" value="{{ selected_step.name }}">
+
+        <h3 class="wf-h3">Who</h3>
+        <div class="wf-checks">
+          {% for role in role_choices %}
+          <label class="{% if role in selected_step.allowed_roles %}on{% endif %}">
+            <input type="checkbox" name="allowed_roles" value="{{ role }}" {% if role in selected_step.allowed_roles %}checked{% endif %}> {{ role }}
+          </label>
+          {% endfor %}
+        </div>
+
+        <h3 class="wf-h3">What’s required</h3>
+        <div class="wf-checks">
+          {% for f in field_choices %}
+          <label class="{% if f in selected_step.required_fields %}on{% endif %}">
+            <input type="checkbox" name="required_fields" value="{{ f }}" {% if f in selected_step.required_fields %}checked{% endif %}> {{ f }}
+          </label>
+          {% endfor %}
+        </div>
+        <label class="form-label small mt-2">Required documents</label>
+        <div class="wf-checks">
+          {% for d in doc_choices %}
+          <label class="{% if d in selected_step.required_documents %}on{% endif %}">
+            <input type="checkbox" name="required_documents" value="{{ d }}" {% if d in selected_step.required_documents %}checked{% endif %}> {{ d }}
+          </label>
+          {% endfor %}
+        </div>
+
+        <h3 class="wf-h3">Time</h3>
+        <div class="row g-2">
+          <div class="col-6"><label class="form-label small">Expected (min)</label><input name="expected_tat_minutes" type="number" min="0" class="form-control form-control-sm" value="{{ selected_step.expected_tat_minutes|default_if_none:'' }}"></div>
+          <div class="col-6"><label class="form-label small">Alert after (min)</label><input name="escalation_after_minutes" type="number" min="0" class="form-control form-control-sm" value="{{ selected_step.escalation_after_minutes|default_if_none:'' }}"></div>
+        </div>
+        <label class="form-label small mt-2">Escalate to</label>
+        <div class="wf-checks">
+          {% for role in role_choices %}
+          <label class="{% if role in selected_step.escalation_roles %}on{% endif %}">
+            <input type="checkbox" name="escalation_roles" value="{{ role }}" {% if role in selected_step.escalation_roles %}checked{% endif %}> {{ role }}
+          </label>
+          {% endfor %}
+        </div>
+
+        <h3 class="wf-h3">Instructions for the bench</h3>
+        <textarea name="instructions" class="form-control form-control-sm" rows="3">{{ selected_step.instructions }}</textarea>
+
+        <details class="mt-3">
+          <summary class="small muted">Advanced</summary>
+          <div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="required" id="step-req" {% if selected_step.required %}checked{% endif %}><label class="form-check-label" for="step-req">Mandatory step</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="skip_allowed" id="step-skip" {% if selected_step.skip_allowed %}checked{% endif %} {% if selected_step.is_compliance %}disabled{% endif %}><label class="form-check-label" for="step-skip">Allow this step to be skipped</label></div>
+          <div class="row g-2 mt-1">
+            <div class="col-6"><label class="form-label small">Department</label><input name="department" class="form-control form-control-sm" list="dept-list" value="{{ selected_step.department }}"><datalist id="dept-list">{% for d in department_choices %}<option value="{{ d }}">{% endfor %}</datalist></div>
+            <div class="col-3"><label class="form-label small">Sample status</label><input name="sample_status" class="form-control form-control-sm" value="{{ selected_step.sample_status }}"></div>
+            <div class="col-3"><label class="form-label small">Result status</label><input name="result_status" class="form-control form-control-sm" value="{{ selected_step.result_status }}"></div>
+          </div>
+        </details>
+        <div class="d-flex gap-2 mt-3">
+          <button class="btn btn-sm btn-primary" type="submit">Save step</button>
+        </div>
+      </form>
       <form method="post" class="mt-2" onsubmit="return confirm('Remove this step?');">
         {% csrf_token %}<input type="hidden" name="action" value="delete_step"><input type="hidden" name="step" value="{{ selected_step.pk }}">
-        <button class="btn btn-sm btn-outline-danger" type="submit">Remove step</button>
+        <button class="btn btn-sm btn-outline-danger" type="submit" {% if selected_step.is_compliance %}disabled title="Compliance steps should stay"{% endif %}>Remove step</button>
       </form>
-      {% endif %}
-      {% elif selected_step %}
+      {% else %}
       <dl class="row small mb-0">
-        <dt class="col-sm-4">Department</dt><dd class="col-sm-8">{{ selected_step.department|default:"—" }}</dd>
         <dt class="col-sm-4">Roles</dt><dd class="col-sm-8">{{ selected_step.allowed_roles|join:", "|default:"Any lab role" }}</dd>
         <dt class="col-sm-4">Required fields</dt><dd class="col-sm-8">{{ selected_step.required_fields|join:", "|default:"—" }}</dd>
-        <dt class="col-sm-4">Documents</dt><dd class="col-sm-8">{{ selected_step.required_documents|join:", "|default:"—" }}</dd>
-        <dt class="col-sm-4">TAT / escalate</dt><dd class="col-sm-8">{{ selected_step.expected_tat_minutes|default:"—" }} min / {{ selected_step.escalation_after_minutes|default:"—" }} min</dd>
+        <dt class="col-sm-4">TAT / escalate</dt><dd class="col-sm-8">{{ selected_step.expected_tat_minutes|default:"—" }} / {{ selected_step.escalation_after_minutes|default:"—" }} min</dd>
         <dt class="col-sm-4">Instructions</dt><dd class="col-sm-8">{{ selected_step.instructions|default:"—" }}</dd>
       </dl>
+      {% endif %}
+
+      {% elif selected %}
+      <h2 class="h5">Checks</h2>
+      {% for row in workflow_checks %}
+      <div class="wf-msg {% if row.level == 'error' %}e{% else %}w{% endif %}">{{ row.message }}</div>
+      {% empty %}
+      <div class="wf-msg o">Everything looks right. This workflow can be published.</div>
+      {% endfor %}
+      <p class="note">Click a step to edit who acts, what’s required, and how long it should take.</p>
+
+      {% if editable %}
+      <form method="post" class="mt-3">
+        {% csrf_token %}<input type="hidden" name="action" value="update"><input type="hidden" name="workflow" value="{{ selected.pk }}">
+        <label class="form-label small">Display name</label>
+        <input name="name" class="form-control form-control-sm mb-2" value="{{ selected.name }}">
+        <label class="form-label small">Description</label>
+        <textarea name="description" class="form-control form-control-sm mb-2" rows="2">{{ selected.description }}</textarea>
+        <input type="hidden" name="expected_tat_minutes" value="{{ step_tat_total }}">
+        <button class="btn btn-sm btn-outline-dark" type="submit">Save details</button>
+      </form>
+      {% endif %}
+
+      <details class="mt-3">
+        <summary class="small muted">Generated transitions (advanced)</summary>
+        <p class="note">These are rebuilt whenever you add, remove, or reorder steps. You normally don’t edit them by hand.</p>
+        <ul class="small mb-0">
+          {% for tr in selected.transitions.all %}
+          <li><code>{{ tr.from_step.code }}</code> —{{ tr.action }}→ <code>{{ tr.to_step.code }}</code></li>
+          {% empty %}<li class="muted">None yet — add at least two steps.</li>{% endfor %}
+        </ul>
+      </details>
       {% else %}
-      <p class="muted small mb-0">Select a step on the canvas to inspect it.</p>
+      <h2 class="h5">Get started</h2>
+      <p class="note">Use Guided setup for a ready-made path, or create a draft and add Registration → … → Release.</p>
       {% endif %}
-    </div>
+    </aside>
+  </div>
 
-    <div class="mb-4">
-      <h3 class="h6">Transitions (server-enforced)</h3>
-      <div class="table-responsive mb-3">
-        <table class="table table-sm align-middle">
-          <thead><tr><th>From</th><th>Action</th><th>To</th><th>Conditions</th><th></th></tr></thead>
-          <tbody>
-            {% for tr in selected.transitions.all %}
-            <tr>
-              <td>{{ tr.from_step.code }}</td>
-              <td><code>{{ tr.action }}</code>{% if tr.label %}<div class="small muted">{{ tr.label }}</div>{% endif %}</td>
-              <td>{{ tr.to_step.code }}</td>
-              <td class="small">{% if tr.condition %}{{ tr.condition }}{% else %}—{% endif %}</td>
-              <td>{% if editable %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="delete_transition"><input type="hidden" name="transition" value="{{ tr.pk }}"><button class="btn btn-sm btn-outline-danger" type="submit">Remove</button></form>{% endif %}</td>
-            </tr>
-            {% empty %}<tr><td colspan="5" class="muted">No transitions yet — publish will require at least one.</td></tr>{% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% if editable and selected.steps.exists %}
-      <form method="post" class="row g-2">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="add_transition">
-        <input type="hidden" name="workflow" value="{{ selected.pk }}">
-        <input type="hidden" name="require_fields_submitted" value="1">
-        <div class="col-md-3"><label class="form-label small">From</label><select name="from_step" class="form-select form-select-sm" required>{% for s in selected.steps.all %}<option value="{{ s.pk }}">{{ s.code }}</option>{% endfor %}</select></div>
-        <div class="col-md-3"><label class="form-label small">To</label><select name="to_step" class="form-select form-select-sm" required>{% for s in selected.steps.all %}<option value="{{ s.pk }}">{{ s.code }}</option>{% endfor %}</select></div>
-        <div class="col-md-3"><label class="form-label small">Action</label><input name="transition_action" class="form-control form-control-sm" list="wf-actions" required placeholder="batch"><datalist id="wf-actions">{% for code in action_choices %}<option value="{{ code }}">{% endfor %}</datalist></div>
-        <div class="col-md-3"><label class="form-label small">Label</label><input name="label" class="form-control form-control-sm" placeholder="Authenticate"></div>
-        <div class="col-md-3"><div class="form-check mt-4"><input class="form-check-input" type="checkbox" name="require_paid" id="req-paid"><label class="form-check-label" for="req-paid">Require paid</label></div></div>
-        <div class="col-md-3"><label class="form-label small">Require document</label><select name="require_document" class="form-select form-select-sm"><option value="">—</option>{% for d in doc_choices %}<option value="{{ d }}">{{ d }}</option>{% endfor %}</select></div>
-        <div class="col-md-3"><div class="form-check mt-4"><input class="form-check-input" type="checkbox" name="require_fields_complete" id="req-fields" checked><label class="form-check-label" for="req-fields">Enforce required fields</label></div></div>
-        <div class="col-md-3"><label class="form-label small">Extra condition JSON</label><input name="condition_json" class="form-control form-control-sm" placeholder='{"flag_x": true}'></div>
-        <div class="col-12"><button class="btn btn-sm btn-dark" type="submit">Add transition</button></div>
-      </form>
-      {% endif %}
+  {% if selected %}
+  <div class="wf-card mt-3">
+    <h2 class="h5">Assign to tests / investigations / groups</h2>
+    <div class="table-responsive mb-3">
+      <table class="table table-sm align-middle">
+        <thead><tr><th>Target</th><th>Priority</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for a in assignments %}
+          <tr>
+            <td>{% if a.test %}Test {{ a.test.code }} — {{ a.test.name }}{% elif a.procedure %}Investigation {{ a.procedure.code }} — {{ a.procedure.name }}{% elif a.service_group %}Group {{ a.service_group.name }}{% else %}—{% endif %}</td>
+            <td>{{ a.priority }}</td>
+            <td>{% if a.is_active %}Active{% else %}Off{% endif %}</td>
+            <td class="text-nowrap">
+              <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="toggle_assignment"><input type="hidden" name="assignment" value="{{ a.pk }}"><input type="hidden" name="workflow" value="{{ selected.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Toggle</button></form>
+              <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="delete_assignment"><input type="hidden" name="assignment" value="{{ a.pk }}"><input type="hidden" name="workflow" value="{{ selected.pk }}"><button class="btn btn-sm btn-outline-danger" type="submit">Remove</button></form>
+            </td>
+          </tr>
+          {% empty %}<tr><td colspan="4" class="muted">No assignments for {{ selected.code }}.</td></tr>{% endfor %}
+        </tbody>
+      </table>
     </div>
-
-    <div class="mb-4" id="preview">
-      <h3 class="h6">Preview before activation</h3>
-      {% if preview %}
-      <ol class="small">
-        {% for s in preview.steps %}
-        <li><strong>{{ s.code }}</strong> — {{ s.name }}{% if s.department %} <span class="muted">({{ s.department }})</span>{% endif %}</li>
-        {% empty %}<li class="muted">No steps</li>{% endfor %}
-      </ol>
-      {% endif %}
-    </div>
-
-    <div>
-      <h3 class="h6">Assign workflow to a test, investigation, or service group</h3>
-      <div class="table-responsive mb-3">
-        <table class="table table-sm align-middle">
-          <thead><tr><th>Target</th><th>Priority</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            {% for a in assignments %}
-            <tr>
-              <td>{% if a.test %}Test {{ a.test.code }} — {{ a.test.name }}{% elif a.procedure %}Investigation {{ a.procedure.code }} — {{ a.procedure.name }}{% elif a.service_group %}Group {{ a.service_group.name }}{% else %}—{% endif %}</td>
-              <td>{{ a.priority }}</td>
-              <td>{% if a.is_active %}Active{% else %}Off{% endif %}</td>
-              <td class="text-nowrap">
-                <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="toggle_assignment"><input type="hidden" name="assignment" value="{{ a.pk }}"><input type="hidden" name="workflow" value="{{ selected.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Toggle</button></form>
-                <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="delete_assignment"><input type="hidden" name="assignment" value="{{ a.pk }}"><input type="hidden" name="workflow" value="{{ selected.pk }}"><button class="btn btn-sm btn-outline-danger" type="submit">Remove</button></form>
-              </td>
-            </tr>
-            {% empty %}<tr><td colspan="4" class="muted">No assignments for {{ selected.code }}.</td></tr>{% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <form method="post" class="row g-2">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="add_assignment">
-        <input type="hidden" name="workflow" value="{{ selected.pk }}">
-        <input type="hidden" name="workflow_code" value="{{ selected.code }}">
-        <div class="col-md-3"><select name="test" class="form-select form-select-sm"><option value="">Laboratory test</option>{% for t in tests %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.name }}</option>{% endfor %}</select></div>
-        <div class="col-md-3"><select name="procedure" class="form-select form-select-sm"><option value="">Radiology investigation</option>{% for p in procedures %}<option value="{{ p.pk }}">{{ p.code }} — {{ p.name }}</option>{% endfor %}</select></div>
-        <div class="col-md-3"><select name="service_group" class="form-select form-select-sm"><option value="">Or service group</option>{% for g in service_groups %}<option value="{{ g.pk }}">{{ g.name }}</option>{% endfor %}</select></div>
-        <div class="col-md-2"><input name="priority" type="number" class="form-control form-control-sm" value="100"></div>
-        <div class="col-md-2"><button class="btn btn-sm btn-dark w-100" type="submit">Assign</button></div>
-      </form>
-    </div>
+    <form method="post" class="row g-2">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add_assignment">
+      <input type="hidden" name="workflow" value="{{ selected.pk }}">
+      <input type="hidden" name="workflow_code" value="{{ selected.code }}">
+      <div class="col-md-3"><select name="test" class="form-select form-select-sm"><option value="">Laboratory test</option>{% for t in tests %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><select name="procedure" class="form-select form-select-sm"><option value="">Radiology investigation</option>{% for p in procedures %}<option value="{{ p.pk }}">{{ p.code }} — {{ p.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><select name="service_group" class="form-select form-select-sm"><option value="">Or service group</option>{% for g in service_groups %}<option value="{{ g.pk }}">{{ g.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-1"><input name="priority" type="number" class="form-control form-control-sm" value="10" title="Lower wins"></div>
+      <div class="col-md-2"><button class="btn btn-sm btn-dark w-100" type="submit">Assign</button></div>
+    </form>
   </div>
   {% endif %}
 </div>
@@ -294,115 +315,187 @@
   <input type="hidden" name="required" value="on">
 </form>
 
+<dialog class="wf-dialog" id="wf-guided">
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="guided_setup">
+    <h2 class="h5">Set up a workflow</h2>
+    <p class="note">Answer a few questions and the steps are built for you. Transitions are generated automatically.</p>
+    <div class="mb-2"><label class="form-label small">Code</label><input name="code" class="form-control" value="CUSTOM" required></div>
+    <div class="mb-3"><label class="form-label small">Name</label><input name="name" class="form-control" value="Custom laboratory" required></div>
+    <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="pay" id="q-pay" checked><label class="form-check-label" for="q-pay">Payment comes before collection</label></div>
+    <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="batch" id="q-batch"><label class="form-check-label" for="q-batch">Samples are batched before the bench</label></div>
+    <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="rev" id="q-rev" checked><label class="form-check-label" for="q-rev">A second person reviews results</label></div>
+    <div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="sep" id="q-sep" checked><label class="form-check-label" for="q-sep">Authenticator and releaser must be different people</label></div>
+    <div class="d-flex gap-2 justify-content-end">
+      <button type="button" class="btn btn-outline-secondary" data-wf-close>Cancel</button>
+      <button class="btn btn-primary" type="submit">Build workflow</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="wf-dialog" id="wf-sim">
+  <h2 class="h5">Test run{% if selected %}: {{ selected.name }}{% endif %}</h2>
+  <p class="note">A dummy order moves through every step. Each line shows who acts and the running time.</p>
+  <ol class="wf-sim">
+    {% for step in ordered_steps %}
+    <li>
+      <b>{{ step.canvas_label }}</b>
+      <span class="note">by {{ step.allowed_roles|join:" or "|default:"any lab role" }}{% if step.required_fields %} · needs {{ step.required_fields|join:", " }}{% endif %}</span>
+      <div class="note">Step {{ step.expected_tat_minutes|default:0 }} min</div>
+    </li>
+    {% empty %}<li class="muted">No steps to simulate.</li>{% endfor %}
+  </ol>
+  {% if workflow_errors %}<div class="wf-msg e">This run has problems. See the Checks panel.</div>
+  {% else %}<div class="wf-msg o">The order reaches the end with no blocked path checks.</div>{% endif %}
+  <p class="note">Overall time {{ step_tat_total }} min.</p>
+  <div class="d-flex justify-content-end"><button type="button" class="btn btn-outline-secondary" data-wf-close>Close</button></div>
+</dialog>
+
+<dialog class="wf-dialog wf-dialog-wide" id="wf-coverage">
+  <h2 class="h5">Coverage</h2>
+  <div class="wf-msg {% if coverage_gaps %}w{% else %}o{% endif %}">
+    {% if coverage_gaps %}{{ coverage_gaps }} tests or investigations have no workflow mapped.{% else %}Every listed test and investigation has a workflow code.{% endif %}
+    Assign here or on the catalogue forms. Test-level mapping wins over a service group.
+  </div>
+  <h3 class="h6 mt-3">Laboratory tests</h3>
+  <div class="table-responsive" style="max-height:240px;overflow:auto">
+    <table class="table table-sm"><thead><tr><th>Test</th><th>Workflow</th></tr></thead>
+      <tbody>
+        {% for t in coverage_tests %}
+        <tr><td>{{ t.code }} — {{ t.name }}</td><td>{% if t.coverage_workflow %}<code>{{ t.coverage_workflow }}</code>{% else %}<span class="text-danger">None</span>{% endif %}</td></tr>
+        {% empty %}<tr><td colspan="2" class="muted">No tests.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <h3 class="h6 mt-3">Imaging investigations</h3>
+  <div class="table-responsive" style="max-height:180px;overflow:auto">
+    <table class="table table-sm"><thead><tr><th>Investigation</th><th>Workflow</th></tr></thead>
+      <tbody>
+        {% for p in coverage_procedures %}
+        <tr><td>{{ p.code }} — {{ p.name }}</td><td>{% if p.coverage_workflow %}<code>{{ p.coverage_workflow }}</code>{% else %}<span class="text-danger">None</span>{% endif %}</td></tr>
+        {% empty %}<tr><td colspan="2" class="muted">No investigations.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="d-flex justify-content-end mt-3"><button type="button" class="btn btn-outline-secondary" data-wf-close>Close</button></div>
+</dialog>
+
 <style>
   .wf-page { min-width: 0; }
-  .wf-page h1 { margin-bottom: 0; }
-  .wf-page .btn-primary { background: #171717; border-color: #171717; }
+  .wf-page h1 { margin-bottom: .25rem; }
   .wf-filters { display: flex; flex-wrap: wrap; gap: .45rem; }
-  .wf-filter {
-    border: 1px solid #e4dfd6;
-    background: #fff;
-    color: #1c1917;
-    border-radius: 999px;
-    padding: .35rem .85rem;
-    text-decoration: none;
-    font-size: .92rem;
-  }
-  .wf-filter.is-on { background: #171717; color: #fff; border-color: #171717; }
-  .wf-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1rem; align-items: start; }
-  .wf-card {
-    background: #fff;
-    border: 1px solid #e7e2d9;
-    border-radius: 18px;
-    padding: 1rem 1.05rem 1.15rem;
-    min-width: 0;
-  }
-  .wf-card h2 { font-family: Newsreader, Georgia, serif; font-size: 1.35rem; font-weight: 460; margin-bottom: .8rem; }
-  .wf-palette { display: flex; flex-direction: column; gap: .55rem; }
-  .wf-chip {
-    display: flex; align-items: center; gap: .45rem;
-    border: 1px solid #e7e2d9; border-radius: 12px; background: #fff;
-    padding: .55rem .7rem; font-size: .92rem; cursor: grab;
-  }
-  .wf-grip { color: #a8a29e; letter-spacing: -1px; font-size: .8rem; }
-  .wf-hint { color: #78716c; font-size: .82rem; margin: .8rem 0 0; }
-  .wf-lane + .wf-lane { margin-top: 1.15rem; }
-  .wf-lane-title { font-weight: 600; margin-bottom: .45rem; }
-  .wf-track {
-    display: flex; flex-wrap: nowrap; align-items: center; gap: .35rem;
-    overflow-x: auto; padding: .15rem .05rem .45rem; list-style: none; margin: 0; min-height: 2.6rem; min-width: 0;
-  }
-  .wf-track li { display: flex; align-items: center; gap: .35rem; }
-  .wf-track li:not(:last-child)::after, .wf-track > .wf-node:not(:last-child)::after {
-    content: "→"; color: #a8a29e; margin-left: .35rem;
-  }
-  .wf-node {
-    flex: 0 0 auto;
-    border: 1px solid #e7e2d9;
-    background: #fff;
-    color: #1c1917;
-    border-radius: 12px;
-    padding: .42rem .75rem;
-    text-decoration: none;
-    font-size: .9rem;
-    white-space: nowrap;
-  }
-  .wf-node.is-current { border-color: #1f6b4a; box-shadow: 0 0 0 1px #1f6b4a; }
-  .wf-node.is-optional { border-style: dashed; color: #78716c; }
-  .wf-track .dragging { opacity: .45; }
-  .wf-detail h3 { font-family: Newsreader, Georgia, serif; font-weight: 460; }
+  .wf-filter { border: 1px solid #d3dde5; background: #fff; color: #14232e; border-radius: 999px; padding: .35rem .85rem; text-decoration: none; font-size: .92rem; }
+  .wf-filter.is-on { background: #0b7a75; color: #fff; border-color: #0b7a75; }
+  .wf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1rem; align-items: start; }
   @media (max-width: 991.98px) { .wf-layout { grid-template-columns: 1fr; } }
+  .wf-card { background: #fff; border: 1px solid #d3dde5; border-radius: 10px; padding: 1rem 1.05rem 1.15rem; min-width: 0; }
+  .wf-meta { display: flex; flex-wrap: wrap; gap: 1.1rem; margin-bottom: 1rem; }
+  .wf-meta b { display: block; font-size: 1.25rem; }
+  .wf-meta span { color: #5d7080; font-size: .78rem; }
+  .wf-flow { display: flex; flex-direction: column; padding-right: 2rem; }
+  .wf-row { display: flex; gap: .65rem; align-items: stretch; position: relative; margin-bottom: .45rem; }
+  .wf-row.dragging { opacity: .45; }
+  .wf-rail { width: 18px; display: flex; flex-direction: column; align-items: center; }
+  .wf-dot { width: 10px; height: 10px; border-radius: 50%; background: #0b7a75; margin-top: 14px; }
+  .wf-line { flex: 1; width: 2px; background: #d3dde5; }
+  .wf-step { flex: 1; border: 1px solid #d3dde5; border-radius: 8px; padding: .55rem .75rem; display: flex; gap: .75rem; align-items: center; text-decoration: none; color: inherit; background: #fff; }
+  .wf-step:hover { border-color: #0b7a75; }
+  .wf-step.is-sel { border-color: #0b7a75; box-shadow: 0 0 0 2px #d8f0ee; }
+  .wf-step.is-skip { border-style: dashed; }
+  .wf-step-name { font-weight: 600; }
+  .wf-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .2rem; }
+  .wf-chip { font-size: .72rem; padding: .1rem .45rem; border-radius: 999px; background: #eef2f5; color: #5d7080; }
+  .wf-chip.sk { background: #d8f0ee; color: #0b7a75; }
+  .wf-chip.lk { background: #fdf0d0; color: #8a5a00; }
+  .wf-tat { margin-left: auto; color: #5d7080; white-space: nowrap; font-size: .85rem; }
+  .wf-skiparc { position: absolute; right: -1.6rem; top: -1.4rem; bottom: -1.4rem; width: 1.4rem; border: 2px dashed #0b7a75; border-left: 0; border-radius: 0 14px 14px 0; pointer-events: none; }
+  .wf-skiparc span { position: absolute; right: 0; top: 50%; transform: translateY(-50%); font-size: .7rem; color: #0b7a75; background: #fff; padding: 0 2px; }
+  .wf-hint, .note { color: #5d7080; font-size: .82rem; }
+  .wf-h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: #5d7080; margin: 1rem 0 .4rem; }
+  .wf-checks { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .wf-checks label { margin: 0; display: flex; gap: .35rem; align-items: center; border: 1px solid #d3dde5; border-radius: 999px; padding: .2rem .55rem; font-size: .8rem; cursor: pointer; }
+  .wf-checks label.on { background: #d8f0ee; border-color: #0b7a75; }
+  .wf-checks input { margin: 0; }
+  .wf-msg { border-radius: 8px; padding: .55rem .7rem; margin-bottom: .4rem; font-size: .88rem; }
+  .wf-msg.e { background: #fbe4e2; color: #b3261e; }
+  .wf-msg.w { background: #fdf0d0; color: #8a5a00; }
+  .wf-msg.o { background: #dff2e5; color: #1d6b3a; }
+  .wf-sim li { margin-bottom: .55rem; }
+  .wf-dialog {
+    border: 1px solid #d3dde5;
+    border-radius: 12px;
+    padding: 1.25rem;
+    max-width: 480px;
+    width: calc(100% - 2rem);
+    color: inherit;
+    background: #fff;
+  }
+  .wf-dialog-wide { max-width: 720px; }
+  .wf-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 </style>
 <script>
 (function () {
+  document.querySelectorAll('[data-wf-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dlg = document.getElementById(btn.getAttribute('data-wf-open'));
+      if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+    });
+  });
+  document.querySelectorAll('dialog.wf-dialog').forEach((dlg) => {
+    dlg.querySelectorAll('[data-wf-close]').forEach((btn) => {
+      btn.addEventListener('click', () => dlg.close());
+    });
+    dlg.addEventListener('click', (event) => {
+      if (event.target === dlg) dlg.close();
+    });
+  });
+
   const list = document.getElementById('step-list');
+  const form = document.getElementById('reorder-form');
   let dragEl = null;
-  if (list) {
-    list.querySelectorAll('li[draggable="true"]').forEach((item) => {
+  if (list && form) {
+    list.querySelectorAll('.wf-row[draggable="true"]').forEach((item) => {
       item.addEventListener('dragstart', (e) => {
         dragEl = item;
         item.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('reorder', '1');
       });
-      item.addEventListener('dragend', () => { item.classList.remove('dragging'); dragEl = null; });
+      item.addEventListener('dragend', () => {
+        item.classList.remove('dragging');
+        dragEl = null;
+        form.submit();
+      });
       item.addEventListener('dragover', (e) => {
+        if (!dragEl) return;
         e.preventDefault();
-        const over = e.target.closest('li[draggable="true"]');
+        const over = e.target.closest('.wf-row[draggable="true"]');
         if (!over || over === dragEl) return;
         const rect = over.getBoundingClientRect();
-        const before = (e.clientX - rect.left) < rect.width / 2;
+        const before = (e.clientY - rect.top) < rect.height / 2;
         list.insertBefore(dragEl, before ? over : over.nextSibling);
       });
     });
   }
-  document.querySelectorAll('#step-palette .wf-chip').forEach((chip) => {
-    chip.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('code', chip.dataset.code || '');
-      e.dataTransfer.setData('name', chip.dataset.name || '');
-      e.dataTransfer.setData('status', chip.dataset.sampleStatus || '');
-    });
-  });
-  document.querySelectorAll('[data-drop="1"]').forEach((track) => {
-    track.addEventListener('dragover', (e) => e.preventDefault());
-    track.addEventListener('drop', (e) => {
-      const code = e.dataTransfer.getData('code');
-      if (!code) return;
-      e.preventDefault();
-      const form = document.getElementById('palette-add-form');
-      document.getElementById('palette-workflow').value = track.dataset.workflow || '';
-      document.getElementById('palette-code').value = code;
-      document.getElementById('palette-name').value = e.dataTransfer.getData('name') || code;
-      document.getElementById('palette-status').value = e.dataTransfer.getData('status') || '';
-      form.submit();
-    });
-  });
-  document.querySelectorAll('[data-locked="1"]').forEach((track) => {
-    track.addEventListener('dragover', (e) => e.preventDefault());
-    track.addEventListener('drop', (e) => {
-      if (!e.dataTransfer.getData('code')) return;
-      e.preventDefault();
-      window.alert('This version is locked. Use New version (clone), then drag the step onto that draft.');
-    });
+
+  const addSel = document.getElementById('add-step-code');
+  const syncAdd = () => {
+    if (!addSel) return;
+    const opt = addSel.options[addSel.selectedIndex];
+    const name = document.getElementById('add-step-name');
+    const status = document.getElementById('add-step-status');
+    if (name) name.value = opt ? (opt.dataset.name || opt.textContent) : '';
+    if (status) status.value = opt ? (opt.dataset.status || '') : '';
+  };
+  if (addSel) {
+    addSel.addEventListener('change', syncAdd);
+    syncAdd();
+  }
+
+  document.querySelectorAll('.wf-checks input[type="checkbox"]').forEach((box) => {
+    const sync = () => box.closest('label')?.classList.toggle('on', box.checked);
+    box.addEventListener('change', sync);
+    sync();
   });
 })();
 </script>

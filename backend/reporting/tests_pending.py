@@ -80,4 +80,4 @@ class IdleTimeoutSettingsTests(TestCase):
         client.force_login(self.admin)
         page = client.get('/')
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, 'idle-logout-form')
+        self.assertContains(page, 'logout/?reason=idle')

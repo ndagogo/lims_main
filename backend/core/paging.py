@@ -4,16 +4,18 @@ from django.core.paginator import Paginator
 PAGE_SIZES = (5, 10, 25, 50)
 
 
-def page_size(request):
+def page_size(request, default=10):
     try:
-        size = int(request.GET.get('per') or 10)
+        size = int(request.GET.get('per') or default)
     except (TypeError, ValueError):
-        size = 10
-    return size if size in PAGE_SIZES else 10
+        size = default
+    if size in PAGE_SIZES:
+        return size
+    return default if default in PAGE_SIZES else 10
 
 
-def paginate(request, queryset, param='page'):
-    paginator = Paginator(queryset, page_size(request))
+def paginate(request, queryset, param='page', *, default_per=10):
+    paginator = Paginator(queryset, page_size(request, default=default_per))
     page = paginator.get_page(request.GET.get(param) or 1)
     query = request.GET.copy()
     query.pop(param, None)

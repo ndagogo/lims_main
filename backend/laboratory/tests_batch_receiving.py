@@ -105,6 +105,7 @@ class BatchReceivingDeskTests(TestCase):
         self.assertContains(page, 'Hold Count')
         self.assertContains(page, self.sample_a.sample_id)
         self.assertContains(page, 'Yellow Gel Tube')
+        self.assertContains(page, 'Activity history')
 
         held = self.screen.post('/laboratory/', {
             'action': 'receive_desk',
@@ -121,3 +122,29 @@ class BatchReceivingDeskTests(TestCase):
         self.assertEqual(self.sample_b.status, 'BATCHED')
         line = BatchSample.objects.get(batch_id=self.batch_id, sample=self.sample_b)
         self.assertEqual(line.receive_disposition, 'HOLD')
+
+    def test_process_badge_matches_visible_work_after_accept(self):
+        """Accepted samples must remain reachable; badge must not orphan them."""
+        save = self.screen.post('/laboratory/', {
+            'action': 'receive_desk',
+            'stage': 'process',
+            'batch': self.batch_id,
+            'accept': [self.sample_a.sample_id, self.sample_b.sample_id],
+            'receive_temperature': '5.0',
+        })
+        self.assertEqual(save.status_code, 302)
+        self.sample_a.refresh_from_db()
+        self.sample_b.refresh_from_db()
+        self.assertEqual(self.sample_a.status, 'RECEIVED')
+        self.assertEqual(self.sample_b.status, 'RECEIVED')
+
+        page = self.screen.get('/laboratory/?stage=process')
+        self.assertEqual(page.status_code, 200)
+        # Desk auto-opens the received batch so tubes stay visible.
+        self.assertContains(page, self.sample_a.sample_id)
+        self.assertContains(page, 'Recently received batches')
+        self.assertContains(page, 'Activity history')
+        # Badge counts RECEIVED awaiting start (2), not a phantom empty queue.
+        html = page.content.decode()
+        self.assertIn('stage=process', html)
+        self.assertRegex(html, r'stage=process[^>]*>[\s\S]*?<span class="badge[^"]*">\s*2\s*</span>')

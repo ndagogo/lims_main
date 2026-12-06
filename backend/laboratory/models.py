@@ -577,6 +577,17 @@ class LabResult(TimeStampedModel):
     narrative=models.TextField(blank=True)
     remarks=models.TextField(blank=True, default='')
     instrument_name=models.CharField(max_length=120, blank=True, default='')
+    on_hold=models.BooleanField(default=False)
+    hold_note=models.TextField(blank=True, default='')
+    hold_at=models.DateTimeField(null=True, blank=True)
+    held_by=models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='lab_results_held',
+    )
+    review_skipped=models.BooleanField(
+        default=False,
+        help_text='Soft-skipped from the active First Review worklist until cleared.',
+    )
     entered_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.SET_NULL,related_name='lab_results_entered')
     reviewed_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.SET_NULL,related_name='lab_results_reviewed')
     authenticated_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.SET_NULL,related_name='lab_results_authenticated')
@@ -666,7 +677,11 @@ class QcRun(TimeStampedModel):
 
 class ResultReview(TimeStampedModel):
     result=models.ForeignKey(LabResult,on_delete=models.PROTECT,related_name='reviews')
-    action=models.CharField(max_length=20,choices=[('SUBMITTED','Submitted'),('APPROVED','Approved'),('REJECTED','Rejected'),('AUTHENTICATED','Authenticated'),('RELEASED','Released'),('AMENDED','Amended')])
+    action=models.CharField(max_length=20,choices=[
+        ('SUBMITTED','Submitted'),('APPROVED','Approved'),('REJECTED','Rejected'),
+        ('AUTHENTICATED','Authenticated'),('RELEASED','Released'),('AMENDED','Amended'),
+        ('HELD','On hold'),('UNHELD','Hold cleared'),('SKIPPED','Skipped'),('UNSKIPPED','Returned to queue'),
+    ])
     reviewer=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.SET_NULL)
     note=models.TextField(blank=True)
     snapshot=models.JSONField(default=dict,blank=True)

@@ -46,46 +46,27 @@
 {% elif active_stage == 'entry' %}
 {% include "laboratory/_result_entry.html" %}
 {% elif active_stage == 'review' %}
-<div class="card p-4">
-  <h2 class="h5">8 · First Review</h2>
-  <p class="muted small">Submit drafts for review, then approve or reject. The author cannot review their own result.</p>
-  {% for result in review_results %}
-    <div class="border-top py-3">
-      <div class="fw-semibold font-monospace">{{ result.sample.sample_id }} — {{ result.sample.order.test.name }} {% include "includes/stat_badge.html" with stat=result.sample.order.stat %}</div>
-      <div class="small muted mb-2">{{ result.sample.order.visit.patient.first_name }} {{ result.sample.order.visit.patient.last_name }} · {{ result.get_status_display }} · entered by {{ result.entered_by.get_username|default:"—" }}</div>
-      {% if result.narrative %}<div class="small mb-2">{{ result.narrative }}</div>{% endif %}
-      {% if result.values.all %}
-        <ul class="small mb-2">{% for v in result.values.all %}<li>{{ v.parameter.name }}: {{ v.value }}{% if v.flag %} ({{ v.flag }}){% endif %}</li>{% endfor %}</ul>
-      {% endif %}
-      {% if result.status == 'DRAFT' %}
-        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="submit_review"><input type="hidden" name="stage" value="review"><input type="hidden" name="result" value="{{ result.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Submit for review</button></form>
-      {% elif result.status == 'SUBMITTED' %}
-        <form method="post" class="row g-2">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="review">
-          <input type="hidden" name="stage" value="review">
-          <input type="hidden" name="result" value="{{ result.pk }}">
-          <div class="col-md-3"><select name="decision" class="form-select form-select-sm"><option value="APPROVE">Approve</option><option value="REJECT">Reject</option></select></div>
-          <div class="col-md-5"><input name="note" class="form-control form-control-sm" placeholder="Note (required if rejecting)"></div>
-          <div class="col-md-2"><button class="btn btn-sm btn-primary" type="submit">Record review</button></div>
-        </form>
-      {% endif %}
-    </div>
-  {% empty %}<p class="muted mb-0">No drafts or submitted results waiting for validation.</p>{% endfor %}
-  {% include "includes/pagination.html" with page=review_results %}
-</div>
+{% include "laboratory/_first_review.html" %}
 
 {% elif active_stage == 'auth' %}
 <div class="card p-4">
   <h2 class="h5">9 · Result authentication</h2>
-  <p class="muted small">Authorised personnel only. Neither the author nor the first reviewer may authenticate the same result.</p>
+  <p class="muted small">
+    Authorised personnel only. By default the author and first reviewer cannot authenticate the same result.
+    Smaller centres may allow one multi-privileged user to complete the full path — enable
+    <strong>Allow same-user result lifecycle</strong> on the centre in Catalog → Centres.
+    Authenticate requires your report signature under Account → Profile.
+  </p>
+  {% if not auth_user_has_signature %}
+  <div class="alert alert-warning py-2 small">Upload your signature in <a href="{% url 'account-profile' %}">Account → Profile</a> before authenticating. Authenticated reports must show a signature.</div>
+  {% endif %}
   {% for result in auth_results %}
     <div class="border-top py-3 d-flex flex-wrap gap-2 align-items-center">
       <div class="me-auto">
         <div class="fw-semibold font-monospace">{{ result.sample.sample_id }} — {{ result.sample.order.test.name }} {% include "includes/stat_badge.html" with stat=result.sample.order.stat %}</div>
         <div class="small muted">Reviewed by {{ result.reviewed_by.get_username|default:"—" }} · entered by {{ result.entered_by.get_username|default:"—" }}</div>
       </div>
-      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="authenticate"><input type="hidden" name="stage" value="auth"><input type="hidden" name="result" value="{{ result.pk }}"><button class="btn btn-sm btn-primary" type="submit">Authenticate</button></form>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="authenticate"><input type="hidden" name="stage" value="auth"><input type="hidden" name="result" value="{{ result.pk }}"><button class="btn btn-sm btn-primary" type="submit" {% if not auth_user_has_signature %}disabled title="Upload your signature first"{% endif %}>Authenticate</button></form>
     </div>
   {% empty %}<p class="muted mb-0">No reviewed results awaiting authentication.</p>{% endfor %}
   {% include "includes/pagination.html" with page=auth_results %}
@@ -96,14 +77,25 @@
   <div class="col-lg-7">
     <div class="card p-4">
       <h2 class="h5">10 · Controlled result release</h2>
-      <p class="muted small">Release requires eligibility checks and a different person from the authenticator.</p>
+      <p class="muted small">Release requires eligibility checks. By default a different person from the authenticator releases. If other tests on the visit are unfinished, you will be asked to confirm releasing only the ready ones.</p>
       {% for result in release_results %}
         <div class="border-top py-3 d-flex flex-wrap gap-2 align-items-center">
           <div class="me-auto">
             <div class="fw-semibold font-monospace">{{ result.sample.sample_id }} — {{ result.sample.order.test.name }} {% include "includes/stat_badge.html" with stat=result.sample.order.stat %}</div>
             <div class="small muted">Authenticated by {{ result.authenticated_by.get_username|default:"—" }} · {{ result.authenticated_at|date:"Y-m-d H:i" }}</div>
+            {% if result.sibling_blockers %}
+            <div class="small text-warning mt-1">{{ result.sibling_blockers|join:" " }}</div>
+            {% endif %}
           </div>
-          <form method="post">{% csrf_token %}<input type="hidden" name="action" value="release"><input type="hidden" name="stage" value="release"><input type="hidden" name="result" value="{{ result.pk }}"><button class="btn btn-sm btn-success" type="submit">Release</button></form>
+          <form method="post" {% if result.partial_confirm_message %}onsubmit="return labConfirmPartialRelease(this)"{% endif %}>
+            {% csrf_token %}
+            <input type="hidden" name="action" value="release">
+            <input type="hidden" name="stage" value="release">
+            <input type="hidden" name="result" value="{{ result.pk }}">
+            <input type="hidden" name="confirm_partial_release" value="">
+            {% if result.partial_confirm_message %}<input type="hidden" name="partial_message" value="{{ result.partial_confirm_message }}">{% endif %}
+            <button class="btn btn-sm btn-success" type="submit">Release</button>
+          </form>
         </div>
       {% empty %}<p class="muted mb-0">No authenticated results ready to release.</p>{% endfor %}
       {% include "includes/pagination.html" with page=release_results %}
@@ -184,4 +176,15 @@
   </div>
 </div>
 {% endif %}
+<script>
+function labConfirmPartialRelease(form) {
+  var field = form.querySelector('[name="partial_message"]');
+  var message = field ? field.value : '';
+  if (!message) return true;
+  if (!window.confirm(message)) return false;
+  var confirmField = form.querySelector('[name="confirm_partial_release"]');
+  if (confirmField) confirmField.value = '1';
+  return true;
+}
+</script>
 {% endblock %}

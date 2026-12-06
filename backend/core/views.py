@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
 from billing.accounts_adjust import (
     build_bill_edit_context, build_refunds_context, handle_bill_edit_post, handle_refund_post,
@@ -120,16 +120,37 @@ def login_page(request):
     })
 
 
-@require_POST
+@require_http_methods(['GET', 'POST'])
 def logout_page(request):
+    """Sign out via POST (nav) or GET (idle timeout / expired CSRF recovery).
+
+    Idle logout used to POST a page-stale CSRF token after the session aged out,
+    which produced Forbidden (403) on /logout/. GET is safe here: it only clears
+    the caller's own session cookie.
+    """
     from core.audit import record_audit
+    reason = (request.GET.get('reason') or request.POST.get('reason') or '').strip().lower()
     if request.user.is_authenticated:
         record_audit(
             request=request, actor=request.user, action='LOGOUT', object_type='AUTH',
             category='AUTH', department=getattr(request.user, 'department', '') or '',
+            detail={'reason': reason or 'manual', 'method': request.method},
         )
     logout(request)
+    if reason == 'idle':
+        messages.info(request, 'Signed out after inactivity. Please sign in again.')
     return redirect('login')
+
+
+def csrf_failure(request, reason=''):
+    """Avoid trapping users on a 403 page when logout/session CSRF goes stale."""
+    path = (request.path or '').rstrip('/') + '/'
+    if path == '/logout/' or request.path.startswith('/logout'):
+        logout(request)
+        messages.info(request, 'Your session expired. Please sign in again.', fail_silently=True)
+        return redirect('login')
+    from django.views.csrf import csrf_failure as django_csrf_failure
+    return django_csrf_failure(request, reason=reason)
 
 
 @login_required
@@ -1087,6 +1108,21 @@ def _lab_flash(request, handler, redirect_name, *, stage_param='stage'):
                     params[key] = value
             if request.POST.get('sample') and 'esel' not in params:
                 params['esel'] = request.POST.get('sample')
+            multi = [v for v in request.POST.getlist('sample_ids') if v] or [v for v in request.POST.getlist('emulti') if v]
+            if multi:
+                pairs = list(params.items())
+                for sid in multi:
+                    pairs.append(('emulti', sid))
+                if 'esel' not in params and multi:
+                    pairs.append(('esel', multi[0]))
+                return redirect(f"{reverse(redirect_name)}?{urlencode(pairs)}")
+        if stage == 'review':
+            for key in ('rsel', 'rvid', 'rsid', 'rgroup', 'rtest', 'rfrom', 'rto', 'rloc', 'rchannel', 'rcollector', 'rlist', 'rstat'):
+                value = (request.POST.get(key) or '').strip()
+                if value:
+                    params[key] = value
+            if request.POST.get('result') and 'rsel' not in params:
+                params['rsel'] = request.POST.get('result')
         return redirect(f"{reverse(redirect_name)}?{urlencode(params)}")
     return redirect(redirect_name)
 

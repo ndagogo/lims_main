@@ -12,29 +12,53 @@
   .re-tests td { padding: .35rem .4rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
   .re-tests tr.is-selected { background: #e7f3f8; }
   .re-tests a { color: inherit; text-decoration: none; }
-  .re-scroll { max-height: 280px; overflow: auto; }
+  .re-scroll { max-height: 320px; overflow: auto; }
   .re-foot { display: grid; grid-template-columns: 110px 1fr; gap: .35rem .5rem; align-items: center; padding: .65rem .75rem .8rem; border-top: 1px solid #e6eef2; }
   .re-foot label { margin: 0; font-size: .72rem; color: #5c6b76; }
   .re-banner { background: #d9ecf6; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .15rem .8rem; padding: .55rem .75rem; font-size: .78rem; }
   .re-banner b { font-weight: 650; }
   .re-toolbar { display: flex; justify-content: flex-end; gap: .4rem; padding: .4rem .5rem; border-bottom: 1px solid #e6eef2; }
-  .re-grid-wrap { overflow: auto; }
-  .re-grid { width: 100%; border-collapse: collapse; font-size: .78rem; min-width: 860px; }
-  .re-grid th { background: #f3f7f9; text-align: left; font-weight: 650; padding: .35rem .4rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; }
+  .re-grid-wrap { overflow: auto; max-height: 62vh; }
+  .re-grid { width: 100%; border-collapse: collapse; font-size: .78rem; min-width: 960px; }
+  .re-grid th { background: #f3f7f9; text-align: left; font-weight: 650; padding: .35rem .4rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
   .re-grid td { padding: .28rem .35rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
   .re-grid .form-control, .re-grid .form-select { font-size: .75rem; padding: .12rem .3rem; height: 26px; }
   .re-grid textarea.form-control, .re-grid select[multiple] { height: auto; min-height: 44px; }
-  .re-section { background: #e7f2fb; font-weight: 650; color: #1d4e89; }
+  .re-section { background: #fff4e5; font-weight: 650; color: #9a3412; }
   .re-calc { background: #f7f7f7; }
   .re-alarm { color: #b42318; font-weight: 650; }
+  .re-note-cell { display: flex; gap: .25rem; align-items: center; min-width: 140px; }
+  .re-note-preview { flex: 1 1 auto; min-width: 0; font-size: .72rem; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .re-note-btn { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; width: 1.7rem; height: 1.7rem; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #1d4ed8; }
+  .re-note-btn:hover { background: #e2e8f0; }
+  .re-note-dialog { border: 0; border-radius: 10px; padding: 0; width: min(720px, 94vw); max-height: 86vh; box-shadow: 0 20px 50px rgba(15, 23, 42, .28); }
+  .re-note-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+  .re-note-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .7rem .9rem; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+  .re-note-head h2 { margin: 0; font-size: 1rem; font-weight: 700; }
+  .re-note-body { padding: .75rem .9rem 1rem; }
+  .re-note-toolbar { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-bottom: .55rem; padding: .35rem; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; }
+  .re-note-toolbar button, .re-note-toolbar label.re-tool {
+    border: 0; background: #e7e5e4; border-radius: 4px; min-width: 1.7rem; height: 1.7rem; padding: 0 .35rem;
+    font-size: .78rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .re-note-toolbar button:hover, .re-note-toolbar label.re-tool:hover { background: #d6d3d1; }
+  .re-note-toolbar .re-sep { width: 1px; height: 1.15rem; background: #cbd5e1; margin: 0 .15rem; }
+  .re-note-toolbar select { font-size: .75rem; height: 1.7rem; border: 1px solid #cbd5e1; border-radius: 4px; }
+  .re-note-toolbar input[type="color"] { width: 1.45rem; height: 1.45rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .re-note-editor {
+    min-height: 220px; max-height: 48vh; overflow: auto; border: 1px solid #cbd5e1; border-radius: 6px;
+    padding: .65rem .75rem; background: #fff; font-size: .9rem; line-height: 1.45;
+  }
+  .re-note-editor:empty:before { content: attr(data-placeholder); color: #94a3b8; }
+  .re-note-foot { display: flex; justify-content: flex-end; gap: .4rem; margin-top: .75rem; }
+  .re-hint { font-size: .72rem; color: #64748b; padding: 0 .75rem .45rem; }
   @media (max-width: 1100px) { .re-shell { grid-template-columns: 1fr; } .re-banner { grid-template-columns: 1fr 1fr; } }
 </style>
-<div class="re-shell">
+<div class="re-shell" data-result-entry>
   <section class="re-card">
-    <form method="get" class="re-filters">
+    <form method="get" class="re-filters" id="re-filter-form">
       <input type="hidden" name="stage" value="entry">
       <input type="hidden" name="elist" value="{{ entry_filters.elist }}">
-      {% if entry_work %}<input type="hidden" name="esel" value="{{ entry_work.sample.pk }}">{% endif %}
       <label>VID</label>
       <input class="form-control" name="evid" value="{{ entry_filters.evid }}">
       <label>Sample ID</label>
@@ -75,14 +99,17 @@
       <a class="{% if entry_filters.elist == 'outsourced' %}is-on{% endif %}" href="?stage=entry&elist=outsourced&evid={{ entry_filters.evid }}&esid={{ entry_filters.esid }}&egroup={{ entry_filters.egroup }}&etest={{ entry_filters.etest }}&efrom={{ entry_filters.efrom }}&eto={{ entry_filters.eto }}&eloc={{ entry_filters.eloc }}&echannel={{ entry_filters.echannel }}">OutSourced</a>
       <a class="{% if entry_filters.elist == 'completed' %}is-on{% endif %}" href="?stage=entry&elist=completed&evid={{ entry_filters.evid }}&esid={{ entry_filters.esid }}&egroup={{ entry_filters.egroup }}&etest={{ entry_filters.etest }}&efrom={{ entry_filters.efrom }}&eto={{ entry_filters.eto }}&eloc={{ entry_filters.eloc }}&echannel={{ entry_filters.echannel }}">Process Completed</a>
     </div>
+    <p class="re-hint mb-0">Tick one or more tests for the same visit, then enter results together on the right.</p>
     <div class="re-scroll">
-      <table class="re-tests">
+      <table class="re-tests" id="re-test-table">
         <thead><tr><th></th><th>Test name</th><th>Sample type</th><th>Sample ID</th><th>TAT</th></tr></thead>
         <tbody>
           {% for sample in entry_samples %}
-          <tr class="{% if entry_work and entry_work.sample.pk == sample.pk %}is-selected{% endif %}">
-            <td><input type="radio" {% if entry_work and entry_work.sample.pk == sample.pk %}checked{% endif %} aria-label="Select {{ sample.sample_id }}" onclick="window.location=this.dataset.href" data-href="?stage=entry&esel={{ sample.pk }}&elist={{ entry_filters.elist }}&evid={{ entry_filters.evid }}&esid={{ entry_filters.esid }}&egroup={{ entry_filters.egroup }}&etest={{ entry_filters.etest }}&efrom={{ entry_filters.efrom }}&eto={{ entry_filters.eto }}&eloc={{ entry_filters.eloc }}&echannel={{ entry_filters.echannel }}"></td>
-            <td><a href="?stage=entry&esel={{ sample.pk }}&elist={{ entry_filters.elist }}&evid={{ entry_filters.evid }}&esid={{ entry_filters.esid }}&egroup={{ entry_filters.egroup }}&etest={{ entry_filters.etest }}&efrom={{ entry_filters.efrom }}&eto={{ entry_filters.eto }}&eloc={{ entry_filters.eloc }}&echannel={{ entry_filters.echannel }}">{{ sample.order.test.name }}</a></td>
+          <tr class="{% if sample.is_entry_selected %}is-selected{% endif %}" data-visit="{{ sample.order.visit_id }}">
+            <td>
+              <input type="checkbox" class="re-pick" value="{{ sample.pk }}" data-visit="{{ sample.order.visit_id }}" {% if sample.is_entry_selected %}checked{% endif %} aria-label="Select {{ sample.order.test.name }}">
+            </td>
+            <td><a href="?{{ entry_base_qs }}&amp;esel={{ sample.pk }}&amp;emulti={{ sample.pk }}">{{ sample.order.test.name }}</a></td>
             <td>{{ sample.specimen_type|default:sample.order.test.specimen }}</td>
             <td class="font-monospace">{{ sample.sample_id }}</td>
             <td>{{ sample.tat_label }}</td>
@@ -105,12 +132,6 @@
       </select>
       <label>Format</label>
       <input class="form-control form-control-sm" readonly value="{% if entry_work.template %}{{ entry_work.template.format_code }} {{ entry_work.template.report_title }}{% endif %}">
-      <label>Template</label>
-      <select class="form-select form-select-sm" onchange="window.location='?stage=entry&esel={{ entry_work.sample.pk }}&elist={{ entry_filters.elist }}&evid={{ entry_filters.evid }}&esid={{ entry_filters.esid }}&egroup={{ entry_filters.egroup }}&etest={{ entry_filters.etest }}&efrom={{ entry_filters.efrom }}&eto={{ entry_filters.eto }}&eloc={{ entry_filters.eloc }}&echannel={{ entry_filters.echannel }}&etemplate='+this.value">
-        {% for template in entry_work.templates %}
-        <option value="{{ template.pk }}" {% if entry_work.template and entry_work.template.pk == template.pk %}selected{% endif %}>{{ template.name }} v{{ template.version }}</option>
-        {% empty %}<option value="">No template</option>{% endfor %}
-      </select>
       <label>Referring doctor</label>
       <input class="form-control form-control-sm" readonly value="{{ entry_work.patient.doctor }}">
       <label>Comments</label>
@@ -125,7 +146,7 @@
     {% if entry_work %}
     <form method="post" id="result-entry-form">
       {% csrf_token %}
-      <input type="hidden" name="action" value="enter_result">
+      <input type="hidden" name="action" value="enter_results">
       <input type="hidden" name="stage" value="entry">
       <input type="hidden" name="sample" value="{{ entry_work.sample.pk }}">
       <input type="hidden" name="esel" value="{{ entry_work.sample.pk }}">
@@ -138,9 +159,12 @@
       <input type="hidden" name="eto" value="{{ entry_filters.eto }}">
       <input type="hidden" name="eloc" value="{{ entry_filters.eloc }}">
       <input type="hidden" name="echannel" value="{{ entry_filters.echannel }}">
-      {% if entry_work.template %}<input type="hidden" name="template" value="{{ entry_work.template.pk }}"><input type="hidden" name="etemplate" value="{{ entry_work.template.pk }}">{% endif %}
+      {% for sid in entry_work.selected_ids %}
+      <input type="hidden" name="sample_ids" value="{{ sid }}">
+      <input type="hidden" name="emulti" value="{{ sid }}">
+      {% endfor %}
       <div class="re-toolbar">
-        <span class="small text-muted me-auto ps-2 align-self-center">Required parameters are marked *</span>
+        <span class="small text-muted me-auto ps-2 align-self-center">{{ entry_work.panels|length }} test(s) selected · required parameters marked *</span>
         <button class="btn btn-sm btn-primary" type="submit">Save</button>
         <button class="btn btn-sm btn-outline-secondary" type="button" id="result-entry-clear">Clear</button>
       </div>
@@ -158,7 +182,6 @@
         <div><b>Client phone</b> : {{ entry_work.patient.client_phone }}</div>
         <div><b>Sample</b> : {{ entry_work.sample.sample_id }}</div>
       </div>
-      <div class="px-2 py-1" style="background:#e7f2fb;font-weight:650;color:#1d4e89;">Test name : {{ entry_work.sample.order.test.name }}</div>
       <div class="re-grid-wrap">
         <table class="re-grid">
           <thead>
@@ -168,7 +191,17 @@
             </tr>
           </thead>
           <tbody>
-            {% for field in entry_work.fields %}
+            {% for panel in entry_work.panels %}
+            <tr class="re-section">
+              <td colspan="9">
+                Test name : {{ panel.sample.order.test.name }}
+                <span class="small fw-normal text-muted ms-2">{{ panel.sample.sample_id }}</span>
+                {% if panel.template %}
+                <input type="hidden" name="template-{{ panel.sample.pk }}" value="{{ panel.template.pk }}">
+                {% endif %}
+              </td>
+            </tr>
+            {% for field in panel.fields %}
               {% if field.widget == 'section' %}
               <tr class="re-section"><td colspan="9">{{ field.section_label|default:field.parameter.name }}</td></tr>
               {% else %}
@@ -178,7 +211,7 @@
                   {% if field.widget == 'calculated' %}
                     <input class="form-control" value="{% if field.saved_value %}{{ field.saved_value }}{% else %}Calculated{% endif %}" readonly>
                   {% elif field.widget == 'select' %}
-                    <select class="form-select" name="param-{{ field.parameter.pk }}" {% if field.is_required %}required{% endif %}>
+                    <select class="form-select" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" {% if field.is_required %}required{% endif %}>
                       <option value="">—</option>
                       {% if field.choices %}
                         {% for choice in field.choices %}<option value="{{ choice }}" {% if field.saved_value == choice %}selected{% endif %}>{{ choice }}</option>{% endfor %}
@@ -188,36 +221,42 @@
                       {% endif %}
                     </select>
                   {% elif field.widget == 'multiselect' %}
-                    <select class="form-select" name="param-{{ field.parameter.pk }}" multiple size="3">
+                    <select class="form-select" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" multiple size="3">
                       {% for choice in field.choices %}
                       <option value="{{ choice }}" {% if choice in field.saved_choices %}selected{% endif %}>{{ choice }}</option>
                       {% endfor %}
                     </select>
                   {% elif field.widget == 'textarea' %}
-                    <textarea class="form-control" name="param-{{ field.parameter.pk }}" rows="2" {% if field.is_required %}required{% endif %}>{{ field.saved_value }}</textarea>
+                    <textarea class="form-control" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" rows="2" {% if field.is_required %}required{% endif %}>{{ field.saved_value }}</textarea>
                   {% else %}
-                    <input class="form-control" name="param-{{ field.parameter.pk }}" value="{{ field.saved_value }}" {% if field.widget == 'number' %}inputmode="decimal"{% endif %} {% if field.is_required %}required{% endif %}>
+                    <input class="form-control" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" value="{{ field.saved_value }}" {% if field.widget == 'number' %}inputmode="decimal"{% endif %} {% if field.is_required %}required{% endif %}>
                   {% endif %}
                 </td>
                 <td>{{ field.unit }}</td>
                 <td>{% if field.show_reference_range %}{{ field.reference_display }}{% endif %}</td>
                 <td>{{ field.parameter.method_name }}</td>
-                <td><input class="form-control" name="comment-{{ field.parameter.pk }}" value="{{ field.saved_comment }}"></td>
                 <td>
-                  <select class="form-select" name="flag-{{ field.parameter.pk }}">
+                  <div class="re-note-cell">
+                    <input type="hidden" name="comment-{{ panel.sample.pk }}-{{ field.parameter.pk }}" id="note-{{ panel.sample.pk }}-{{ field.parameter.pk }}" value="{{ field.saved_comment }}">
+                    <span class="re-note-preview" id="note-preview-{{ panel.sample.pk }}-{{ field.parameter.pk }}">{% if field.comment_preview %}{{ field.comment_preview }}{% else %}—{% endif %}</span>
+                    <button type="button" class="re-note-btn" data-note-target="note-{{ panel.sample.pk }}-{{ field.parameter.pk }}" data-note-title="{{ field.parameter.name }}" title="Open parameter note editor"><i class="bi bi-pencil-square"></i></button>
+                  </div>
+                </td>
+                <td>
+                  <select class="form-select" name="flag-{{ panel.sample.pk }}-{{ field.parameter.pk }}">
                     {% for value, label in entry_flags %}
                     <option value="{{ value }}" {% if field.saved_flag == value %}selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                   </select>
                 </td>
                 <td>
-                  <select class="form-select {% if field.alarm %}re-alarm{% endif %}" name="alarm-{{ field.parameter.pk }}">
+                  <select class="form-select {% if field.alarm %}re-alarm{% endif %}" name="alarm-{{ panel.sample.pk }}-{{ field.parameter.pk }}">
                     <option value="">—</option>
                     <option value="CRITICAL" {% if field.alarm == 'CRITICAL' %}selected{% endif %}>Critical</option>
                   </select>
                 </td>
                 <td>
-                  <select class="form-select" name="show-{{ field.parameter.pk }}">
+                  <select class="form-select" name="show-{{ panel.sample.pk }}-{{ field.parameter.pk }}">
                     <option value="1" {% if field.saved_show %}selected{% endif %}>Yes</option>
                     <option value="0" {% if not field.saved_show %}selected{% endif %}>No</option>
                   </select>
@@ -225,31 +264,188 @@
               </tr>
               {% endif %}
             {% empty %}
-              <tr><td colspan="9" class="text-muted">No catalogue parameters. Configure them under Catalog → Test parameters, then map a test format.</td></tr>
+              <tr><td colspan="9" class="text-muted">No catalogue parameters for {{ panel.sample.order.test.name }}.</td></tr>
+            {% endfor %}
+            {% empty %}
+              <tr><td colspan="9" class="text-muted">Select at least one test.</td></tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
     </form>
     {% else %}
-    <div class="p-4 text-muted">Select a completed sample to enter its result.</div>
+    <div class="p-4 text-muted">Select one or more completed samples to enter results.</div>
     {% endif %}
   </section>
 </div>
+
+<dialog class="re-note-dialog" id="re-note-dialog" aria-labelledby="re-note-dialog-title">
+  <div class="re-note-head">
+    <h2 id="re-note-dialog-title">Parameter Note</h2>
+    <button type="button" class="btn btn-sm btn-outline-secondary" id="re-note-close" aria-label="Close">×</button>
+  </div>
+  <div class="re-note-body">
+    <div class="re-note-toolbar" role="toolbar" aria-label="Formatting">
+      <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+      <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+      <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
+      <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+      <button type="button" data-cmd="removeFormat" title="Clear formatting">⌫</button>
+      <span class="re-sep"></span>
+      <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">•</button>
+      <button type="button" data-cmd="insertOrderedList" title="Numbered list">1.</button>
+      <span class="re-sep"></span>
+      <button type="button" data-cmd="justifyLeft" title="Align left">⫷</button>
+      <button type="button" data-cmd="justifyCenter" title="Align center">☰</button>
+      <button type="button" data-cmd="justifyRight" title="Align right">⫸</button>
+      <button type="button" data-cmd="justifyFull" title="Justify">☰</button>
+      <span class="re-sep"></span>
+      <label class="re-tool" title="Text colour">A <input type="color" data-color="foreColor" value="#111111"></label>
+      <label class="re-tool" title="Highlight">▮ <input type="color" data-color="hiliteColor" value="#fff59d"></label>
+      <select data-font-size title="Font size">
+        <option value="">Size</option>
+        <option value="2">Small</option>
+        <option value="3">Normal</option>
+        <option value="4">Large</option>
+        <option value="5">Larger</option>
+      </select>
+      <span class="re-sep"></span>
+      <button type="button" data-cmd="superscript" title="Superscript">x²</button>
+      <button type="button" data-cmd="subscript" title="Subscript">x₂</button>
+      <button type="button" data-cmd="insertHorizontalRule" title="Horizontal line">―</button>
+      <button type="button" data-cmd="undo" title="Undo">↶</button>
+      <button type="button" data-cmd="redo" title="Redo">↷</button>
+    </div>
+    <div class="re-note-editor" id="re-note-editor" contenteditable="true" role="textbox" data-placeholder="Type the parameter note…"></div>
+    <div class="re-note-foot">
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="re-note-cancel">Cancel</button>
+      <button type="button" class="btn btn-sm btn-primary" id="re-note-ok">OK</button>
+    </div>
+  </div>
+</dialog>
+
 <script>
 (function () {
-  var button = document.getElementById('result-entry-clear');
-  if (!button) return;
-  button.addEventListener('click', function () {
-    var form = document.getElementById('result-entry-form');
-    form.querySelectorAll('input[name^="param-"], textarea[name^="param-"], input[name^="comment-"]').forEach(function (el) {
-      if (el.readOnly) return;
-      el.value = '';
+  var root = document.querySelector('[data-result-entry]');
+  if (!root) return;
+  var baseQs = '{{ entry_base_qs|escapejs }}';
+
+  function loadSelected() {
+    var boxes = Array.prototype.slice.call(root.querySelectorAll('.re-pick:checked'));
+    if (!boxes.length) return;
+    var visit = boxes[0].getAttribute('data-visit');
+    var ids = boxes.filter(function (box) {
+      return box.getAttribute('data-visit') === visit;
+    }).map(function (box) { return box.value; });
+    var url = '?' + baseQs + '&esel=' + encodeURIComponent(ids[0]);
+    ids.forEach(function (id) { url += '&emulti=' + encodeURIComponent(id); });
+    window.location = url;
+  }
+
+  root.querySelectorAll('.re-pick').forEach(function (box) {
+    box.addEventListener('change', function () {
+      if (box.checked) {
+        var visit = box.getAttribute('data-visit');
+        root.querySelectorAll('.re-pick:checked').forEach(function (other) {
+          if (other !== box && other.getAttribute('data-visit') !== visit) other.checked = false;
+        });
+      }
+      // Keep at least one selected when unchecking the last.
+      if (!root.querySelector('.re-pick:checked')) {
+        box.checked = true;
+        return;
+      }
+      loadSelected();
     });
-    form.querySelectorAll('select[name^="param-"], select[name^="flag-"], select[name^="alarm-"]').forEach(function (el) {
-      el.selectedIndex = 0;
-    });
-    form.querySelectorAll('select[name^="show-"]').forEach(function (el) { el.value = '1'; });
   });
+
+  var clearBtn = document.getElementById('result-entry-clear');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', function () {
+      var form = document.getElementById('result-entry-form');
+      if (!form) return;
+      form.querySelectorAll('input[name^="param-"], textarea[name^="param-"]').forEach(function (el) {
+        if (el.readOnly) return;
+        el.value = '';
+      });
+      form.querySelectorAll('input[name^="comment-"]').forEach(function (el) {
+        el.value = '';
+        var preview = document.getElementById(el.id.replace('note-', 'note-preview-'));
+        if (preview) preview.textContent = '—';
+      });
+      form.querySelectorAll('select[name^="param-"], select[name^="flag-"], select[name^="alarm-"]').forEach(function (el) {
+        el.selectedIndex = 0;
+      });
+      form.querySelectorAll('select[name^="show-"]').forEach(function (el) { el.value = '1'; });
+    });
+  }
+
+  var dialog = document.getElementById('re-note-dialog');
+  var editor = document.getElementById('re-note-editor');
+  var titleEl = document.getElementById('re-note-dialog-title');
+  var activeInput = null;
+  if (!dialog || !editor) return;
+
+  function plainPreview(html) {
+    var tmp = document.createElement('div');
+    tmp.innerHTML = html || '';
+    var text = (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    return text || '—';
+  }
+
+  function openNote(inputId, label) {
+    activeInput = document.getElementById(inputId);
+    if (!activeInput) return;
+    titleEl.textContent = label ? ('Parameter Note · ' + label) : 'Parameter Note';
+    editor.innerHTML = activeInput.value || '';
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', 'open');
+    editor.focus();
+  }
+
+  function closeNote() {
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+    activeInput = null;
+  }
+
+  function applyNote() {
+    if (!activeInput) return closeNote();
+    activeInput.value = editor.innerHTML || '';
+    var preview = document.getElementById(activeInput.id.replace('note-', 'note-preview-'));
+    if (preview) preview.textContent = plainPreview(activeInput.value);
+    closeNote();
+  }
+
+  root.querySelectorAll('[data-note-target]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      openNote(btn.getAttribute('data-note-target'), btn.getAttribute('data-note-title') || '');
+    });
+  });
+  document.getElementById('re-note-ok').addEventListener('click', applyNote);
+  document.getElementById('re-note-cancel').addEventListener('click', closeNote);
+  document.getElementById('re-note-close').addEventListener('click', closeNote);
+
+  dialog.querySelectorAll('[data-cmd]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      editor.focus();
+      try { document.execCommand(btn.getAttribute('data-cmd'), false, null); } catch (err) {}
+    });
+  });
+  dialog.querySelectorAll('input[data-color]').forEach(function (input) {
+    input.addEventListener('input', function () {
+      editor.focus();
+      try { document.execCommand(input.getAttribute('data-color'), false, input.value); } catch (err) {}
+    });
+  });
+  var size = dialog.querySelector('[data-font-size]');
+  if (size) {
+    size.addEventListener('change', function () {
+      if (!size.value) return;
+      editor.focus();
+      try { document.execCommand('fontSize', false, size.value); } catch (err) {}
+      size.value = '';
+    });
+  }
 })();
 </script>
