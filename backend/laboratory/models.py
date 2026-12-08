@@ -420,6 +420,41 @@ class UnitOfMeasure(TimeStampedModel):
         return f'{self.symbol} — {self.name}'
 
 
+class AnalyticalMethod(TimeStampedModel):
+    """Laboratory analytical method. Parameters pick one; the name is copied onto the parameter."""
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=120)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['name']
+        verbose_name = 'analytical method'
+        verbose_name_plural = 'analytical methods'
+
+    def __str__(self):
+        return self.name
+
+
+class ParameterGender(TimeStampedModel):
+    """Admin-managed gender options for normal-range rows (Male, Female, ALL, …)."""
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=40)
+    match_sex = models.CharField(
+        max_length=1, blank=True, default='',
+        help_text='Patient sex match key: M, F, or blank for any / ALL.',
+    )
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['sort_order', 'name']
+        verbose_name = 'parameter gender'
+        verbose_name_plural = 'parameter genders'
+
+    def __str__(self):
+        return self.name
+
+
 class TestParameter(TimeStampedModel):
     TEXT_SIZES = [('BIG', 'Big'), ('SMALL', 'Small'), ('SAME', 'Same')]
     RESULT_POSITIONS = [('BENEATH', 'Beneath'), ('BESIDE', 'Beside')]
@@ -444,10 +479,23 @@ class TestParameter(TimeStampedModel):
     )
     unit = models.CharField(max_length=40, blank=True)
     text_size = models.CharField(max_length=8, choices=TEXT_SIZES, default='SAME')
-    result_position = models.CharField(max_length=8, choices=RESULT_POSITIONS, default='BENEATH')
+    result_position = models.CharField(
+        max_length=8, choices=RESULT_POSITIONS, default='BENEATH',
+        help_text='Where the method prints on the patient result: beside or beneath the parameter, on the right.',
+    )
     note = models.CharField(max_length=255, blank=True, default='')
     barcode_suffix = models.CharField(max_length=20, blank=True, default='')
-    method_name = models.CharField(max_length=120, blank=True, default='')
+    method = models.ForeignKey(
+        AnalyticalMethod, null=True, blank=True, on_delete=models.PROTECT, related_name='parameters',
+    )
+    method_name = models.CharField(
+        max_length=120, blank=True, default='',
+        help_text='Denormalised method label frozen into result snapshots.',
+    )
+    uses_normal_ranges = models.BooleanField(
+        default=False,
+        help_text='When enabled, the parameter setup shows the multi-row Normal Ranges grid.',
+    )
     show_in_report = models.BooleanField(default=True)
     parameter_in_bold = models.BooleanField(default=False)
     decimal_places = models.PositiveSmallIntegerField(
@@ -588,6 +636,24 @@ class LabResult(TimeStampedModel):
         default=False,
         help_text='Soft-skipped from the active First Review worklist until cleared.',
     )
+    auth_on_hold=models.BooleanField(
+        default=False,
+        help_text='Held on the Authentication desk pending clarification or rework.',
+    )
+    auth_hold_note=models.TextField(blank=True, default='')
+    auth_hold_at=models.DateTimeField(null=True, blank=True)
+    auth_held_by=models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='lab_results_auth_held',
+    )
+    auth_skipped=models.BooleanField(
+        default=False,
+        help_text='Soft-skipped from the active Authentication worklist until cleared.',
+    )
+    shared_report=models.BooleanField(
+        default=False,
+        help_text='When true, the authenticated report may be shared across linked centres/clients.',
+    )
     entered_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.SET_NULL,related_name='lab_results_entered')
     reviewed_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.SET_NULL,related_name='lab_results_reviewed')
     authenticated_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.SET_NULL,related_name='lab_results_authenticated')
@@ -605,6 +671,14 @@ class LabResult(TimeStampedModel):
             ('amend_labresult', 'Can amend a released laboratory result'),
             ('modify_lab_result', 'Can return a laboratory result for modification'),
             ('dispatch_lab_result', 'Can dispatch a laboratory result'),
+            ('access_lab_batch', 'Can access Laboratory · Batch Generation'),
+            ('access_lab_receive', 'Can access Laboratory · Batch Receiving'),
+            ('access_lab_process', 'Can access Laboratory · Department Receiving'),
+            ('access_lab_entry', 'Can access Laboratory · Result Entry'),
+            ('access_lab_review', 'Can access Laboratory · First Review'),
+            ('access_lab_auth', 'Can access Laboratory · Authenticate'),
+            ('access_lab_release', 'Can access Laboratory · Release'),
+            ('access_lab_overview', 'Can access Laboratory · Overview'),
         ]
 
 class ResultValue(TimeStampedModel):
@@ -613,30 +687,78 @@ class ResultValue(TimeStampedModel):
     value=models.TextField(blank=True)
     flag=models.CharField(max_length=20,blank=True)
     comment=models.TextField(blank=True)
-    reference_display=models.CharField(max_length=120,blank=True)
+    reference_display=models.TextField(blank=True, default='')
     show_on_report=models.BooleanField(default=True)
     class Meta: constraints=[models.UniqueConstraint(fields=['result','parameter'],name='uniq_result_parameter')]
 
 class ReferenceRange(TimeStampedModel):
     SEX = [('', 'Any'), ('M', 'Male'), ('F', 'Female')]
+    AGE_UNITS = [('YEARS', 'Years'), ('MONTHS', 'Months'), ('DAYS', 'Days')]
+    OPERATORS = [
+        ('', '—'),
+        ('<', '<'),
+        ('<=', '≤'),
+        ('>', '>'),
+        ('>=', '≥'),
+        ('=', '='),
+        ('BETWEEN', 'Between'),
+    ]
     parameter = models.ForeignKey(TestParameter, on_delete=models.CASCADE, related_name='reference_ranges')
     population_label = models.CharField(
         max_length=80, blank=True,
         help_text='Laboratory-approved population label, e.g. Adult, Neonate.',
     )
+    gender = models.ForeignKey(
+        ParameterGender, null=True, blank=True, on_delete=models.SET_NULL, related_name='reference_ranges',
+    )
     sex = models.CharField(max_length=1, blank=True, choices=SEX)
+    age_min_amount = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    age_min_unit = models.CharField(max_length=8, choices=AGE_UNITS, default='YEARS')
+    age_max_amount = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    age_max_unit = models.CharField(max_length=8, choices=AGE_UNITS, default='YEARS')
     age_min_years = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
     age_max_years = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    operator = models.CharField(max_length=8, blank=True, default='', choices=OPERATORS)
     low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    abnormal_operator = models.CharField(max_length=8, blank=True, default='', choices=OPERATORS)
+    critical_operator = models.CharField(max_length=8, blank=True, default='', choices=OPERATORS)
+    approval_operator = models.CharField(max_length=8, blank=True, default='', choices=OPERATORS)
     critical_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     critical_high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
-    display_text = models.CharField(max_length=120, blank=True)
+    critical_value_text = models.CharField(max_length=120, blank=True, default='')
+    approval_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    approval_high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    approval_value_text = models.CharField(max_length=120, blank=True, default='')
+    verify_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    verify_high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    verify_range_text = models.CharField(max_length=120, blank=True, default='')
+    pan_low = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text='Instrument / analytical floor (Min_Min).',
+    )
+    pan_high = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text='Instrument / analytical ceiling (Max_Max).',
+    )
+    pan_range_text = models.CharField(max_length=120, blank=True, default='')
+    app_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    app_high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    app_flags = models.CharField(max_length=80, blank=True, default='')
+    unit = models.CharField(
+        max_length=40, blank=True, default='',
+        help_text='Optional unit override for this range row (defaults to the parameter unit).',
+    )
+    display_text = models.TextField(
+        blank=True, default='',
+        help_text='Printed normal-range wording as rich HTML (bold, lists, multi-line hormone phases, etc.).',
+    )
     version = models.PositiveIntegerField(default=1)
+    sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 
     class Meta:
-        ordering = ['parameter__display_order', 'sex', 'age_min_years']
+        ordering = ['parameter__display_order', 'sort_order', 'sex', 'age_min_years']
 
 
 class QcMaterial(TimeStampedModel):
@@ -677,10 +799,12 @@ class QcRun(TimeStampedModel):
 
 class ResultReview(TimeStampedModel):
     result=models.ForeignKey(LabResult,on_delete=models.PROTECT,related_name='reviews')
-    action=models.CharField(max_length=20,choices=[
+    action=models.CharField(max_length=24,choices=[
         ('SUBMITTED','Submitted'),('APPROVED','Approved'),('REJECTED','Rejected'),
         ('AUTHENTICATED','Authenticated'),('RELEASED','Released'),('AMENDED','Amended'),
         ('HELD','On hold'),('UNHELD','Hold cleared'),('SKIPPED','Skipped'),('UNSKIPPED','Returned to queue'),
+        ('AUTH_HELD','Authentication hold'),('AUTH_UNHELD','Authentication hold cleared'),
+        ('AUTH_SKIPPED','Authentication skipped'),('AUTH_UNSKIPPED','Returned to authentication queue'),
     ])
     reviewer=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.SET_NULL)
     note=models.TextField(blank=True)

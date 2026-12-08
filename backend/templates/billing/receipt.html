@@ -4,121 +4,211 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Receipt {{ payment.receipt_number }} | {{ org_short_name }}</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <style>
-    body { background: #f3f6fa; color: #152033; }
-    .toolbar { max-width: 760px; }
-    .sheet { max-width: 760px; background: #fff; border: 1px solid #e4ebf3; border-radius: 1rem; }
-    .brand { letter-spacing: .08em; color: #0f766e; font-size: .78rem; font-weight: 700; }
-    .rule { border-top: 2px solid #102033; }
-    .muted { color: #5d6b7c; }
+    :root {
+      --receipt-ink: #152033;
+      --receipt-mute: #5d6b7c;
+      --receipt-width: {{ branding.sheet_max_width|default:"80mm" }};
+      --receipt-font: {{ branding.body_font_size|default:11 }}px;
+      --receipt-margin: {{ branding.margin_mm|default:4 }}mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #e8edf3;
+      color: var(--receipt-ink);
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      font-size: var(--receipt-font);
+      line-height: 1.35;
+    }
+    .toolbar {
+      width: min(100%, 420px);
+      margin: 1rem auto 0;
+      display: flex;
+      justify-content: space-between;
+      gap: .75rem;
+      padding: 0 .75rem;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid #1f2a37;
+      background: #fff;
+      color: #1f2a37;
+      border-radius: .5rem;
+      padding: .45rem .9rem;
+      font-size: .9rem;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-primary { background: #0f766e; border-color: #0f766e; color: #fff; }
+    .sheet {
+      width: var(--receipt-width);
+      max-width: 100%;
+      margin: 1rem auto 2rem;
+      background: #fff;
+      border: 1px solid #d7dee8;
+      border-radius: {% if branding.is_thermal %}.35rem{% else %}1rem{% endif %};
+      padding: var(--receipt-margin);
+      box-shadow: 0 10px 30px rgba(16, 32, 51, .08);
+    }
+    .receipt-branding { margin-bottom: .55rem; }
+    .receipt-block { margin: .18rem 0; }
+    .receipt-logo {
+      max-height: {% if branding.is_thermal %}48px{% else %}72px{% endif %};
+      max-width: 85%;
+      object-fit: contain;
+    }
+    .receipt-org {
+      letter-spacing: .06em;
+      color: #0f766e;
+      font-size: .78em;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .receipt-centre-name {
+      font-size: 1.15em;
+      font-weight: 700;
+      margin: .1rem 0;
+    }
+    .receipt-address, .receipt-contact { color: var(--receipt-mute); font-size: .92em; }
+    .receipt-compact .receipt-block { margin: .08rem 0; }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: .75rem;
+      align-items: flex-start;
+      margin-top: .35rem;
+    }
+    .meta-row.stack { flex-direction: column; }
+    .title { font-weight: 700; }
+    .rule { border-top: 1.5px dashed #102033; margin: .65rem 0; }
+    .muted { color: var(--receipt-mute); }
     .void {
       border: 2px solid #9b2c2c;
       color: #9b2c2c;
       font-weight: 700;
-      letter-spacing: .12em;
+      letter-spacing: .08em;
       text-align: center;
-      padding: .4rem;
+      padding: .35rem;
+      margin-bottom: .5rem;
     }
+    .status {
+      border-radius: .35rem;
+      padding: .35rem .5rem;
+      margin-bottom: .55rem;
+      font-weight: 600;
+    }
+    .status-ok { background: #e7f7ef; color: #166534; }
+    .status-warn { background: #fff7e6; color: #92400e; }
+    .party { display: grid; gap: .55rem; margin-bottom: .55rem; }
+    {% if not branding.is_thermal %}
+    .party { grid-template-columns: 1fr 1fr; }
+    {% endif %}
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .28rem 0; vertical-align: top; }
+    th { text-align: left; border-bottom: 1px solid #d7dee8; font-size: .9em; }
+    .num { text-align: right; white-space: nowrap; }
+    .totals { margin-top: .4rem; }
+    .totals-row { display: flex; justify-content: space-between; gap: .75rem; padding: .12rem 0; }
+    .totals-row.strong { font-weight: 700; }
+    .totals-row.balance { border-top: 1px solid #d7dee8; margin-top: .25rem; padding-top: .35rem; }
+    .footer-notes {
+      margin-top: .85rem;
+      white-space: pre-line;
+      font-size: .9em;
+      text-align: {{ branding.footer_align_css|default:"center" }};
+    }
+    .legal { margin-top: .65rem; color: var(--receipt-mute); font-size: .8em; }
     @media print {
       body { background: #fff; }
       .no-print { display: none !important; }
-      .sheet { border: 0; border-radius: 0; max-width: none; }
+      .sheet {
+        margin: 0 auto;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        width: var(--receipt-width);
+      }
+      @page {
+        margin: {% if branding.is_thermal %}2mm{% else %}12mm{% endif %};
+        {% if branding.is_thermal %}size: {{ branding.paper_width_mm }}mm auto;{% endif %}
+      }
     }
   </style>
 </head>
 <body>
-  <div class="container py-4">
-    <div class="toolbar d-flex justify-content-between align-items-center mb-3 no-print mx-auto">
-      <a class="btn btn-outline-dark" href="{% url 'accounts-workspace' %}">Back to paypoint</a>
-      <button class="btn btn-primary" type="button" onclick="window.print()">Print receipt</button>
-    </div>
-    <article class="sheet mx-auto p-4 p-md-5">
-      <div class="d-flex justify-content-between align-items-start gap-3">
-        <div class="d-flex align-items-start gap-3">
-          {% if invoice.visit.centre.logo %}
-            <img src="{{ invoice.visit.centre.logo.url }}" alt="{{ invoice.visit.centre.name }} logo" style="max-height:72px;max-width:120px;object-fit:contain">
-          {% endif %}
-          <div>
-            <div class="brand">{{ org_legal_name }}</div>
-            <h1 class="h4 mb-1">{{ invoice.visit.centre.name }}</h1>
-            {% if invoice.visit.centre.address %}<div>{{ invoice.visit.centre.address }}</div>{% endif %}
-            <div class="muted small">
-              {% with contact=invoice.visit.centre.receipt_contact_line %}
-                {% if contact %}{{ contact }}{% endif %}
-              {% endwith %}
-            </div>
-          </div>
-        </div>
-        <div class="text-end">
-          <div class="fw-semibold">Payment receipt</div>
-          <div class="h5 mb-0">{{ payment.receipt_number }}</div>
-          <div class="muted small">{{ payment.created_at|date:"d M Y, H:i" }}</div>
-        </div>
-      </div>
-      <div class="rule my-3"></div>
-      {% if payment.status == 'REVERSED' %}
-        <div class="void mb-3">VOID — PAYMENT REVERSED</div>
-        <p class="small">{{ payment.reversal_reason }}</p>
-      {% elif invoice.status == 'PAID' %}
-        <div class="alert alert-success py-2">Paid in full</div>
-      {% else %}
-        <div class="alert alert-warning py-2">Part payment. Balance ₦{{ invoice.balance|floatformat:2 }} is still due.</div>
-      {% endif %}
-      <div class="row g-3 mb-3">
-        <div class="col-sm-6">
-          <div class="muted small">Received from</div>
-          <div class="fw-semibold">{{ invoice.visit.patient.first_name }} {{ invoice.visit.patient.last_name }}</div>
-          <div>{{ invoice.visit.patient.uhid }}</div>
-          <div>{{ invoice.visit.patient.phone_country_code }} {{ invoice.visit.patient.phone_number }}</div>
-          {% if invoice.visit.client %}<div>{{ invoice.visit.client.get_kind_display }}: {{ invoice.visit.client.name }}</div>{% endif %}
-        </div>
-        <div class="col-sm-6">
-          <div class="muted small">Visit</div>
-          <div>{{ invoice.visit.visit_id }} · {{ invoice.visit.centre.code }}</div>
-          <div>Invoice {{ invoice.invoice_number }}</div>
-          {% if payment.received_by %}<div>Cashier {{ payment.received_by.display_name|default:payment.received_by.username }}</div>{% endif %}
-        </div>
-      </div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Test</th>
-            {% if show_test_prices %}<th class="text-end">Price</th><th class="text-end">Amount</th>{% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in invoice.items.all %}
-            <tr>
-              <td>{{ item.description }}</td>
-              {% if show_test_prices %}
-                <td class="text-end">₦{{ item.unit_price|floatformat:2 }}</td>
-                <td class="text-end">₦{{ item.line_total|floatformat:2 }}</td>
-              {% endif %}
-            </tr>
-          {% empty %}
-            <tr><td colspan="{% if show_test_prices %}3{% else %}1{% endif %}" class="muted">No tests on this receipt.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <div class="row justify-content-end">
-        <div class="col-sm-6">
-          <div class="d-flex justify-content-between"><span>Subtotal</span><span>₦{{ invoice.subtotal|floatformat:2 }}</span></div>
-          {% if invoice.discount_amount %}
-            <div class="d-flex justify-content-between"><span>Discount</span><span>₦{{ invoice.discount_amount|floatformat:2 }}</span></div>
-          {% endif %}
-          <div class="d-flex justify-content-between fw-semibold"><span>Invoice total</span><span>₦{{ invoice.total|floatformat:2 }}</span></div>
-          <div class="d-flex justify-content-between mt-2 fw-semibold"><span>Total amount paid</span><span>₦{{ payment.amount|floatformat:2 }}</span></div>
-          <div class="d-flex justify-content-between"><span>Method</span><span>{{ payment.get_method_display }}{% if payment.reference %} · {{ payment.reference }}{% endif %}</span></div>
-          <div class="d-flex justify-content-between"><span>Confirmed payments</span><span>₦{{ invoice.amount_paid|floatformat:2 }}</span></div>
-          <div class="d-flex justify-content-between fw-semibold border-top pt-2 mt-2"><span>Balance</span><span>₦{{ invoice.balance|floatformat:2 }}</span></div>
-        </div>
-      </div>
-      {% if invoice.visit.centre.receipt_footer %}
-        <p class="small mt-4 mb-2" style="white-space:pre-line">{{ invoice.visit.centre.receipt_footer }}</p>
-      {% endif %}
-      <p class="muted small mt-3 mb-0">This receipt confirms money received at the paypoint for the tests listed above. Keep it for the patient.</p>
-    </article>
+  <div class="toolbar no-print">
+    <a class="btn" href="{% url 'accounts-workspace' %}">Back to paypoint</a>
+    <button class="btn btn-primary" type="button" onclick="window.print()">Print receipt</button>
   </div>
+  <article class="sheet">
+    {% include "billing/_receipt_branding.html" with branding=branding %}
+    <div class="meta-row {% if branding.is_thermal %}stack{% endif %}">
+      <div>
+        <div class="title">Payment receipt</div>
+        <div>{{ payment.receipt_number }}</div>
+      </div>
+      <div class="{% if branding.is_thermal %}{% else %}num{% endif %} muted">
+        {{ payment.created_at|date:"d M Y, H:i" }}
+      </div>
+    </div>
+    <div class="rule"></div>
+    {% if payment.status == 'REVERSED' %}
+      <div class="void">VOID — PAYMENT REVERSED</div>
+      <p class="muted">{{ payment.reversal_reason }}</p>
+    {% elif invoice.status == 'PAID' %}
+      <div class="status status-ok">Paid in full</div>
+    {% else %}
+      <div class="status status-warn">Part payment. Balance ₦{{ invoice.balance|floatformat:2 }} is still due.</div>
+    {% endif %}
+    <div class="party">
+      <div>
+        <div class="muted">Received from</div>
+        <div class="title">{{ invoice.visit.patient.first_name }} {{ invoice.visit.patient.last_name }}</div>
+        <div>{{ invoice.visit.patient.uhid }}</div>
+        <div>{{ invoice.visit.patient.phone_country_code }} {{ invoice.visit.patient.phone_number }}</div>
+        {% if invoice.visit.client %}<div>{{ invoice.visit.client.get_kind_display }}: {{ invoice.visit.client.name }}</div>{% endif %}
+      </div>
+      <div>
+        <div class="muted">Visit</div>
+        <div>{{ invoice.visit.visit_id }} · {{ invoice.visit.centre.code }}</div>
+        <div>Invoice {{ invoice.invoice_number }}</div>
+        {% if payment.received_by %}<div>Cashier {{ payment.received_by.display_name|default:payment.received_by.username }}</div>{% endif %}
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Test</th>
+          {% if show_test_prices %}<th class="num">Amount</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in invoice.items.all %}
+          <tr>
+            <td>{{ item.description }}</td>
+            {% if show_test_prices %}<td class="num">₦{{ item.line_total|floatformat:2 }}</td>{% endif %}
+          </tr>
+        {% empty %}
+          <tr><td colspan="{% if show_test_prices %}2{% else %}1{% endif %}" class="muted">No tests on this receipt.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="totals">
+      <div class="totals-row"><span>Subtotal</span><span>₦{{ invoice.subtotal|floatformat:2 }}</span></div>
+      {% if invoice.discount_amount %}
+        <div class="totals-row"><span>Discount</span><span>₦{{ invoice.discount_amount|floatformat:2 }}</span></div>
+      {% endif %}
+      <div class="totals-row strong"><span>Invoice total</span><span>₦{{ invoice.total|floatformat:2 }}</span></div>
+      <div class="totals-row strong"><span>Amount paid</span><span>₦{{ payment.amount|floatformat:2 }}</span></div>
+      <div class="totals-row"><span>Method</span><span>{{ payment.get_method_display }}{% if payment.reference %} · {{ payment.reference }}{% endif %}</span></div>
+      <div class="totals-row"><span>Confirmed</span><span>₦{{ invoice.amount_paid|floatformat:2 }}</span></div>
+      <div class="totals-row strong balance"><span>Balance</span><span>₦{{ invoice.balance|floatformat:2 }}</span></div>
+    </div>
+    {% if branding.show_footer and branding.footer_text %}
+      <p class="footer-notes">{{ branding.footer_text }}</p>
+    {% endif %}
+    <p class="legal">This receipt confirms money received at the paypoint for the tests listed above.</p>
+  </article>
 </body>
 </html>

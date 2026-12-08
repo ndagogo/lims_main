@@ -347,6 +347,13 @@ def catalog_lab_template_preview(request):
 
 
 @login_required
+def catalog_receipt_preview(request):
+    platform_admin_only(request)
+    from core.catalog import build_receipt_preview_context
+    return render(request, 'catalog/receipt_preview.html', build_receipt_preview_context(request))
+
+
+@login_required
 def catalog_service_groups(request):
     platform_admin_only(request)
     if request.method == 'POST':
@@ -1036,11 +1043,20 @@ def accounts_bill_edit(request):
 def payment_receipt(request, pk):
     require_workspace(request.user, 'accounts')
     from billing.pricing import receipt_shows_line_prices
+    from billing.receipt_layout import get_receipt_format, receipt_branding_context
+    from core.organization import organization_legal_name
     payment = receipt_payment(request.user, pk)
+    centre = payment.invoice.visit.centre
+    fmt = get_receipt_format(centre)
+    branding = receipt_branding_context(
+        centre, fmt=fmt, org_legal_name=organization_legal_name() or '',
+    )
     return render(request, 'billing/receipt.html', {
         'payment': payment,
         'invoice': payment.invoice,
         'show_test_prices': receipt_shows_line_prices(payment.invoice.visit),
+        'branding': branding,
+        'receipt_format': fmt,
     })
 
 
@@ -1070,9 +1086,17 @@ def invoice_reprint(request, pk):
         },
         category='BILLING',
     )
+    from billing.receipt_layout import get_receipt_format, receipt_branding_context
+    from core.organization import organization_legal_name
+    fmt = get_receipt_format(visit.centre)
+    branding = receipt_branding_context(
+        visit.centre, fmt=fmt, org_legal_name=organization_legal_name() or '',
+    )
     return render(request, 'billing/invoice_print.html', {
         'invoice': invoice,
         'show_test_prices': receipt_shows_line_prices(visit),
+        'branding': branding,
+        'receipt_format': fmt,
     })
 
 
@@ -1123,6 +1147,16 @@ def _lab_flash(request, handler, redirect_name, *, stage_param='stage'):
                     params[key] = value
             if request.POST.get('result') and 'rsel' not in params:
                 params['rsel'] = request.POST.get('result')
+        if stage == 'auth':
+            for key in (
+                'asel', 'auhid', 'avid', 'asid', 'agroup', 'atest', 'afrom', 'ato', 'aloc',
+                'achannel', 'actype', 'award', 'adoctor', 'acare', 'alist', 'astat', 'aview',
+            ):
+                value = (request.POST.get(key) or '').strip()
+                if value:
+                    params[key] = value
+            if request.POST.get('result') and 'asel' not in params:
+                params['asel'] = request.POST.get('result')
         return redirect(f"{reverse(redirect_name)}?{urlencode(params)}")
     return redirect(redirect_name)
 

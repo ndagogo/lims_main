@@ -122,9 +122,19 @@ def _values_for_sample(post, sample_key):
 
 
 def handle_laboratory_post(request):
+    from django.core.exceptions import PermissionDenied as ScreenDenied
+
+    from core.access import lab_stage_for_action, require_lab_stage
+
     action = request.POST.get('action')
     user = request.user
     post = request.POST
+    stage = lab_stage_for_action(action, post.get('stage') or '')
+    if stage:
+        try:
+            require_lab_stage(user, stage)
+        except ScreenDenied as exc:
+            return False, str(exc)
     if action == 'collect':
         status, body = call_action(LabOrderViewSet, 'collect', user, post.get('order'), {'note': post.get('note', '')})
         if 200 <= status < 300 and isinstance(body, dict) and body.get('id'):
@@ -205,7 +215,17 @@ def handle_laboratory_post(request):
     if action == 'save_review_notes':
         return _save_review_notes(request)
     if action == 'authenticate':
-        return _finish(*call_action(LabResultViewSet, 'authenticate', user, post.get('result'), {'note': post.get('note', '')}), 'Result authenticated.')
+        return _authentication_desk_action(request, decision='AUTHENTICATE')
+    if action == 'hold_authentication':
+        return _authentication_desk_action(request, decision='HOLD')
+    if action == 'clear_authentication_hold':
+        return _authentication_desk_action(request, decision='CLEAR_HOLD')
+    if action == 'skip_authentication':
+        return _authentication_desk_action(request, decision='SKIP')
+    if action == 'unskip_authentication':
+        return _authentication_desk_action(request, decision='UNSKIP')
+    if action == 'save_authentication_notes':
+        return _save_authentication_notes(request)
     if action == 'release':
         payload = {'note': post.get('note', '')}
         if (post.get('confirm_partial_release') or '').strip() in ('1', 'true', 'yes', 'on'):
@@ -890,6 +910,332 @@ def _save_review_notes(request):
     return True, 'Review comments and remarks saved.'
 
 
+def _authentication_desk_action(request, *, decision):
+    """Apply Authenticate / hold / skip to one or many selected reviewed results."""
+    ids = _first_review_result_ids(request.POST)
+    if not ids:
+        return False, 'Select at least one result in the Authentication worklist.'
+    note = (request.POST.get('note') or '').strip()
+    shared = (request.POST.get('shared_report') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+    ok = 0
+    errors = []
+    for result_id in ids:
+        if decision == 'AUTHENTICATE':
+            payload = {'note': note, 'shared_report': '1' if shared else '0'}
+            status, body = call_action(LabResultViewSet, 'authenticate', request.user, result_id, payload)
+        elif decision == 'HOLD':
+            status, body = call_action(LabResultViewSet, 'hold_authentication', request.user, result_id, {'note': note})
+        elif decision == 'CLEAR_HOLD':
+            status, body = call_action(LabResultViewSet, 'clear_authentication_hold', request.user, result_id, {'note': note})
+        elif decision == 'SKIP':
+            status, body = call_action(LabResultViewSet, 'skip_authentication', request.user, result_id, {'note': note})
+        elif decision == 'UNSKIP':
+            status, body = call_action(LabResultViewSet, 'unskip_authentication', request.user, result_id, {'note': note})
+        else:
+            return False, 'Unknown authentication action.'
+        if 200 <= status < 300:
+            ok += 1
+        else:
+            errors.append(describe(body))
+    labels = {
+        'AUTHENTICATE': 'Authenticated',
+        'HOLD': 'Placed on authentication hold',
+        'CLEAR_HOLD': 'Authentication hold cleared',
+        'SKIP': 'Skipped in authentication worklist',
+        'UNSKIP': 'Returned to authentication worklist',
+    }
+    if ok and not errors:
+        return True, f'{labels[decision]} for {ok} result(s).'
+    if ok and errors:
+        return False, f'{labels[decision]} for {ok}; others failed: {errors[0]}'
+    return False, errors[0] if errors else 'Authentication action failed.'
+
+
+def _save_authentication_notes(request):
+    from django.core.exceptions import PermissionDenied, ValidationError
+
+    from laboratory.api import require
+    from laboratory.models import LabResult
+
+    result_id = (request.POST.get('result') or '').strip()
+    if not result_id:
+        return False, 'Open a result before saving authentication notes.'
+    result = LabResult.objects.select_related('sample__centre').filter(pk=result_id).first()
+    if result is None:
+        return False, 'Result not found.'
+    try:
+        require(request.user, result.sample.centre, 'can_approve')
+    except (PermissionDenied, ValidationError) as exc:
+        return False, str(exc)
+    if result.status != 'REVIEWED':
+        return False, 'Notes can only be updated on reviewed results awaiting authentication.'
+    result.narrative = (request.POST.get('narrative') or '').strip()
+    result.remarks = (request.POST.get('remarks') or '').strip()
+    result.shared_report = (request.POST.get('shared_report') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+    result.save(update_fields=['narrative', 'remarks', 'shared_report', 'updated_at'])
+    return True, 'Authentication comments, remarks, and shared-report flag saved.'
+
+
+def _auth_filters(request):
+    return {
+        'auhid': (request.GET.get('auhid') or '').strip(),
+        'avid': (request.GET.get('avid') or '').strip(),
+        'asid': (request.GET.get('asid') or '').strip(),
+        'agroup': (request.GET.get('agroup') or '').strip(),
+        'atest': (request.GET.get('atest') or '').strip(),
+        'afrom': (request.GET.get('afrom') or '').strip(),
+        'ato': (request.GET.get('ato') or '').strip(),
+        'aloc': (request.GET.get('aloc') or '').strip(),
+        'achannel': (request.GET.get('achannel') or '').strip(),
+        'actype': (request.GET.get('actype') or '').strip(),
+        'award': (request.GET.get('award') or '').strip(),
+        'adoctor': (request.GET.get('adoctor') or '').strip(),
+        'acare': (request.GET.get('acare') or '').strip(),
+        'alist': (request.GET.get('alist') or 'queue').strip().lower(),
+        'asel': (request.GET.get('asel') or '').strip(),
+        'astat': (request.GET.get('astat') or '').strip() in ('1', 'on', 'true'),
+        'aview': (request.GET.get('aview') or 'grid').strip().lower(),
+    }
+
+
+def _auth_filter_qs(filters, *, extra=None):
+    from urllib.parse import urlencode
+    data = {k: v for k, v in filters.items() if v not in ('', False, None)}
+    if filters.get('astat'):
+        data['astat'] = '1'
+    if extra:
+        data.update(extra)
+    return urlencode(data)
+
+
+def _build_auth_context(request, results, centre_rows):
+    """Authentication desk: filters, services list, pending holds, patient banner, result grid."""
+    from django.db.models import Q
+    from django.utils.dateparse import parse_date
+
+    from laboratory.models import ServiceGroup
+    from laboratory.templates_svc import entry_fields_for_sample
+    from patients.models import CHANNEL_CHOICES, ClientType, Visit
+    from referrals.models import ReferralAttribution, ReferralDoctor
+
+    filters = _auth_filters(request)
+    base = results.filter(status='REVIEWED').select_related(
+        'sample__centre', 'sample__order__test__service_group', 'sample__order__stat',
+        'sample__order__visit__patient', 'sample__order__visit__centre', 'sample__order__visit__client',
+        'sample__order__visit__client__client_type', 'entered_by', 'reviewed_by', 'auth_held_by',
+    ).prefetch_related('values__parameter', 'sample__order__visit__documents', 'reviews')
+
+    queue = base
+    if filters['auhid']:
+        queue = queue.filter(sample__order__visit__patient__uhid__icontains=filters['auhid'])
+    if filters['avid']:
+        queue = queue.filter(sample__order__visit__visit_id__icontains=filters['avid'])
+    if filters['asid']:
+        queue = queue.filter(sample__sample_id__icontains=filters['asid'])
+    if filters['agroup'].isdigit():
+        queue = queue.filter(sample__order__test__service_group_id=int(filters['agroup']))
+    if filters['atest']:
+        queue = queue.filter(sample__order__test__name__icontains=filters['atest'])
+    start = parse_date(filters['afrom'])
+    end = parse_date(filters['ato'])
+    if start:
+        queue = queue.filter(Q(reviewed_at__date__gte=start) | Q(sample__collected_at__date__gte=start))
+    if end:
+        queue = queue.filter(Q(reviewed_at__date__lte=end) | Q(sample__collected_at__date__lte=end))
+    if filters['aloc']:
+        queue = queue.filter(sample__centre_id=filters['aloc'])
+    if filters['achannel']:
+        queue = queue.filter(sample__order__visit__referral_source=filters['achannel'])
+    if filters['actype']:
+        queue = queue.filter(
+            Q(sample__order__visit__client__client_type_code=filters['actype'])
+            | Q(sample__order__visit__client__client_type_id=filters['actype'])
+        )
+    if filters['award']:
+        queue = queue.filter(sample__order__visit__ward_name__icontains=filters['award'])
+    if filters['acare']:
+        queue = queue.filter(sample__order__visit__care_setting=filters['acare'])
+    if filters['adoctor']:
+        queue = queue.filter(
+            Q(sample__order__visit__referral_attribution__doctor__first_name__icontains=filters['adoctor'])
+            | Q(sample__order__visit__referral_attribution__doctor__last_name__icontains=filters['adoctor'])
+            | Q(sample__order__visit__referral_attribution__doctor__doctor_code__icontains=filters['adoctor'])
+        )
+    if filters['astat']:
+        queue = queue.filter(sample__order__stat__name__icontains='stat')
+
+    chip = filters['alist']
+    if chip == 'holds':
+        queue = queue.filter(auth_on_hold=True)
+    elif chip == 'skipped':
+        queue = queue.filter(auth_skipped=True)
+    else:
+        queue = queue.filter(auth_on_hold=False, auth_skipped=False)
+
+    queue = queue.distinct().order_by('-reviewed_at', '-updated_at')
+    page = paginate(request, queue, 'apage')
+    for row in page.object_list:
+        row.tat_label = _tat_label(row.sample)
+        row.has_critical = any((v.flag or '').startswith('CRITICAL') for v in row.values.all())
+        row.has_abnormal = any(
+            (v.flag or '') in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH') for v in row.values.all()
+        )
+
+    selected = None
+    if filters['asel']:
+        from django.core.exceptions import ValidationError
+        try:
+            selected = base.filter(pk=filters['asel']).first()
+        except (ValidationError, ValueError):
+            selected = None
+    if selected is None and page.object_list:
+        selected = page.object_list[0]
+
+    work = None
+    if selected is not None:
+        visit = selected.sample.order.visit
+        patient = visit.patient
+        doctor = ''
+        doctor_mobile = ''
+        attribution = ReferralAttribution.objects.select_related('doctor').filter(visit=visit).first()
+        if attribution and attribution.doctor_id:
+            doctor = str(attribution.doctor)
+            doctor_mobile = attribution.doctor.phone or ''
+        client = visit.client
+        client_mobile = ''
+        if client is not None:
+            client_mobile = (
+                getattr(client, 'contact_mobile_1', '')
+                or getattr(client, 'phone', '')
+                or ''
+            )
+        siblings = list(
+            base.filter(sample__order__visit=visit)
+            .filter(Q(pk=selected.pk) | Q(auth_on_hold=False, auth_skipped=False) | Q(auth_on_hold=True))
+            .order_by('sample__order__test__name', 'sample__sample_id')
+        )
+        if selected.auth_on_hold or selected.auth_skipped:
+            if selected not in siblings:
+                siblings.insert(0, selected)
+        panels = []
+        critical_at = None
+        history = []
+        for result in siblings:
+            template, fields = entry_fields_for_sample(result.sample, result.template)
+            saved = {row.parameter_id: row for row in result.values.all()}
+            for field in fields:
+                row = saved.get(field['parameter'].pk)
+                flag = row.flag if row else ''
+                field['saved_value'] = row.value if row else ''
+                field['saved_flag'] = flag
+                field['saved_comment'] = row.comment if row else ''
+                field['saved_show'] = row.show_on_report if row else field['include_in_report']
+                field['reference_text'] = (
+                    row.reference_display if row and row.reference_display else field.get('reference_display') or ''
+                )
+                field['alarm'] = 'CRITICAL' if (flag or '').startswith('CRITICAL') else ''
+                field['is_abnormal'] = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
+                if field['alarm'] and (critical_at is None or result.updated_at > critical_at):
+                    critical_at = result.updated_at
+            panels.append({
+                'result': result,
+                'sample': result.sample,
+                'template': template,
+                'fields': fields,
+            })
+            for review in result.reviews.all()[:8]:
+                history.append({
+                    'when': review.created_at,
+                    'action': review.get_action_display(),
+                    'by': review.reviewer.get_username() if review.reviewer_id else '—',
+                    'note': review.note or '',
+                    'sample_id': result.sample.sample_id,
+                })
+        history.sort(key=lambda item: item['when'] or 0, reverse=True)
+        weight_height = ''
+        if visit.weight_kg is not None or visit.height_cm is not None:
+            weight_height = (
+                f'{visit.weight_kg if visit.weight_kg is not None else "—"} / '
+                f'{visit.height_cm if visit.height_cm is not None else "—"}'
+            )
+        documents = list(visit.documents.all()[:12])
+        work = {
+            'focus': selected,
+            'panels': panels,
+            'patient': {
+                'uhid': patient.uhid,
+                'name': f'{patient.first_name} {patient.last_name}'.strip().upper(),
+                'title': getattr(patient, 'title', '') or '',
+                'sex': patient.get_sex_display() if patient.sex else '',
+                'age': _age_label(patient),
+                'mobile': f'{patient.phone_country_code} {patient.phone_number}'.strip(),
+                'alt_mobile': getattr(patient, 'alt_phone', '') or '',
+                'visit_id': visit.visit_id,
+                'visit_date': visit.created_at,
+                'client': (client.name if client else visit.client_name) or '',
+                'client_mobile': client_mobile,
+                'channel': visit.get_referral_source_display(),
+                'centre': visit.centre.name,
+                'doctor': doctor,
+                'doctor_mobile': doctor_mobile,
+                'ward': visit.ward_name or '',
+                'bed': visit.bed_number or '',
+                'room': visit.room_number or '',
+                'care_setting': visit.get_care_setting_display() if visit.care_setting else '',
+                'weight_height': weight_height,
+                'clinical_history': visit.clinical_history or '',
+                'visit_comments': visit.comments or '',
+            },
+            'narrative': selected.narrative or '',
+            'remarks': selected.remarks or '',
+            'shared_report': selected.shared_report,
+            'critical_at': critical_at,
+            'documents': documents,
+            'history': history[:20],
+            'filter_qs': _auth_filter_qs(filters),
+            'preview_url': f'/api/lab-results/{selected.pk}/pdf/?preview=1',
+        }
+
+    holds = base.filter(auth_on_hold=True).order_by('-auth_hold_at', '-updated_at')[:20]
+    wards = (
+        Visit.objects.exclude(ward_name='')
+        .order_by('ward_name')
+        .values_list('ward_name', flat=True)
+        .distinct()[:40]
+    )
+    user = request.user
+    has_signature = bool(getattr(getattr(user, 'signature', None), 'name', ''))
+    return {
+        'auth_results': page,
+        'auth_filters': filters,
+        'auth_work': work,
+        'auth_holds': holds,
+        'auth_hold_count': base.filter(auth_on_hold=True).count(),
+        'auth_groups': ServiceGroup.objects.order_by('name'),
+        'auth_centres': centre_rows,
+        'auth_channels': CHANNEL_CHOICES,
+        'auth_client_types': ClientType.objects.filter(is_active=True).order_by('sort_order', 'name'),
+        'auth_wards': list(wards),
+        'auth_care_settings': Visit.CARE_SETTINGS,
+        'auth_doctors': ReferralDoctor.objects.filter(is_active=True).order_by('last_name', 'first_name')[:80],
+        'auth_clear_href': '?stage=auth',
+        'auth_filter_qs': _auth_filter_qs(filters),
+        'auth_user_has_signature': has_signature,
+        'auth_same_user_lifecycle_centres': {
+            str(row.centre_id)
+            for row in user.centre_access.filter(can_view=True, centre__allow_same_user_result_lifecycle=True)
+        } if hasattr(user, 'centre_access') else set(),
+        'auth_flags': [
+            ('', '—'),
+            ('NORMAL', 'N'),
+            ('LOW', 'L'),
+            ('HIGH', 'H'),
+            ('CRITICAL_LOW', 'CL'),
+            ('CRITICAL_HIGH', 'CH'),
+        ],
+    }
+
+
 def _entry_panel_for_sample(sample, *, preferred_template=None):
     """Build one test panel (fields + saved values) for the result-entry grid."""
     from laboratory.templates_svc import entry_fields_for_sample
@@ -1274,10 +1620,25 @@ def _build_review_context(request, results, centre_rows):
 
 
 def build_laboratory_context(request):
+    from core.access import LAB_STAGE_LABELS, allowed_lab_stages
+
     user = request.user
-    stage = (request.GET.get('stage') or 'batch').strip().lower()
-    if stage not in {key for key, *_ in LAB_STAGES}:
-        stage = 'batch'
+    allowed_stages = allowed_lab_stages(user)
+    visible_stages = [row for row in LAB_STAGES if row[0] in allowed_stages]
+    requested = (request.GET.get('stage') or '').strip().lower()
+    stage_notice = ''
+    if requested and requested not in {key for key, *_ in LAB_STAGES}:
+        stage = visible_stages[0][0] if visible_stages else ''
+    elif requested and requested not in allowed_stages:
+        stage = visible_stages[0][0] if visible_stages else ''
+        stage_notice = (
+            f'You do not have access to Laboratory · {LAB_STAGE_LABELS.get(requested, requested)}. '
+            'Showing a stage you are allowed to open.'
+        )
+    elif requested:
+        stage = requested
+    else:
+        stage = visible_stages[0][0] if visible_stages else ''
     centre_ids = user.centre_access.filter(can_view=True, centre__is_active=True).values_list('centre_id', flat=True)
     samples = settled(
         Sample.objects.select_related(
@@ -1345,7 +1706,7 @@ def build_laboratory_context(request):
         'review': results.filter(
             status__in=['DRAFT', 'SUBMITTED'], on_hold=False, review_skipped=False,
         ).count(),
-        'auth': results.filter(status='REVIEWED').count(),
+        'auth': results.filter(status='REVIEWED', auth_on_hold=False, auth_skipped=False).count(),
         'release': results.filter(status='AUTHENTICATED').count(),
         'overview': samples.exclude(status__in=['RELEASED', 'CANCELLED', 'REJECTED', 'SUPERSEDED']).count(),
     }
@@ -1354,18 +1715,27 @@ def build_laboratory_context(request):
     ctx = {
         'can_modify_result': user_can_open_modify(user),
         'can_dispatch': user_can_open_dispatch(user),
-        'lab_stages': LAB_STAGES,
+        'lab_stages': visible_stages,
+        'lab_stages_all': LAB_STAGES,
+        'allowed_lab_stages': sorted(allowed_stages),
         'active_stage': stage,
         'stage_counts': stage_counts,
         'sample_counts': sample_counts,
         'batch_centres': centre_rows,
         'batch_centre': batch_centre,
-        'tat_summary': tat_dashboard_payload(user, scan=False),
-        'qc_materials': qc_materials[:30],
-        'recent_qc_runs': recent_qc,
-        'analyzer_messages': paginate(request, messages.order_by('-received_at'), 'apage'),
+        'tat_summary': tat_dashboard_payload(user, scan=False) if 'overview' in allowed_stages else {},
+        'qc_materials': qc_materials[:30] if 'overview' in allowed_stages else [],
+        'recent_qc_runs': recent_qc if 'overview' in allowed_stages else [],
+        'analyzer_messages': (
+            paginate(request, messages.order_by('-received_at'), 'apage')
+            if 'overview' in allowed_stages else None
+        ),
+        'lab_stage_denied': not bool(visible_stages),
+        'lab_stage_notice': stage_notice,
     }
 
+    if not stage or stage not in allowed_stages:
+        return ctx
     if stage == 'batch':
         ctx.update(_build_batch_generation_context(request, collected, batches, centre_rows, batch_centre))
         ctx.update(_build_receiving_history_context(request, samples, stage='batch'))
@@ -1380,16 +1750,7 @@ def build_laboratory_context(request):
     elif stage == 'review':
         ctx.update(_build_review_context(request, results, centre_rows))
     elif stage == 'auth':
-        ctx['auth_results'] = paginate(
-            request,
-            results.filter(status='REVIEWED').order_by('-reviewed_at'),
-            'rpage',
-        )
-        ctx['auth_user_has_signature'] = bool(getattr(getattr(user, 'signature', None), 'name', ''))
-        ctx['auth_same_user_lifecycle_centres'] = {
-            str(row.centre_id)
-            for row in user.centre_access.filter(can_view=True, centre__allow_same_user_result_lifecycle=True)
-        } if hasattr(user, 'centre_access') else set()
+        ctx.update(_build_auth_context(request, results, centre_rows))
     elif stage == 'release':
         from billing.eligibility import sibling_workflow_release_blockers
         release_page = paginate(
@@ -1405,7 +1766,7 @@ def build_laboratory_context(request):
             ) if row.sibling_blockers else ''
         ctx['release_results'] = release_page
         ctx['recent_released'] = results.filter(status__in=['RELEASED', 'AMENDED']).order_by('-released_at')[:15]
-    else:
+    elif stage == 'overview':
         recent_activity = SampleActivity.objects.select_related(
             'sample', 'performed_by', 'sample__order__test',
         )

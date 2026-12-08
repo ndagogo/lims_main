@@ -11,8 +11,10 @@
   .patient-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; font-size: .86rem; border-top: 1px solid #d9d3c8; border-bottom: 1px solid #d9d3c8; padding: 8px 0; margin: 12px 0; }
   .result-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
   .result-table th { text-align: left; font-size: .72rem; letter-spacing: .04em; border-bottom: 1.5px solid var(--ink, #102033); padding: 6px 4px; }
+  .result-table th.method-col, .result-table td.method-col { text-align: right; }
   .result-table td { border-bottom: 1px solid #eee8df; padding: 6px 4px; vertical-align: top; }
-  .method { display: block; color: #6b6256; font-size: .75rem; }
+  .method { color: #6b6256; font-size: .75rem; }
+  .method-beneath { display: block; margin-top: 2px; }
   .signature { margin-top: 28px; width: 240px; margin-left: auto; text-align: center; font-size: .84rem; }
   .signature img { max-height: 54px; }
   .sig-line { border-top: 1px solid #1c2430; margin-top: 8px; padding-top: 4px; }
@@ -44,25 +46,34 @@
     {% if report_format.header_text %}<p class="small text-center mb-0">{{ report_format.header_text }}</p>{% endif %}
   {% endif %}
   <div class="patient-grid">
-    <div><strong>Name</strong> Sample Patient</div>
-    <div><strong>Age / Gender</strong> 34 Years / Female</div>
-    <div><strong>Sample type</strong> Blood</div>
-    <div><strong>Ref. doctor</strong> Dr Example</div>
+    <div><strong>Name:</strong> Sample Patient</div>
+    <div><strong>Age / Gender:</strong> 34 Years / Female</div>
+    <div><strong>UHID:</strong> NWS0000123</div>
+    <div><strong>Visit:</strong> NWS0000456</div>
+    <div><strong>Sample type:</strong> Blood</div>
+    <div><strong>Ref. doctor:</strong> Dr Example</div>
+    <div><strong>Sample ID:</strong> 21100023</div>
+    <div><strong>Status:</strong> Released</div>
+    <div><strong>Registered:</strong> 07 Dec 2026, 09:15</div>
+    <div><strong>Collected:</strong> 07 Dec 2026, 09:42</div>
+    <div><strong>Reported:</strong> 07 Dec 2026, 14:10</div>
+    <div><strong>Printed / Dispatched:</strong> 07 Dec 2026, 14:25</div>
   </div>
   <h2 class="h6 section-title">CLINICAL BIOCHEMISTRY</h2>
   <table class="result-table">
     <thead>
       <tr>
-        <th>TEST DESCRIPTION</th><th>RESULT</th><th>UNITS</th><th>BIOLOGICAL REFERENCE INTERVAL</th>
+        <th>TEST DESCRIPTION</th><th>RESULT</th><th>UNITS</th><th>BIOLOGICAL REFERENCE INTERVAL</th><th class="method-col">METHOD</th>
       </tr>
     </thead>
     <tbody>
       {% for row in sample_rows %}
       <tr>
-        <td>{{ row.name }}{% if row.method %}<span class="method">Method : {{ row.method }}</span>{% endif %}</td>
+        <td>{{ row.name }}</td>
         <td>{{ row.value }}</td>
         <td>{{ row.unit }}</td>
         <td>{{ row.reference }}</td>
+        <td class="method-col">{% if row.method %}<span class="method">{{ row.method }}</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

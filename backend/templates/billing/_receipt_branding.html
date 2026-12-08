@@ -1,0 +1,24 @@
+{# Expects branding dict from billing.receipt_layout.receipt_branding_context #}
+{% if branding %}
+<header class="receipt-branding {% if branding.compact_mode %}receipt-compact{% endif %}">
+  {% for block in branding.blocks %}
+    <div class="receipt-block receipt-{{ block.key }}" style="text-align:{{ block.align_css }};">
+      {% if block.key == 'logo' and block.logo_url %}
+        <img class="receipt-logo" src="{{ block.logo_url }}" alt="{{ block.alt }}">
+      {% elif block.text %}
+        {% if block.key == 'org_name' %}
+          <div class="receipt-org">{{ block.text }}</div>
+        {% elif block.key == 'centre_name' %}
+          <div class="receipt-centre-name">{{ block.text }}</div>
+        {% elif block.key == 'address' %}
+          <div class="receipt-address">{{ block.text|linebreaksbr }}</div>
+        {% elif block.key == 'contact' %}
+          <div class="receipt-contact">{{ block.text }}</div>
+        {% else %}
+          <div>{{ block.text }}</div>
+        {% endif %}
+      {% endif %}
+    </div>
+  {% endfor %}
+</header>
+{% endif %}

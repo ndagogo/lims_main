@@ -93,6 +93,7 @@
     </div>
     <div class="card p-4">
       <h2 class="h6">Privileges</h2>
+      <p class="muted small mb-2">Laboratory stage privileges start with <strong>Can access Laboratory ·</strong> (Batch, Receiving, Entry, First Review, Authenticate, Release, Overview). Assign them here for the whole role, or per user on User management.</p>
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="action" value="save_privileges">
@@ -106,7 +107,7 @@
               <div class="col-md-6">
                 <div class="form-check">
                   <input class="form-check-input" type="checkbox" name="permissions" value="{{ permission.pk }}" id="perm-{{ permission.pk }}" {% if permission.pk in granted_ids %}checked{% endif %}>
-                  <label class="form-check-label" for="perm-{{ permission.pk }}">{{ permission.name }}</label>
+                  <label class="form-check-label" for="perm-{{ permission.pk }}">{% if "Laboratory ·" in permission.name %}<strong>{{ permission.name }}</strong>{% else %}{{ permission.name }}{% endif %}</label>
                 </div>
               </div>
             {% endfor %}

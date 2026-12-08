@@ -5,7 +5,7 @@
   <div>
     <div class="muted small"><a class="text-decoration-none muted" href="{% url 'catalog-hub' %}">Catalog</a> · CENTRES</div>
     <h1 class="h3 mb-1">Centres</h1>
-    <p class="muted mb-0">Site details, phone numbers for receipts, receipt footer notes, bank accounts for POS/transfer reconciliation, and the sample digit used in laboratory IDs.</p>
+    <p class="muted mb-0">Site details, receipt branding for thermal printers, phone numbers, bank accounts for POS/transfer reconciliation, and the sample digit used in laboratory IDs.</p>
   </div>
 </div>
 <div class="row g-4">
@@ -52,6 +52,14 @@
         <input type="hidden" name="is_active_submitted" value="1">
         <div class="col-md-4"><label class="form-label">Code</label><input class="form-control" name="code" required></div>
         <div class="col-md-8"><label class="form-label">Name</label><input class="form-control" name="name" required></div>
+        <div class="col-12">
+          <input type="hidden" name="show_centre_name_submitted" value="1">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="show_centre_name_on_receipt" id="create-show-centre-name" checked>
+            <label class="form-check-label" for="create-show-centre-name">Show centre name on payment receipts</label>
+          </div>
+          <div class="form-text">Turn off when the logo or organisation name already identifies the branch (e.g. hide “NOWAS MAIN BRANCH”).</div>
+        </div>
         <div class="col-12"><label class="form-label">Address</label><textarea class="form-control" name="address" rows="2"></textarea></div>
         <div class="col-12">
           <div class="d-flex justify-content-between align-items-center mb-1">
@@ -114,6 +122,14 @@
           <input type="hidden" name="centre" value="{{ selected.pk }}">
           <div class="col-md-4"><label class="form-label">Code</label><input class="form-control" name="code" value="{{ selected.code }}" required></div>
           <div class="col-md-8"><label class="form-label">Name</label><input class="form-control" name="name" value="{{ selected.name }}" required></div>
+          <div class="col-12">
+            <input type="hidden" name="show_centre_name_submitted" value="1">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="show_centre_name_on_receipt" id="edit-show-centre-name" {% if selected.show_centre_name_on_receipt %}checked{% endif %}>
+              <label class="form-check-label" for="edit-show-centre-name">Show centre name on payment receipts</label>
+            </div>
+            <div class="form-text">When off, “{{ selected.name }}” will not print on cashier or patient receipts. Logo, address, and phones still follow the receipt layout below.</div>
+          </div>
           <div class="col-12"><label class="form-label">Address</label><textarea class="form-control" name="address" rows="2">{{ selected.address }}</textarea></div>
           <div class="col-12">
             <div class="d-flex justify-content-between align-items-center mb-1">
@@ -213,6 +229,104 @@
         </form>
       </div>
 
+      {% if receipt_format %}
+      <div class="card p-4 mt-4" id="receipt-layout">
+        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+          <div>
+            <h2 class="h5 mb-1">Receipt layout</h2>
+            <p class="small muted mb-0">Thermal-first branding for payment receipts. Most centres print on 80&nbsp;mm or 58&nbsp;mm rolls — choose the paper width, then place each header element.</p>
+          </div>
+          <a class="btn btn-outline-primary btn-sm" href="{% url 'catalog-receipt-preview' %}?centre={{ selected.pk }}" target="_blank" rel="noopener">Thermal preview</a>
+        </div>
+        <form method="post" class="row g-3">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_receipt_format">
+          <input type="hidden" name="centre" value="{{ selected.pk }}">
+          <input type="hidden" name="receipt_visibility_submitted" value="1">
+          <div class="col-md-6">
+            <label class="form-label">Paper width</label>
+            <select class="form-select" name="paper_width">
+              {% for value, label in receipt_paper_choices %}
+              <option value="{{ value }}" {% if receipt_format.paper_width == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label">Font size</label>
+            <input class="form-control" type="number" min="8" max="16" name="body_font_size" value="{{ receipt_format.body_font_size }}">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label">Margin (mm)</label>
+            <input class="form-control" type="number" min="2" max="20" name="margin_mm" value="{{ receipt_format.margin_mm }}">
+          </div>
+          <div class="col-12">
+            <div class="form-check form-switch mb-2">
+              <input class="form-check-input" type="checkbox" name="compact_mode" id="receipt-compact" {% if receipt_format.compact_mode %}checked{% endif %}>
+              <label class="form-check-label" for="receipt-compact">Compact spacing (recommended for thermal)</label>
+            </div>
+          </div>
+          <div class="col-12">
+            <label class="form-label">What appears on the receipt</label>
+            <div class="row g-2">
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_logo" id="rcpt-logo" {% if receipt_format.show_logo %}checked{% endif %}><label class="form-check-label" for="rcpt-logo">Centre logo</label></div></div>
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_org_name" id="rcpt-org" {% if receipt_format.show_org_name %}checked{% endif %}><label class="form-check-label" for="rcpt-org">Organisation name</label></div></div>
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_centre_name_on_receipt" id="rcpt-name" {% if selected.show_centre_name_on_receipt %}checked{% endif %}><label class="form-check-label" for="rcpt-name">Centre name ({{ selected.name }})</label></div></div>
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_address" id="rcpt-addr" {% if receipt_format.show_address %}checked{% endif %}><label class="form-check-label" for="rcpt-addr">Address</label></div></div>
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_contact" id="rcpt-contact" {% if receipt_format.show_contact %}checked{% endif %}><label class="form-check-label" for="rcpt-contact">Phone &amp; email</label></div></div>
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_footer" id="rcpt-footer" {% if receipt_format.show_footer %}checked{% endif %}><label class="form-check-label" for="rcpt-footer">Receipt footer notes</label></div></div>
+            </div>
+          </div>
+          <div class="col-12">
+            <label class="form-label">Header order</label>
+            <div class="form-text mb-2">Drag rows to set the top-to-bottom order on the thermal slip.</div>
+            <ul class="list-group" id="receipt-order-list">
+              {% for row in receipt_order_rows %}
+              <li class="list-group-item d-flex align-items-center justify-content-between gap-2 receipt-order-item" draggable="true" data-key="{{ row.key }}">
+                <div class="d-flex align-items-center gap-2">
+                  <span class="text-muted" aria-hidden="true">⋮⋮</span>
+                  <span>{{ row.label }}</span>
+                </div>
+                <input type="hidden" name="header_order" value="{{ row.key }}">
+                <div class="btn-group btn-group-sm">
+                  <button type="button" class="btn btn-outline-secondary" data-move="up" title="Move up">↑</button>
+                  <button type="button" class="btn btn-outline-secondary" data-move="down" title="Move down">↓</button>
+                </div>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Logo alignment</label>
+            <select class="form-select" name="logo_align">{% for value, label in receipt_align_choices %}<option value="{{ value }}" {% if receipt_format.logo_align == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Organisation alignment</label>
+            <select class="form-select" name="org_align">{% for value, label in receipt_align_choices %}<option value="{{ value }}" {% if receipt_format.org_align == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Centre name alignment</label>
+            <select class="form-select" name="name_align">{% for value, label in receipt_align_choices %}<option value="{{ value }}" {% if receipt_format.name_align == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Address alignment</label>
+            <select class="form-select" name="address_align">{% for value, label in receipt_align_choices %}<option value="{{ value }}" {% if receipt_format.address_align == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Contact alignment</label>
+            <select class="form-select" name="contact_align">{% for value, label in receipt_align_choices %}<option value="{{ value }}" {% if receipt_format.contact_align == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Footer alignment</label>
+            <select class="form-select" name="footer_align">{% for value, label in receipt_align_choices %}<option value="{{ value }}" {% if receipt_format.footer_align == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="col-12 d-flex flex-wrap gap-2">
+            <button class="btn btn-primary btn-sm" type="submit">Save receipt layout</button>
+            <a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-receipt-preview' %}?centre={{ selected.pk }}" target="_blank" rel="noopener">Open preview</a>
+          </div>
+        </form>
+      </div>
+      {% endif %}
+
       <div class="card p-4 mt-4" id="report-format">
         <h2 class="h5">Lab result template</h2>
         <p class="small muted mb-3">Letter heading, logo placement, footer, and the authenticator signature are configured on the centre’s lab result template. Test formats still decide the result columns.</p>
@@ -221,7 +335,7 @@
     {% else %}
       <div class="card p-4">
         <h2 class="h5">Select a centre</h2>
-        <p class="muted mb-0">Open a centre to edit details, phones, receipt footer, bank accounts, logo, result formatting, or deactivate it.</p>
+        <p class="muted mb-0">Open a centre to edit details, receipt layout, phones, bank accounts, logo, result formatting, or deactivate it.</p>
       </div>
     {% endif %}
   </div>
@@ -256,6 +370,44 @@
       reindex(container);
     });
   });
+
+  var list = document.getElementById('receipt-order-list');
+  if (list) {
+    var dragItem = null;
+    list.querySelectorAll('.receipt-order-item').forEach(function (item) {
+      item.addEventListener('dragstart', function () {
+        dragItem = item;
+        item.classList.add('opacity-50');
+      });
+      item.addEventListener('dragend', function () {
+        item.classList.remove('opacity-50');
+        dragItem = null;
+      });
+      item.addEventListener('dragover', function (event) {
+        event.preventDefault();
+      });
+      item.addEventListener('drop', function (event) {
+        event.preventDefault();
+        if (!dragItem || dragItem === item) return;
+        var items = Array.prototype.slice.call(list.children);
+        if (items.indexOf(dragItem) < items.indexOf(item)) {
+          item.after(dragItem);
+        } else {
+          item.before(dragItem);
+        }
+      });
+      item.querySelectorAll('[data-move]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (btn.getAttribute('data-move') === 'up' && item.previousElementSibling) {
+            item.parentNode.insertBefore(item, item.previousElementSibling);
+          }
+          if (btn.getAttribute('data-move') === 'down' && item.nextElementSibling) {
+            item.parentNode.insertBefore(item.nextElementSibling, item);
+          }
+        });
+      });
+    });
+  }
 })();
 </script>
 {% endblock %}

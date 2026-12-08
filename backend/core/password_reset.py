@@ -46,8 +46,8 @@ def reset_password_with_token(uidb64, token, new_password):
         return None, 'Invalid or expired reset link.'
     if not token_generator.check_token(user, token):
         return None, 'Invalid or expired reset link.'
-    if len(new_password or '') < 12:
-        return None, 'Password must be at least 12 characters.'
+    if len(new_password or '') < 6:
+        return None, 'Password must be at least 6 characters.'
     user.set_password(new_password)
     user.must_change_password = False
     user.last_password_change = timezone.now()

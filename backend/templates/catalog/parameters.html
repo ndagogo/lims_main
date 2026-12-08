@@ -67,16 +67,23 @@
           </div>
         </div>
         <div class="col-md-4">
-          <label class="form-label">Show result</label>
+          <label class="form-label">Show method</label>
           <div>
             {% for value, label in result_positions %}
             <label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="result_position" value="{{ value }}" {% if source and source.result_position == value %}checked{% elif not source and value == 'BENEATH' %}checked{% endif %}>{{ label }}</label>
             {% endfor %}
           </div>
+          <div class="form-text">Beside or beneath the parameter, on the right of the patient result.</div>
         </div>
         <div class="col-md-4">
           <label class="form-label">Method</label>
-          <input class="form-control" name="method_name" value="{{ source.method_name|default:'' }}">
+          <select class="form-select" name="method">
+            <option value="">—</option>
+            {% for method in methods %}
+            <option value="{{ method.pk }}" {% if source and source.method_id == method.pk %}selected{% elif source and not source.method_id and source.method_name == method.name %}selected{% endif %}>{{ method.name }}</option>
+            {% endfor %}
+          </select>
+          <div class="form-text">Create methods in the panel on the right, then select one here.</div>
         </div>
         <div class="col-md-6">
           <label class="form-label">Choices (qualitative / multi-select)</label>
@@ -86,11 +93,6 @@
           <label class="form-label">Calculation</label>
           <input class="form-control" name="calculation" value="{{ source.calculation|default:'' }}" placeholder="WBC * NEUT_PCT / 100">
         </div>
-        <div class="col-md-3"><label class="form-label">Normal low</label><input class="form-control" name="low" value="{% if editing and editing.reference_ranges.first %}{{ editing.reference_ranges.first.low|default_if_none:'' }}{% endif %}"></div>
-        <div class="col-md-3"><label class="form-label">Normal high</label><input class="form-control" name="high" value="{% if editing and editing.reference_ranges.first %}{{ editing.reference_ranges.first.high|default_if_none:'' }}{% endif %}"></div>
-        <div class="col-md-3"><label class="form-label">Critical low</label><input class="form-control" name="critical_low" value="{% if editing and editing.reference_ranges.first %}{{ editing.reference_ranges.first.critical_low|default_if_none:'' }}{% endif %}"></div>
-        <div class="col-md-3"><label class="form-label">Critical high</label><input class="form-control" name="critical_high" value="{% if editing and editing.reference_ranges.first %}{{ editing.reference_ranges.first.critical_high|default_if_none:'' }}{% endif %}"></div>
-        <div class="col-md-4"><label class="form-label">Population</label><input class="form-control" name="population_label" value="{% if editing and editing.reference_ranges.first %}{{ editing.reference_ranges.first.population_label }}{% endif %}" placeholder="Adult"></div>
         <div class="col-md-4"><label class="form-label">Barcode suffix</label><input class="form-control" name="barcode_suffix" value="{{ source.barcode_suffix|default:'' }}"></div>
         <div class="col-md-4"><label class="form-label">Section</label><input class="form-control" name="section_code" value="{{ source.section_code|default:'' }}" placeholder="DIFF"></div>
         <div class="col-12"><label class="form-label">Parameter note</label><textarea class="form-control" name="note" rows="2">{{ source.note|default:'' }}</textarea></div>
@@ -100,7 +102,66 @@
           <label class="form-check"><input class="form-check-input" type="checkbox" name="parameter_in_bold" {% if source and source.parameter_in_bold %}checked{% endif %}>Bold</label>
           <label class="form-check"><input class="form-check-input" type="checkbox" name="require_comment_if_abnormal" {% if source and source.require_comment_if_abnormal %}checked{% endif %}>Comment if abnormal</label>
           <label class="form-check"><input class="form-check-input" type="checkbox" name="critical_comment_required" {% if source and source.critical_comment_required %}checked{% endif %}>Comment if critical</label>
+          <label class="form-check">
+            <input class="form-check-input" type="checkbox" name="uses_normal_ranges" id="uses-normal-ranges" {% if source and source.uses_normal_ranges %}checked{% endif %}>
+            Normal Ranges
+          </label>
         </div>
+
+        <div class="col-12" id="normal-ranges-panel" hidden>
+          <div class="border rounded p-2 bg-light-subtle normal-ranges-box">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 px-1">
+              <div>
+                <h3 class="h6 mb-0">Normal Ranges</h3>
+                <div class="form-text mb-0">Age/sex intervals, operators, critical / approval / verify bands. Double-click <strong>Normal Range</strong> to edit printed wording.</div>
+              </div>
+              <button class="btn btn-sm btn-primary" type="button" id="add-normal-range">Add New</button>
+            </div>
+            <div class="table-responsive normal-ranges-scroll">
+              <table class="table table-sm table-bordered align-middle mb-0 normal-ranges-table" id="normal-ranges-table">
+                <thead>
+                  <tr>
+                    <th class="nr-del"></th>
+                    <th>Gender</th>
+                    <th>Min Age</th>
+                    <th>Max Age</th>
+                    <th>Min Age UOM</th>
+                    <th>Max Age UOM</th>
+                    <th>Operator</th>
+                    <th>Low Range</th>
+                    <th>High Range</th>
+                    <th>Normal Range</th>
+                    <th>Abnormal Operator</th>
+                    <th>Critical Operator</th>
+                    <th>C.V MIN</th>
+                    <th>C.V MAX</th>
+                    <th>Critical Value</th>
+                    <th>A.V MIN</th>
+                    <th>A.V MAX</th>
+                    <th>Approval Value</th>
+                    <th>Ver_Min</th>
+                    <th>Ver_Max</th>
+                    <th>Ver_Range</th>
+                    <th>App_Min</th>
+                    <th>App_Max</th>
+                    <th>Min_Min</th>
+                    <th>Max_Max</th>
+                    <th>Pan_Range</th>
+                    <th>App_Flags</th>
+                    <th>Unit</th>
+                    <th>Population</th>
+                  </tr>
+                </thead>
+                <tbody id="normal-ranges-body">
+                  {% for row in editing_ranges %}
+                  {% include "catalog/_normal_range_row.html" with row=row %}
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         <div class="col-12"><button class="btn btn-primary" type="submit">Save</button></div>
       </form>
       {% endwith %}
@@ -147,6 +208,72 @@
     </div>
   </div>
   <div class="col-xl-5">
+    <div class="card p-4 mb-4">
+      <h2 class="h5">Genders</h2>
+      <p class="small muted">Options for the Normal Ranges gender dropdown (Male, Female, ALL, Un Specified, or custom laboratory labels).</p>
+      <form method="post" class="row g-2 mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_gender">
+        <div class="col-md-5"><label class="form-label">Name</label><input class="form-control" name="gender_name" required placeholder="Male"></div>
+        <div class="col-md-3"><label class="form-label">Match</label>
+          <select class="form-select" name="match_sex">
+            <option value="">Any / ALL</option>
+            <option value="M">Male (M)</option>
+            <option value="F">Female (F)</option>
+          </select>
+        </div>
+        <div class="col-md-4 d-flex align-items-end"><button class="btn btn-primary w-100" type="submit">Add</button></div>
+      </form>
+      <div class="table-responsive" style="max-height:12rem;overflow:auto">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Gender</th><th>Match</th><th></th></tr></thead>
+          <tbody>
+            {% for gender in all_genders %}
+            <tr>
+              <td>{{ gender.name }}{% if not gender.is_active %} <span class="muted">inactive</span>{% endif %}</td>
+              <td class="small">{{ gender.match_sex|default:"Any" }}</td>
+              <td>
+                {% if gender.is_active %}
+                <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="action" value="deactivate_gender"><input type="hidden" name="gender" value="{{ gender.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Hide</button></form>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="muted">No gender options yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card p-4 mb-4">
+      <h2 class="h5">Analytical methods</h2>
+      <p class="small muted">Create the methods used by this laboratory, then assign them to parameters from the dropdown.</p>
+      <form method="post" class="row g-2 mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_method">
+        <div class="col-md-8"><label class="form-label">Method name</label><input class="form-control" name="method_label" required placeholder="Spectrophotometry"></div>
+        <div class="col-md-4 d-flex align-items-end"><button class="btn btn-primary w-100" type="submit">Add</button></div>
+      </form>
+      <div class="table-responsive" style="max-height:16rem;overflow:auto">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Method</th><th></th></tr></thead>
+          <tbody>
+            {% for method in all_methods %}
+            <tr>
+              <td>{{ method.name }}{% if not method.is_active %} <span class="muted">inactive</span>{% endif %}</td>
+              <td>
+                {% if method.is_active %}
+                <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="action" value="deactivate_method"><input type="hidden" name="method" value="{{ method.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Hide</button></form>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="2" class="muted">No methods yet. Add spectrophotometry, ELISA, microscopy, and others here.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
     <div class="card p-4">
       <h2 class="h5">Units of measurement</h2>
       <p class="small muted">Standard laboratory units are already on this list. Add any other unit the laboratory uses.</p>
@@ -178,4 +305,282 @@
     </div>
   </div>
 </div>
+
+<template id="normal-range-row-template">
+  {% include "catalog/_normal_range_row.html" with row=None %}
+</template>
+
+<style>
+  .normal-ranges-scroll { max-height: 22rem; overflow: auto; border: 1px solid var(--bs-border-color); }
+  .normal-ranges-table { font-size: 0.78rem; min-width: 96rem; }
+  .normal-ranges-table th {
+    white-space: nowrap; vertical-align: bottom; background: #f1f3f5; position: sticky; top: 0; z-index: 2;
+    font-weight: 600; padding: 0.35rem 0.4rem;
+  }
+  .normal-ranges-table td { padding: 0.25rem 0.3rem; vertical-align: middle; }
+  .normal-ranges-table .nr-del { width: 1.6rem; text-align: center; position: sticky; left: 0; background: #fff; z-index: 1; }
+  .normal-ranges-table thead .nr-del { background: #f1f3f5; z-index: 3; }
+  .normal-ranges-table .nr-num { min-width: 3.4rem; max-width: 4.5rem; }
+  .normal-ranges-table .nr-display { min-width: 10rem; }
+  .normal-ranges-table .range-display-preview {
+    min-width: 8rem; max-width: 12rem; font-size: 0.72rem; color: #475569; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; cursor: pointer; background: #fff; border: 1px solid #dee2e6;
+    border-radius: 0.25rem; padding: 0.2rem 0.35rem; min-height: 1.7rem;
+  }
+  .normal-ranges-table .form-select-sm,
+  .normal-ranges-table .form-control-sm { padding: 0.15rem 0.3rem; min-height: 1.7rem; font-size: 0.78rem; }
+  .nr-rte-toolbar {
+    display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; margin-bottom: 0.55rem;
+    padding: 0.4rem; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;
+  }
+  .nr-rte-toolbar button, .nr-rte-toolbar label.nr-tool {
+    border: 0; background: transparent; min-width: 1.75rem; height: 1.75rem; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center; color: #1f2937; font-size: 0.85rem;
+    cursor: pointer; padding: 0 0.35rem;
+  }
+  .nr-rte-toolbar button:hover, .nr-rte-toolbar label.nr-tool:hover { background: #e2e8f0; }
+  .nr-rte-toolbar .nr-sep { width: 1px; height: 1.15rem; background: #cbd5e1; margin: 0 0.15rem; }
+  .nr-rte-toolbar select { font-size: 0.75rem; height: 1.7rem; border: 1px solid #cbd5e1; border-radius: 4px; }
+  .nr-rte-toolbar input[type="color"] { width: 1.45rem; height: 1.45rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .nr-rte-editor {
+    min-height: 14rem; max-height: 50vh; overflow: auto; border: 1px solid #cbd5e1; border-radius: 6px;
+    padding: 0.85rem 1rem; outline: none; line-height: 1.5; background: #fff;
+  }
+  .nr-rte-editor:empty:before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
+  .nr-rte-status {
+    display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 0.4rem;
+    color: #64748b; font-size: 0.72rem;
+  }
+  .ref-range { font-size: 0.85rem; line-height: 1.35; }
+  .ref-range p { margin: 0 0 0.25rem; }
+</style>
+
+<div class="modal fade" id="normal-range-modal" tabindex="-1" aria-labelledby="normal-range-modal-title" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="normal-range-modal-title">Normal Range</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small muted mb-2">Edit the wording that prints on the patient result. Use the toolbar for bold, lists, colours, and alignment.</p>
+        <div class="nr-rte-toolbar" role="toolbar" aria-label="Normal range formatting">
+          <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+          <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+          <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
+          <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+          <button type="button" data-cmd="removeFormat" title="Clear formatting">⌫</button>
+          <span class="nr-sep"></span>
+          <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">•</button>
+          <button type="button" data-cmd="insertOrderedList" title="Numbered list">1.</button>
+          <span class="nr-sep"></span>
+          <button type="button" data-cmd="justifyLeft" title="Align left">⫷</button>
+          <button type="button" data-cmd="justifyCenter" title="Align center">☰</button>
+          <button type="button" data-cmd="justifyRight" title="Align right">⫸</button>
+          <button type="button" data-cmd="justifyFull" title="Justify">☰</button>
+          <span class="nr-sep"></span>
+          <label class="nr-tool" title="Text colour">A <input type="color" data-color="foreColor" value="#111111"></label>
+          <label class="nr-tool" title="Highlight">▮ <input type="color" data-color="hiliteColor" value="#fff59d"></label>
+          <select data-font-size title="Font size">
+            <option value="">Size</option>
+            <option value="2">Small</option>
+            <option value="3">Normal</option>
+            <option value="4">Large</option>
+            <option value="5">Larger</option>
+          </select>
+          <span class="nr-sep"></span>
+          <button type="button" data-cmd="superscript" title="Superscript">x²</button>
+          <button type="button" data-cmd="subscript" title="Subscript">x₂</button>
+          <button type="button" data-cmd="insertHorizontalRule" title="Horizontal line">―</button>
+          <button type="button" data-cmd="undo" title="Undo">↶</button>
+          <button type="button" data-cmd="redo" title="Redo">↷</button>
+        </div>
+        <div class="nr-rte-editor" id="normal-range-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="< or = 100 IU/mL&#10;&#10;Females:&#10;Follicular phase: 0.4–2.3 ng/ml"></div>
+        <div class="nr-rte-status"><span>Rich text editor</span><span id="normal-range-counts">CHARS: 0 WORDS: 0</span></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="normal-range-ok">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var toggle = document.getElementById('uses-normal-ranges');
+  var panel = document.getElementById('normal-ranges-panel');
+  var body = document.getElementById('normal-ranges-body');
+  var addBtn = document.getElementById('add-normal-range');
+  var tpl = document.getElementById('normal-range-row-template');
+  var editor = document.getElementById('normal-range-editor');
+  var countsEl = document.getElementById('normal-range-counts');
+  var okBtn = document.getElementById('normal-range-ok');
+  var modalEl = document.getElementById('normal-range-modal');
+  var activeInput = null;
+  var activePreview = null;
+  var modal = null;
+  var OP_LABEL = {'<': '<', '<=': '< or =', '>': '>', '>=': '> or =', '=': '=', 'BETWEEN': ''};
+
+  function syncPanel() {
+    if (!panel || !toggle) return;
+    panel.hidden = !toggle.checked;
+    if (toggle.checked && body && body.children.length === 0) addRow();
+  }
+
+  function addRow() {
+    if (!body || !tpl) return;
+    body.appendChild(tpl.content.cloneNode(true));
+  }
+
+  function plainPreview(html) {
+    var tmp = document.createElement('div');
+    tmp.innerHTML = html || '';
+    var text = (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    return text || '—';
+  }
+
+  function updateCounts() {
+    if (!editor || !countsEl) return;
+    var text = (editor.innerText || '').replace(/\u00a0/g, ' ').trim();
+    var words = text ? text.split(/\s+/).length : 0;
+    countsEl.textContent = 'CHARS: ' + text.length + ' WORDS: ' + words;
+  }
+
+  function toEditorHtml(raw) {
+    raw = raw || '';
+    if (!raw) return '';
+    if (/<[a-z][\s\S]*>/i.test(raw)) return raw;
+    var div = document.createElement('div');
+    div.textContent = raw;
+    return div.innerHTML.replace(/\n/g, '<br>');
+  }
+
+  function openEditor(input) {
+    activeInput = input;
+    activePreview = input && input.closest('.nr-display')
+      ? input.closest('.nr-display').querySelector('.range-display-preview')
+      : null;
+    if (editor) {
+      editor.innerHTML = toEditorHtml(input.value || '');
+      updateCounts();
+    }
+    if (window.bootstrap && modalEl) {
+      modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+      modal.show();
+      setTimeout(function () { if (editor) editor.focus(); }, 200);
+    }
+  }
+
+  function applyEditor() {
+    if (!activeInput || !editor) return;
+    var html = editor.innerHTML || '';
+    if (html === '<br>' || html === '<div><br></div>') html = '';
+    activeInput.value = html;
+    activeInput.dataset.manual = '1';
+    if (activePreview) activePreview.textContent = plainPreview(html);
+  }
+
+  function composeDisplay(row) {
+    if (!row) return;
+    var display = row.querySelector('.range-display-input');
+    var preview = row.querySelector('.range-display-preview');
+    if (!display || display.dataset.manual === '1') return;
+    var op = (row.querySelector('.range-operator') || {}).value || '';
+    var low = ((row.querySelector('.range-low') || {}).value || '').trim();
+    var high = ((row.querySelector('.range-high') || {}).value || '').trim();
+    var unitSel = row.querySelector('.range-unit');
+    var unit = unitSel ? (unitSel.value || '') : '';
+    var text = '';
+    if (op === 'BETWEEN' && low && high) text = low + ' - ' + high;
+    else if (op && (low || high)) text = (OP_LABEL[op] || op) + ' ' + (low || high);
+    else if (low && high) text = low + ' - ' + high;
+    else if (low || high) text = low || high;
+    if (text && unit) text = text + ' ' + unit;
+    if (!text) return;
+    display.value = text.trim();
+    if (preview) preview.textContent = text.trim();
+  }
+
+  function execCmd(command, value) {
+    if (!editor) return;
+    editor.focus();
+    try { document.execCommand(command, false, value || null); } catch (err) {}
+    updateCounts();
+  }
+
+  if (toggle) toggle.addEventListener('change', syncPanel);
+  if (addBtn) addBtn.addEventListener('click', addRow);
+  document.addEventListener('click', function (event) {
+    var edit = event.target.closest('.edit-normal-range');
+    if (edit) {
+      var row = edit.closest('.normal-range-row');
+      var input = row && row.querySelector('.range-display-input');
+      if (input) openEditor(input);
+      return;
+    }
+    var preview = event.target.closest('.range-display-preview');
+    if (preview) {
+      var cell = preview.closest('.nr-display');
+      var hidden = cell && cell.querySelector('.range-display-input');
+      if (hidden) openEditor(hidden);
+      return;
+    }
+    var remove = event.target.closest('.remove-normal-range');
+    if (remove) {
+      var doomed = remove.closest('.normal-range-row');
+      if (doomed) doomed.remove();
+    }
+  });
+  document.addEventListener('dblclick', function (event) {
+    var preview = event.target.closest('.range-display-preview');
+    if (!preview) return;
+    var cell = preview.closest('.nr-display');
+    var hidden = cell && cell.querySelector('.range-display-input');
+    if (hidden) openEditor(hidden);
+  });
+  document.addEventListener('change', function (event) {
+    var row = event.target.closest && event.target.closest('.normal-range-row');
+    if (!row) return;
+    if (event.target.matches('.range-operator, .range-low, .range-high, .range-unit')) composeDisplay(row);
+  });
+  document.addEventListener('input', function (event) {
+    var row = event.target.closest && event.target.closest('.normal-range-row');
+    if (!row) return;
+    if (event.target.matches('.range-low, .range-high')) composeDisplay(row);
+  });
+  if (editor) {
+    ['input', 'keyup', 'blur'].forEach(function (evt) {
+      editor.addEventListener(evt, updateCounts);
+    });
+  }
+  if (modalEl) {
+    modalEl.querySelectorAll('[data-cmd]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        execCmd(btn.getAttribute('data-cmd'));
+      });
+    });
+    modalEl.querySelectorAll('input[data-color]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        execCmd(input.getAttribute('data-color'), input.value);
+      });
+    });
+    var size = modalEl.querySelector('[data-font-size]');
+    if (size) {
+      size.addEventListener('change', function () {
+        if (!size.value) return;
+        execCmd('fontSize', size.value);
+        size.value = '';
+      });
+    }
+  }
+  if (okBtn) {
+    okBtn.addEventListener('click', function () {
+      applyEditor();
+      if (modal) modal.hide();
+    });
+  }
+  syncPanel();
+})();
+</script>
 {% endblock %}

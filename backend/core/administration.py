@@ -59,6 +59,8 @@ def handle_user_post(request):
         return _save_account(request, target)
     if action == 'save_roles':
         return _save_roles(request, target)
+    if action == 'save_lab_stages':
+        return _save_lab_stages(request, target)
     if action == 'save_access':
         return _save_access(request, target)
     if action == 'remove_access':
@@ -247,6 +249,39 @@ def _save_roles(request, target):
     return redirect(f'/users/?user={target.pk}')
 
 
+def _save_lab_stages(request, target):
+    """Grant Laboratory stage privileges directly on the user (in addition to role grants)."""
+    from django.contrib.contenttypes.models import ContentType
+
+    from core.access import LAB_STAGE_LABELS, LAB_STAGE_PERMISSIONS
+    from laboratory.models import LabResult
+
+    content_type = ContentType.objects.get_for_model(LabResult)
+    stage_perms = list(Permission.objects.filter(
+        content_type=content_type,
+        codename__in=[code.split('.', 1)[1] for code in LAB_STAGE_PERMISSIONS.values()],
+    ))
+    selected_codes = set(request.POST.getlist('lab_stages'))
+    keep = [perm for perm in stage_perms if perm.codename in selected_codes]
+    # Replace only Laboratory stage permissions; leave other user_permissions intact.
+    current = list(target.user_permissions.filter(content_type=content_type, codename__startswith='access_lab_'))
+    if current:
+        target.user_permissions.remove(*current)
+    if keep:
+        target.user_permissions.add(*keep)
+    granted = [
+        LAB_STAGE_LABELS.get(stage, stage)
+        for stage, perm in LAB_STAGE_PERMISSIONS.items()
+        if perm.split('.', 1)[1] in selected_codes
+    ]
+    _audit(request, 'USER_LAB_STAGES_UPDATED', target, {
+        'username': target.username,
+        'lab_stages': granted,
+    })
+    messages.success(request, f'Laboratory stage privileges updated for {target.username}.')
+    return redirect(f'/users/?user={target.pk}')
+
+
 def _save_access(request, target):
     centre = Centre.objects.filter(pk=request.POST.get('centre')).first()
     if centre is None:
@@ -300,13 +335,31 @@ def build_user_context(request):
     directory = paginate(request, users, 'upage')
     for person in directory.object_list:
         person.account_state = _account_state(person, now)
+    from core.access import LAB_STAGE_LABELS, LAB_STAGE_PERMISSIONS, allowed_lab_stages
+
     selected = None
     selected_id = request.GET.get('user')
+    lab_stage_options = [
+        {
+            'stage': stage,
+            'codename': perm.split('.', 1)[1],
+            'label': LAB_STAGE_LABELS.get(stage, stage),
+            'perm': perm,
+        }
+        for stage, perm in LAB_STAGE_PERMISSIONS.items()
+    ]
     if selected_id:
-        selected = User.objects.prefetch_related('groups', 'centre_access__centre').filter(pk=selected_id).first()
+        selected = User.objects.prefetch_related(
+            'groups', 'centre_access__centre', 'user_permissions',
+        ).filter(pk=selected_id).first()
         if selected:
             selected.account_state = _account_state(selected, now)
             selected.role_ids = set(selected.groups.values_list('pk', flat=True))
+            selected.direct_lab_stage_codes = set(
+                selected.user_permissions.filter(codename__startswith='access_lab_')
+                .values_list('codename', flat=True)
+            )
+            selected.effective_lab_stages = allowed_lab_stages(selected)
     return {
         'directory': directory,
         'page_sizes': PAGE_SIZES,
@@ -315,6 +368,7 @@ def build_user_context(request):
         'selected': selected,
         'roles': Group.objects.order_by('name'),
         'centres': Centre.objects.order_by('name'),
+        'lab_stage_options': lab_stage_options,
         'title_choices': User.TITLE_CHOICES,
         'sex_choices': User.SEX_CHOICES,
         'marital_choices': User.MARITAL_CHOICES,

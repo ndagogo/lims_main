@@ -317,6 +317,13 @@ class CreditWalletLedger(TimeStampedModel):
 
 
 class Visit(TimeStampedModel):
+    CARE_SETTINGS = [
+        ('', '—'),
+        ('OP', 'Out-patient (OP)'),
+        ('IP', 'In-patient (IP)'),
+        ('DAY', 'Day care'),
+        ('ER', 'Emergency'),
+    ]
     id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
     visit_id=models.CharField(max_length=20,unique=True,editable=False)
     patient=models.ForeignKey(Patient,on_delete=models.PROTECT,related_name='visits')
@@ -332,6 +339,15 @@ class Visit(TimeStampedModel):
     client_name=models.CharField(max_length=180,blank=True,default='')
     client_employee_number=models.CharField(max_length=40,blank=True,default='')
     how_heard=models.CharField(max_length=20,blank=True,default='',choices=HOW_HEARD_CHOICES)
+    care_setting=models.CharField(
+        max_length=8, blank=True, default='', choices=CARE_SETTINGS,
+        help_text='In-patient / out-patient / day care / emergency.',
+    )
+    ward_name=models.CharField(max_length=80, blank=True, default='')
+    bed_number=models.CharField(max_length=40, blank=True, default='')
+    room_number=models.CharField(max_length=40, blank=True, default='')
+    weight_kg=models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    height_cm=models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     status=models.CharField(max_length=20,default='REGISTERED')
     resolved_tariff = models.ForeignKey(
         'laboratory.Tariff', null=True, blank=True, on_delete=models.PROTECT, related_name='visits',

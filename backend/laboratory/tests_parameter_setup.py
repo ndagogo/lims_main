@@ -3,7 +3,9 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core.models import Centre
-from laboratory.models import ResultTemplate, ServiceGroup, Test, TestParameter, UnitOfMeasure
+from laboratory.models import (
+    ParameterGender, ReferenceRange, ResultTemplate, ServiceGroup, Test, TestParameter, UnitOfMeasure,
+)
 from laboratory.parameter_codes import allocate_parameter_code
 
 User = get_user_model()
@@ -75,3 +77,84 @@ class ParameterAndFormatSetupTests(TestCase):
         desk = self.client.get(f'/catalog/formats/?test={self.test.pk}')
         self.assertContains(desk, template.format_code)
         self.assertContains(desk, 'Haemoglobin')
+
+    def test_normal_ranges_grid_and_gender_master(self):
+        unit = UnitOfMeasure.objects.get(symbol='ng/mL') if UnitOfMeasure.objects.filter(symbol='ng/mL').exists() else UnitOfMeasure.objects.create(
+            code='NGML', name='Nanograms per millilitre', symbol='ng/mL', is_active=True,
+        )
+        gender = ParameterGender.objects.get(code='FEMALE')
+        page = self.client.get('/catalog/parameters/')
+        self.assertContains(page, 'Normal Ranges')
+        self.assertContains(page, 'Genders')
+        self.assertContains(page, 'Abnormal Operator')
+        self.assertContains(page, 'Critical Operator')
+        self.assertContains(page, 'Critical Value')
+        self.assertContains(page, 'A.V MIN')
+        self.assertContains(page, 'Ver_Min')
+        self.assertContains(page, 'Min_Min')
+        self.assertContains(page, 'App_Flags')
+        created = self.client.post('/catalog/parameters/', {
+            'action': 'save_parameter',
+            'test': self.test.pk,
+            'param_name': 'Prolactin',
+            'result_type': 'NUMBER',
+            'unit_of_measure': unit.pk,
+            'text_size': 'SAME',
+            'result_position': 'BESIDE',
+            'uses_normal_ranges': 'on',
+            'show_in_report': 'on',
+            'is_required': 'on',
+            'range_id': [''],
+            'range_gender': [str(gender.pk)],
+            'range_age_min': ['0'],
+            'range_age_max': ['1500'],
+            'range_age_min_unit': ['MONTHS'],
+            'range_age_max_unit': ['MONTHS'],
+            'range_operator': ['<='],
+            'range_low': ['3.46'],
+            'range_high': ['19.40'],
+            'range_display': ['<p><b>Premenopausal:</b> 3.34 - 26.72 ng/ml</p><p>Postmenopausal: 2.74 - 19.64 ng/ml</p>'],
+            'range_abnormal_operator': ['>'],
+            'range_critical_operator': ['>='],
+            'range_approval_operator': [''],
+            'range_critical_low': ['1'],
+            'range_critical_high': ['50'],
+            'range_critical_value': ['>= 50'],
+            'range_approval_low': ['2'],
+            'range_approval_high': ['40'],
+            'range_approval_value': ['2 - 40'],
+            'range_verify_low': ['1.5'],
+            'range_verify_high': ['45'],
+            'range_verify_range': ['1.5 - 45'],
+            'range_pan_low': ['0'],
+            'range_pan_high': ['100'],
+            'range_pan_range': ['0 - 100'],
+            'range_app_low': ['2'],
+            'range_app_high': ['40'],
+            'range_app_flags': ['H'],
+            'range_unit': ['ng/mL'],
+            'range_population': ['Adult female'],
+        })
+        self.assertEqual(created.status_code, 302, created.content)
+        param = TestParameter.objects.get(test=self.test, name='Prolactin')
+        self.assertTrue(param.uses_normal_ranges)
+        row = ReferenceRange.objects.get(parameter=param, is_active=True)
+        self.assertEqual(row.gender_id, gender.pk)
+        self.assertEqual(row.sex, 'F')
+        self.assertEqual(row.operator, '<=')
+        self.assertEqual(row.abnormal_operator, '>')
+        self.assertEqual(row.critical_operator, '>=')
+        self.assertEqual(row.critical_value_text, '>= 50')
+        self.assertEqual(str(row.approval_low), '2.0000')
+        self.assertEqual(row.verify_range_text, '1.5 - 45')
+        self.assertEqual(row.pan_range_text, '0 - 100')
+        self.assertEqual(row.app_flags, 'H')
+        self.assertEqual(row.unit, 'ng/mL')
+        self.assertIn('<b>Premenopausal:</b>', row.display_text)
+        self.assertIn('Premenopausal', row.display_text)
+        from laboratory.services import plain_range_text
+        self.assertIn('Premenopausal', plain_range_text(row.display_text))
+        self.assertIsNotNone(row.age_min_years)
+        page = self.client.get('/catalog/parameters/')
+        self.assertContains(page, 'contenteditable="true"')
+        self.assertContains(page, 'data-cmd="bold"')

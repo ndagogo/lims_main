@@ -18,6 +18,8 @@ ROLE_PERMISSIONS = {
         'payment_refund', 'bill_edit', 'bill_modify', 'can_modify_patient_data',
         'change_referring_doctor', 'authenticate_labresult', 'release_labresult',
         'amend_labresult', 'modify_lab_result', 'dispatch_lab_result',
+        'access_lab_batch', 'access_lab_receive', 'access_lab_process', 'access_lab_entry',
+        'access_lab_review', 'access_lab_auth', 'access_lab_release', 'access_lab_overview',
         'approve_referral_settlement', 'finalize_report', 'release_report',
         'approve_result', 'authenticate_result', 'dispatch_result', 'modify_result',
         'override_report', 'add_report_addendum', 'authorize_reporting_substitute',
@@ -51,6 +53,8 @@ ROLE_PERMISSIONS = {
         'add_sample', 'change_sample', 'view_samplebatch', 'add_samplebatch',
         'view_labresult', 'add_labresult', 'change_labresult', 'view_testparameter',
         'view_resulttemplate',
+        'access_lab_batch', 'access_lab_receive', 'access_lab_process', 'access_lab_entry',
+        'access_lab_review', 'access_lab_overview',
     ],
     'Lab Manager': [
         'view_test', 'view_laborder', 'change_laborder', 'view_sample', 'change_sample',
@@ -58,6 +62,8 @@ ROLE_PERMISSIONS = {
         'change_labresult', 'view_resultreview', 'add_resultreview', 'view_patient',
         'view_visit', 'authenticate_labresult', 'release_labresult', 'amend_labresult',
         'modify_lab_result', 'dispatch_lab_result',
+        'access_lab_batch', 'access_lab_receive', 'access_lab_process', 'access_lab_entry',
+        'access_lab_review', 'access_lab_auth', 'access_lab_release', 'access_lab_overview',
     ],
     'Radiographer': [
         'view_patient', 'view_visit', 'perform_exam',

@@ -93,7 +93,7 @@
         <div class="col-md-4"><label class="form-label">Department</label><input class="form-control" name="department"></div>
         <div class="col-md-4"><label class="form-label">Job title</label><input class="form-control" name="job_title"></div>
         <div class="col-12"><label class="form-label">Address</label><input class="form-control" name="address"></div>
-        <div class="col-md-6"><label class="form-label">Temporary password</label><input class="form-control" type="password" name="password" required minlength="12" autocomplete="new-password"><div class="form-text">At least 12 characters. The user must change it at the next sign-in.</div></div>
+        <div class="col-md-6"><label class="form-label">Temporary password</label><input class="form-control" type="password" name="password" required minlength="6" autocomplete="new-password"><div class="form-text">At least 6 characters. The user must change it at the next sign-in.</div></div>
         <div class="col-md-6">
           <label class="form-label">Roles</label>
           <div class="border rounded p-2" style="max-height:9.5rem;overflow:auto">
@@ -177,7 +177,7 @@
           {% csrf_token %}
           <input type="hidden" name="action" value="reset_password">
           <input type="hidden" name="user" value="{{ selected.pk }}">
-          <div class="col-8"><input class="form-control" type="password" name="password" placeholder="Temporary password" required minlength="12" autocomplete="new-password"></div>
+          <div class="col-8"><input class="form-control" type="password" name="password" placeholder="Temporary password" required minlength="6" autocomplete="new-password"></div>
           <div class="col-4"><button class="btn btn-outline-dark w-100" type="submit">Reset</button></div>
         </form>
       </div>
@@ -196,6 +196,31 @@
             <p class="muted small mb-0">No roles available. <a href="/roles/">Create a role</a>.</p>
           {% endfor %}
           <button class="btn btn-primary btn-sm mt-3" type="submit">Save roles</button>
+        </form>
+      </div>
+      <div class="card p-4 mb-4">
+        <h2 class="h6">Laboratory stages (user-specific)</h2>
+        <p class="muted small">These add to stages already granted by roles. Unchecked here does not remove a stage the user’s role still grants.</p>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_lab_stages">
+          <input type="hidden" name="user" value="{{ selected.pk }}">
+          <div class="row g-1">
+            {% for option in lab_stage_options %}
+            <div class="col-md-6">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="lab_stages" value="{{ option.codename }}" id="lab-stage-{{ option.codename }}" {% if option.codename in selected.direct_lab_stage_codes %}checked{% endif %}>
+                <label class="form-check-label" for="lab-stage-{{ option.codename }}">
+                  {{ option.label }}
+                  {% if option.stage in selected.effective_lab_stages and option.codename not in selected.direct_lab_stage_codes %}
+                  <span class="muted small">(via role)</span>
+                  {% endif %}
+                </label>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          <button class="btn btn-outline-dark btn-sm mt-3" type="submit">Save laboratory stages</button>
         </form>
       </div>
       <div class="card p-4">

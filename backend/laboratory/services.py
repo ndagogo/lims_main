@@ -24,20 +24,48 @@ def age_years(patient, on_date=None):
     return Decimal((today - patient.date_of_birth).days) / Decimal('365.25')
 
 
+def age_amount_to_years(amount, unit='YEARS'):
+    if amount is None:
+        return None
+    value = Decimal(str(amount))
+    unit = (unit or 'YEARS').upper()
+    if unit == 'DAYS':
+        return value / Decimal('365.25')
+    if unit == 'MONTHS':
+        return value / Decimal('12')
+    return value
+
+
+def sync_range_years(row):
+    """Keep age_min_years / age_max_years aligned with amount + unit fields."""
+    if row.age_min_amount is not None:
+        row.age_min_years = age_amount_to_years(row.age_min_amount, row.age_min_unit)
+    if row.age_max_amount is not None:
+        row.age_max_years = age_amount_to_years(row.age_max_amount, row.age_max_unit)
+    return row
+
+
 def matching_range(parameter, patient):
     """Pick the laboratory-approved active range for this patient.
 
     Prefers higher ``version``, then sex-specific, then age-bounded rows.
     Ranges are never hardcoded in the frontend — they come from ReferenceRange.
     """
-    rows = list(parameter.reference_ranges.filter(is_active=True))
+    rows = list(parameter.reference_ranges.select_related('gender').filter(is_active=True))
     if not rows:
         return None
     sex = _sex(getattr(patient, 'sex', ''))
     age = age_years(patient)
 
+    def row_sex(row):
+        gender = getattr(row, 'gender', None)
+        if gender is not None and gender.match_sex:
+            return gender.match_sex
+        return row.sex or ''
+
     def fits(row):
-        if row.sex and row.sex != sex:
+        required = row_sex(row)
+        if required and required != sex:
             return False
         if row.age_min_years is not None and (age is None or age < row.age_min_years):
             return False
@@ -51,8 +79,9 @@ def matching_range(parameter, patient):
     matched.sort(
         key=lambda row: (
             -int(row.version or 1),
-            0 if row.sex else 1,
+            0 if row_sex(row) else 1,
             0 if row.age_min_years is not None or row.age_max_years is not None else 1,
+            int(getattr(row, 'sort_order', 0) or 0),
             0 if row.population_label else 1,
         )
     )
@@ -69,6 +98,16 @@ def range_display(row, fallback=''):
         high = '' if row.high is None else f'{row.high:f}'.rstrip('0').rstrip('.')
         return f'{low}-{high}'
     return fallback or ''
+
+
+def plain_range_text(value):
+    """Strip rich-text HTML for PDF canvas and plain-text previews."""
+    from html import unescape
+
+    from django.utils.html import strip_tags
+
+    text = unescape(strip_tags(value or '')).replace('\xa0', ' ')
+    return ' '.join(text.split()).strip()
 
 
 def classify_value(parameter, raw, patient):

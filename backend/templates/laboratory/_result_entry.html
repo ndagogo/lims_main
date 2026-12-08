@@ -233,7 +233,7 @@
                   {% endif %}
                 </td>
                 <td>{{ field.unit }}</td>
-                <td>{% if field.show_reference_range %}{{ field.reference_display }}{% endif %}</td>
+                <td class="ref-range">{% if field.show_reference_range %}{{ field.reference_display|safe }}{% endif %}</td>
                 <td>{{ field.parameter.method_name }}</td>
                 <td>
                   <div class="re-note-cell">

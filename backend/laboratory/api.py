@@ -477,7 +477,7 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
                         'value': raw_value,
                         'flag': raw_flag[:20],
                         'comment': comment,
-                        'reference_display': (row.get('reference_display') or range_text or parameter.reference_range or '')[:120],
+                        'reference_display': (row.get('reference_display') or range_text or parameter.reference_range or ''),
                         'show_on_report': show_on_report,
                     },
                 )
@@ -783,11 +783,81 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         result.save(update_fields=['review_skipped','updated_at'])
         ResultReview.objects.create(result=result,action='UNSKIPPED',reviewer=request.user,note=note)
         return Response(LabResultSerializer(result).data)
+    @action(detail=True, methods=['post'])
+    def hold_authentication(self, request, pk=None):
+        require_workspace(request.user, 'laboratory')
+        result = self.get_object()
+        require(request.user, result.sample.centre, 'can_approve')
+        require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.authenticate_labresult')
+        if result.status != 'REVIEWED':
+            raise ValidationError('Only reviewed results can be held on the Authentication desk.')
+        note = (request.data.get('note') or '').strip()
+        result.auth_on_hold = True
+        result.auth_hold_note = note
+        result.auth_hold_at = timezone.now()
+        result.auth_held_by = request.user
+        result.auth_skipped = False
+        result.save(update_fields=[
+            'auth_on_hold', 'auth_hold_note', 'auth_hold_at', 'auth_held_by', 'auth_skipped', 'updated_at',
+        ])
+        ResultReview.objects.create(result=result, action='AUTH_HELD', reviewer=request.user, note=note)
+        return Response(LabResultSerializer(result).data)
+
+    @action(detail=True, methods=['post'])
+    def clear_authentication_hold(self, request, pk=None):
+        require_workspace(request.user, 'laboratory')
+        result = self.get_object()
+        require(request.user, result.sample.centre, 'can_approve')
+        require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.authenticate_labresult')
+        if not result.auth_on_hold:
+            raise ValidationError('This result is not on authentication hold.')
+        note = (request.data.get('note') or '').strip()
+        result.auth_on_hold = False
+        result.auth_hold_note = ''
+        result.auth_hold_at = None
+        result.auth_held_by = None
+        result.save(update_fields=[
+            'auth_on_hold', 'auth_hold_note', 'auth_hold_at', 'auth_held_by', 'updated_at',
+        ])
+        ResultReview.objects.create(result=result, action='AUTH_UNHELD', reviewer=request.user, note=note)
+        return Response(LabResultSerializer(result).data)
+
+    @action(detail=True, methods=['post'])
+    def skip_authentication(self, request, pk=None):
+        require_workspace(request.user, 'laboratory')
+        result = self.get_object()
+        require(request.user, result.sample.centre, 'can_approve')
+        require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.authenticate_labresult')
+        if result.status != 'REVIEWED':
+            raise ValidationError('Only reviewed results can be skipped on the Authentication desk.')
+        note = (request.data.get('note') or '').strip()
+        result.auth_skipped = True
+        result.auth_on_hold = False
+        result.save(update_fields=['auth_skipped', 'auth_on_hold', 'updated_at'])
+        ResultReview.objects.create(result=result, action='AUTH_SKIPPED', reviewer=request.user, note=note)
+        return Response(LabResultSerializer(result).data)
+
+    @action(detail=True, methods=['post'])
+    def unskip_authentication(self, request, pk=None):
+        require_workspace(request.user, 'laboratory')
+        result = self.get_object()
+        require(request.user, result.sample.centre, 'can_approve')
+        require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.authenticate_labresult')
+        if not result.auth_skipped:
+            raise ValidationError('This result is not skipped on the Authentication desk.')
+        note = (request.data.get('note') or '').strip()
+        result.auth_skipped = False
+        result.save(update_fields=['auth_skipped', 'updated_at'])
+        ResultReview.objects.create(result=result, action='AUTH_UNSKIPPED', reviewer=request.user, note=note)
+        return Response(LabResultSerializer(result).data)
+
     @action(detail=True,methods=['post'])
     def authenticate(self,request,pk=None):
         result=self.get_object(); require(request.user,result.sample.centre,'can_approve')
         require_any_role(request.user, LAB_MANAGER_ROLES, perm='laboratory.authenticate_labresult')
         if result.status!='REVIEWED': raise ValidationError('Only reviewed results can be authenticated.')
+        if result.auth_on_hold:
+            raise ValidationError('Clear the authentication hold before authenticating.')
         from .sod import assert_authenticator_has_signature, assert_not_same_person
         assert_not_same_person(
             user=request.user, other_user_id=result.entered_by_id, centre=result.sample.centre,
@@ -803,12 +873,39 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         enforce_workflow(result.sample.order, 'authenticate', user=request.user)
         from .templates_svc import freeze_result_configuration
         freeze_result_configuration(result, signer=request.user)
+        note = request.data.get('note', '')
+        if 'shared_report' in request.data:
+            result.shared_report = str(request.data.get('shared_report') or '').lower() in (
+                '1', 'true', 'yes', 'on',
+            )
         result.authenticated_by=request.user; result.authenticated_at=timezone.now(); result.status='AUTHENTICATED'
-        result.save(update_fields=['authenticated_by','authenticated_at','status','updated_at'])
-        ResultReview.objects.create(result=result,action='AUTHENTICATED',reviewer=request.user,note=request.data.get('note',''))
+        result.auth_on_hold = False
+        result.auth_skipped = False
+        result.auth_hold_note = ''
+        result.auth_hold_at = None
+        result.auth_held_by = None
+        result.save(update_fields=[
+            'authenticated_by', 'authenticated_at', 'status', 'shared_report',
+            'auth_on_hold', 'auth_skipped', 'auth_hold_note', 'auth_hold_at', 'auth_held_by', 'updated_at',
+        ])
+        ResultReview.objects.create(result=result,action='AUTHENTICATED',reviewer=request.user,note=note)
         set_status(result.sample,request,'AUTHENTICATED','RESULT_AUTHENTICATED')
         from communications.messaging import notify_result_authenticated
+        from core.audit import record_audit
         notify_result_authenticated(result, user=request.user)
+        visit = result.sample.order.visit
+        record_audit(
+            request=request, actor=request.user,
+            action='LAB_RESULT_AUTHENTICATED',
+            object_type='LabResult', object_id=str(result.pk), centre=result.sample.centre,
+            patient_ref=getattr(visit.patient, 'uhid', '') or '', visit_ref=visit.visit_id,
+            order_ref=str(result.sample.order_id), result_ref=str(result.pk),
+            reason=note,
+            previous_values={'status': 'REVIEWED'},
+            new_values={'status': 'AUTHENTICATED', 'shared_report': result.shared_report},
+            detail={'visit_id': visit.visit_id, 'note': note, 'sample_id': result.sample.sample_id},
+            category='CLINICAL',
+        )
         return Response(LabResultSerializer(result).data)
     @action(detail=True,methods=['post'])
     def release(self,request,pk=None):
@@ -868,14 +965,20 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['get'])
     def pdf(self, request, pk=None):
         result=self.get_object()
-        if result.status not in ('AUTHENTICATED', 'RELEASED', 'AMENDED'):
+        preview = str(request.query_params.get('preview') or '').lower() in ('1', 'true', 'yes', 'on')
+        if preview:
+            require(request.user, result.sample.centre, 'can_approve')
+            if result.status not in ('REVIEWED', 'AUTHENTICATED', 'RELEASED', 'AMENDED'):
+                raise ValidationError('Only a reviewed or authenticated result can be previewed.')
+        elif result.status not in ('AUTHENTICATED', 'RELEASED', 'AMENDED'):
             raise ValidationError('Only an authenticated result can be printed.')
         from django.http import HttpResponse
         from .reports import build_result_pdf
         letterhead = request.query_params.get('letterhead', '1') != '0'
-        payload=build_result_pdf(result, letterhead=letterhead)
+        payload=build_result_pdf(result, letterhead=letterhead, preview=preview and result.status == 'REVIEWED')
         response=HttpResponse(payload, content_type='application/pdf')
-        response['Content-Disposition']=f'inline; filename="{result.sample.sample_id}.pdf"'
+        suffix = '-preview' if preview and result.status == 'REVIEWED' else ''
+        response['Content-Disposition']=f'inline; filename="{result.sample.sample_id}{suffix}.pdf"'
         return response
     @action(detail=True,methods=['get'])
     def timeline(self,request,pk=None):

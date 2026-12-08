@@ -1,6 +1,4 @@
-{# Soft activate/deactivate + optional hard delete.
-   Expects: pk_name, pk_value, is_active
-   Optional: form_action, activate_action, deactivate_action, delete_action, confirm_label #}
+{% comment %}Soft activate/deactivate + optional hard delete. Expects pk_name, pk_value, is_active. Optional: form_action, activate_action, deactivate_action, delete_action, confirm_label.{% endcomment %}
 <div class="d-flex flex-wrap gap-2 mt-3">
   {% if is_active %}
     <form method="post" {% if form_action %}action="{{ form_action }}"{% endif %}>{% csrf_token %}

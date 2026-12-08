@@ -34,7 +34,16 @@
   {% endfor %}
 </ul>
 
-{% if active_stage == 'batch' %}
+{% if lab_stage_notice %}
+<div class="alert alert-warning py-2">{{ lab_stage_notice }}</div>
+{% endif %}
+{% if lab_stage_denied %}
+<div class="alert alert-warning">
+  You can open Laboratory, but no stage tabs are granted on your account.
+  Ask a Platform Administrator to assign Laboratory stage privileges on
+  <a href="/users/">User management</a> or via a role on <a href="/roles/">Roles &amp; privileges</a>.
+</div>
+{% elif active_stage == 'batch' %}
 {% include "laboratory/_batch_generation.html" %}
 
 {% elif active_stage == 'receive' %}
@@ -49,28 +58,7 @@
 {% include "laboratory/_first_review.html" %}
 
 {% elif active_stage == 'auth' %}
-<div class="card p-4">
-  <h2 class="h5">9 · Result authentication</h2>
-  <p class="muted small">
-    Authorised personnel only. By default the author and first reviewer cannot authenticate the same result.
-    Smaller centres may allow one multi-privileged user to complete the full path — enable
-    <strong>Allow same-user result lifecycle</strong> on the centre in Catalog → Centres.
-    Authenticate requires your report signature under Account → Profile.
-  </p>
-  {% if not auth_user_has_signature %}
-  <div class="alert alert-warning py-2 small">Upload your signature in <a href="{% url 'account-profile' %}">Account → Profile</a> before authenticating. Authenticated reports must show a signature.</div>
-  {% endif %}
-  {% for result in auth_results %}
-    <div class="border-top py-3 d-flex flex-wrap gap-2 align-items-center">
-      <div class="me-auto">
-        <div class="fw-semibold font-monospace">{{ result.sample.sample_id }} — {{ result.sample.order.test.name }} {% include "includes/stat_badge.html" with stat=result.sample.order.stat %}</div>
-        <div class="small muted">Reviewed by {{ result.reviewed_by.get_username|default:"—" }} · entered by {{ result.entered_by.get_username|default:"—" }}</div>
-      </div>
-      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="authenticate"><input type="hidden" name="stage" value="auth"><input type="hidden" name="result" value="{{ result.pk }}"><button class="btn btn-sm btn-primary" type="submit" {% if not auth_user_has_signature %}disabled title="Upload your signature first"{% endif %}>Authenticate</button></form>
-    </div>
-  {% empty %}<p class="muted mb-0">No reviewed results awaiting authentication.</p>{% endfor %}
-  {% include "includes/pagination.html" with page=auth_results %}
-</div>
+{% include "laboratory/_authentication.html" %}
 
 {% elif active_stage == 'release' %}
 <div class="row g-3">

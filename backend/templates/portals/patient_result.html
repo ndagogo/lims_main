@@ -10,17 +10,26 @@
   {% if result.narrative %}<p>{{ result.narrative }}</p>{% endif %}
   <div class="table-responsive">
     <table class="table mb-0">
-      <thead><tr>{% for caption in table.captions %}<th>{{ caption }}</th>{% endfor %}</tr></thead>
+      <thead><tr>{% for caption in table.captions %}<th{% if forloop.last %} class="text-end"{% endif %}>{{ caption }}</th>{% endfor %}</tr></thead>
       <tbody>
         {% for row in table.rows %}
-        {% if row.subtitle %}<tr><td colspan="4" class="fw-semibold">{{ row.subtitle }}</td></tr>{% endif %}
+        {% if row.subtitle %}<tr><td colspan="5" class="fw-semibold">{{ row.subtitle }}</td></tr>{% endif %}
         <tr>
-          <td {% if row.bold %}class="fw-semibold"{% endif %}>{{ row.name }}{% if row.method %}<div class="small text-muted">Method : {{ row.method }}</div>{% endif %}</td>
+          <td {% if row.bold %}class="fw-semibold"{% endif %}>{{ row.name }}</td>
           <td>{{ row.value }}{% if row.flag %} {{ row.flag }}{% endif %}</td>
           <td>{{ row.unit }}</td>
-          <td>{{ row.reference }}</td>
+          <td class="ref-range">{{ row.reference|safe }}</td>
+          <td class="text-end small text-muted">
+            {% if row.method and row.method_position == 'BESIDE' %}{{ row.method }}{% endif %}
+          </td>
         </tr>
-        {% empty %}<tr><td colspan="4" class="muted">No parameter values on this report.</td></tr>{% endfor %}
+        {% if row.method and row.method_position != 'BESIDE' %}
+        <tr>
+          <td colspan="4"></td>
+          <td class="text-end small text-muted">Method : {{ row.method }}</td>
+        </tr>
+        {% endif %}
+        {% empty %}<tr><td colspan="5" class="muted">No parameter values on this report.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

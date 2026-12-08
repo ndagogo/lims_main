@@ -160,19 +160,45 @@ def build_configuration_snapshot(result) -> dict:
     parameters = []
     for parameter, field in template_parameters(template, test):
         ranges = []
-        for row in parameter.reference_ranges.filter(is_active=True).order_by('version', 'sex', 'age_min_years'):
+        for row in parameter.reference_ranges.select_related('gender').filter(is_active=True).order_by(
+            'sort_order', 'version', 'sex', 'age_min_years',
+        ):
             ranges.append({
                 'id': row.pk,
                 'version': row.version,
                 'population_label': row.population_label,
+                'gender': row.gender.name if row.gender_id else '',
                 'sex': row.sex,
                 'age_min_years': _dec(row.age_min_years),
                 'age_max_years': _dec(row.age_max_years),
+                'age_min_amount': _dec(row.age_min_amount),
+                'age_min_unit': row.age_min_unit,
+                'age_max_amount': _dec(row.age_max_amount),
+                'age_max_unit': row.age_max_unit,
+                'operator': row.operator,
                 'low': _dec(row.low),
                 'high': _dec(row.high),
+                'abnormal_operator': row.abnormal_operator,
+                'critical_operator': row.critical_operator,
+                'approval_operator': row.approval_operator,
                 'critical_low': _dec(row.critical_low),
                 'critical_high': _dec(row.critical_high),
+                'critical_value_text': row.critical_value_text,
+                'approval_low': _dec(row.approval_low),
+                'approval_high': _dec(row.approval_high),
+                'approval_value_text': row.approval_value_text,
+                'verify_low': _dec(row.verify_low),
+                'verify_high': _dec(row.verify_high),
+                'verify_range_text': row.verify_range_text,
+                'pan_low': _dec(row.pan_low),
+                'pan_high': _dec(row.pan_high),
+                'pan_range_text': row.pan_range_text,
+                'app_low': _dec(row.app_low),
+                'app_high': _dec(row.app_high),
+                'app_flags': row.app_flags,
+                'unit': row.unit,
                 'display_text': row.display_text,
+                'sort_order': row.sort_order,
             })
         matched = matching_range(parameter, patient)
         value_row = result.values.filter(parameter=parameter).first()

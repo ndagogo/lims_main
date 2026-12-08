@@ -79,10 +79,10 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
     frame_width = A4[0] - (2 * margin)
 
     label_style = ParagraphStyle(
-        'id-label', fontName=font, fontSize=7.5, leading=9, textColor=mute,
+        'id-label', fontName=bold, fontSize=7.5, leading=9, textColor=ink,
     )
     value_style = ParagraphStyle(
-        'id-value', fontName=bold, fontSize=size, leading=size + 3, textColor=ink,
+        'id-value', fontName=font, fontSize=size, leading=size + 3, textColor=ink,
     )
     heading_style = ParagraphStyle(
         'sec-head', fontName=bold, fontSize=size + 0.5, leading=size + 3, textColor=accent,
@@ -237,12 +237,18 @@ def _identity_rows(report, snap):
     age = _age_label(patient.date_of_birth, on_date)
     sex = patient.get_sex_display() if patient.sex else ''
     age_sex = ' / '.join(part for part in (age, sex) if part)
+    registered_at = getattr(visit, 'created_at', None)
+    collected_at = getattr(exam, 'started_at', None) or on_date
+    reported_at = getattr(report, 'finalized_at', None) or getattr(report, 'created_at', None)
+    printed_at = getattr(report, 'released_at', None) or timezone.now()
     return [
         (('Patient', _patient_name(patient)), ('Age / Sex', age_sex)),
         (('UHID', patient.uhid), ('Visit', visit.visit_id)),
         (('Date of birth', _date(patient.date_of_birth)), ('Exam date', _when(on_date))),
         (('Referred by', _referring_doctor(visit)), ('Procedure', study)),
         (('Modality', modality), ('Status', report.get_status_display())),
+        (('Registered', _when(registered_at)), ('Collected', _when(collected_at))),
+        (('Reported', _when(reported_at)), ('Printed / Dispatched', _when(printed_at))),
     ]
 
 

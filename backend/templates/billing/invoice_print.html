@@ -12,6 +12,12 @@
     .brand { letter-spacing: .08em; color: #0f766e; font-size: .78rem; font-weight: 700; }
     .rule { border-top: 2px solid #102033; }
     .muted { color: #5d6b7c; }
+    .receipt-org { letter-spacing: .06em; color: #0f766e; font-size: .78rem; font-weight: 700; text-transform: uppercase; }
+    .receipt-centre-name { font-size: 1.25rem; font-weight: 700; margin: .15rem 0; }
+    .receipt-address, .receipt-contact { color: #5d6b7c; font-size: .9rem; }
+    .receipt-logo { max-height: 72px; max-width: 140px; object-fit: contain; }
+    .receipt-block { margin: .15rem 0; }
+    .footer-notes { white-space: pre-line; }
     .void {
       border: 2px solid #9b2c2c;
       color: #9b2c2c;
@@ -35,20 +41,8 @@
     </div>
     <article class="sheet mx-auto p-4 p-md-5">
       <div class="d-flex justify-content-between align-items-start gap-3">
-        <div class="d-flex align-items-start gap-3">
-          {% if invoice.visit.centre.logo %}
-            <img src="{{ invoice.visit.centre.logo.url }}" alt="{{ invoice.visit.centre.name }} logo" style="max-height:72px;max-width:120px;object-fit:contain">
-          {% endif %}
-          <div>
-            <div class="brand">{{ org_legal_name }}</div>
-            <h1 class="h4 mb-1">{{ invoice.visit.centre.name }}</h1>
-            {% if invoice.visit.centre.address %}<div>{{ invoice.visit.centre.address }}</div>{% endif %}
-            <div class="muted small">
-              {% with contact=invoice.visit.centre.receipt_contact_line %}
-                {% if contact %}{{ contact }}{% endif %}
-              {% endwith %}
-            </div>
-          </div>
+        <div style="flex:1 1 auto;min-width:0">
+          {% include "billing/_receipt_branding.html" with branding=branding %}
         </div>
         <div class="text-end">
           <div class="fw-semibold">Invoice</div>
@@ -116,8 +110,8 @@
           <div class="d-flex justify-content-between fw-semibold border-top pt-2 mt-2"><span>Balance</span><span>₦{{ invoice.balance|floatformat:2 }}</span></div>
         </div>
       </div>
-      {% if invoice.visit.centre.receipt_footer %}
-        <p class="small mt-4 mb-2" style="white-space:pre-line">{{ invoice.visit.centre.receipt_footer }}</p>
+      {% if branding.show_footer and branding.footer_text %}
+        <p class="small mt-4 mb-2 footer-notes" style="text-align:{{ branding.footer_align_css|default:'left' }}">{{ branding.footer_text }}</p>
       {% endif %}
       <p class="muted small mt-3 mb-0">This is a reprint of the invoice for visit {{ invoice.visit.visit_id }}. Keep it with the patient record.</p>
     </article>

@@ -293,7 +293,7 @@
                 {% endif %}
               </td>
               <td>{{ field.unit }}</td>
-              <td>{% if field.show_reference_range %}{{ field.reference_text }}{% endif %}</td>
+              <td class="ref-range">{% if field.show_reference_range %}{{ field.reference_text|safe }}{% endif %}</td>
               <td>{{ field.parameter.method_name }}</td>
               <td>
                 {% if panel.editable %}

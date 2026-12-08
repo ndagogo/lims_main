@@ -182,6 +182,93 @@ def staff_home_url_name(user):
     return 'dashboard'
 
 
+# Laboratory stage tabs. Granted via group roles and/or direct user permissions.
+# Codename is laboratory.<code> (Django Permission on LabResult).
+LAB_STAGE_PERMISSIONS = {
+    'batch': 'laboratory.access_lab_batch',
+    'receive': 'laboratory.access_lab_receive',
+    'process': 'laboratory.access_lab_process',
+    'entry': 'laboratory.access_lab_entry',
+    'review': 'laboratory.access_lab_review',
+    'auth': 'laboratory.access_lab_auth',
+    'release': 'laboratory.access_lab_release',
+    'overview': 'laboratory.access_lab_overview',
+}
+
+LAB_STAGE_LABELS = {
+    'batch': 'Batch Generation',
+    'receive': 'Batch Receiving',
+    'process': 'Department Receiving',
+    'entry': 'Result Entry',
+    'review': 'First Review',
+    'auth': 'Authenticate',
+    'release': 'Release',
+    'overview': 'Overview',
+}
+
+# Map desk POST actions to the Laboratory stage privilege they require.
+LAB_ACTION_STAGES = {
+    'batch': 'batch',
+    'dispatch': 'batch',
+    'receive': 'receive',
+    'receive_desk': 'receive',
+    'start_processing': 'process',
+    'complete_processing': 'process',
+    'enter_result': 'entry',
+    'enter_results': 'entry',
+    'submit_review': 'entry',
+    'review': 'review',
+    'first_review': 'review',
+    'reject_review': 'review',
+    'hold_review': 'review',
+    'clear_hold': 'review',
+    'skip_review': 'review',
+    'unskip_review': 'review',
+    'save_review_notes': 'review',
+    'authenticate': 'auth',
+    'hold_authentication': 'auth',
+    'clear_authentication_hold': 'auth',
+    'skip_authentication': 'auth',
+    'unskip_authentication': 'auth',
+    'save_authentication_notes': 'auth',
+    'release': 'release',
+    'amend': 'overview',
+    'apply_message': 'overview',
+    'tat_pause': 'overview',
+    'tat_resume': 'overview',
+    'ack_escalation': 'overview',
+}
+
+
+def allowed_lab_stages(user):
+    """Laboratory stage keys this person may open (group permissions ∪ user permissions)."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return set()
+    if user.is_superuser or user.groups.filter(name__in=OVERSIGHT_ROLES).exists():
+        return set(LAB_STAGE_PERMISSIONS.keys())
+    return {
+        stage for stage, perm in LAB_STAGE_PERMISSIONS.items()
+        if user.has_perm(perm)
+    }
+
+
+def require_lab_stage(user, stage):
+    """Deny a Laboratory stage tab or desk action outside the person's privileges."""
+    stage = (stage or '').strip().lower()
+    if stage in allowed_lab_stages(user):
+        return
+    label = LAB_STAGE_LABELS.get(stage, stage or 'that stage')
+    raise ScreenDenied(f'You do not have access to Laboratory · {label}.')
+
+
+def lab_stage_for_action(action, fallback_stage=''):
+    """Resolve which Laboratory stage privilege a POST action needs."""
+    action = (action or '').strip()
+    if action in LAB_ACTION_STAGES:
+        return LAB_ACTION_STAGES[action]
+    return (fallback_stage or '').strip().lower()
+
+
 # Privileges that unlock a workspace for custom roles (in addition to named Groups).
 WORKSPACE_PERMISSIONS = {
     'registration': (
@@ -199,6 +286,9 @@ WORKSPACE_PERMISSIONS = {
         'laboratory.view_labresult', 'laboratory.add_labresult', 'laboratory.change_labresult',
         'laboratory.authenticate_labresult', 'laboratory.release_labresult', 'laboratory.modify_lab_result',
         'laboratory.dispatch_lab_result',
+        'laboratory.access_lab_batch', 'laboratory.access_lab_receive', 'laboratory.access_lab_process',
+        'laboratory.access_lab_entry', 'laboratory.access_lab_review', 'laboratory.access_lab_auth',
+        'laboratory.access_lab_release', 'laboratory.access_lab_overview',
     ),
     'radiology': (
         'radiology.perform_exam', 'radiology.finalize_report', 'radiology.release_report',

@@ -1,0 +1,454 @@
+<style>
+  .au-shell { display: grid; grid-template-columns: minmax(320px, 38%) 1fr; gap: .7rem; align-items: start; }
+  .au-card { background: #fff; border: 1px solid #d7e3ea; border-radius: 6px; overflow: hidden; }
+  .au-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .45rem .65rem; border-bottom: 1px solid #e6eef2; background: #f7fafc; }
+  .au-topbar h1 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+  .au-top-actions { display: inline-flex; gap: .35rem; align-items: center; }
+  .au-icon {
+    width: 1.85rem; height: 1.85rem; border: 1px solid #c5d4de; border-radius: 4px; background: #fff;
+    display: inline-flex; align-items: center; justify-content: center; color: #245066; text-decoration: none;
+  }
+  .au-icon:hover { background: #eef5f8; color: #0f3a4d; }
+  .au-filters { display: grid; grid-template-columns: 78px 1fr 78px 1fr; gap: .3rem .4rem; align-items: center; padding: .6rem .7rem .35rem; }
+  .au-filters label { margin: 0; font-size: .7rem; color: #5c6b76; }
+  .au-filters .form-control, .au-filters .form-select { font-size: .76rem; padding: .12rem .35rem; height: 27px; }
+  .au-chips { display: flex; gap: .3rem; flex-wrap: wrap; padding: 0 .7rem .5rem; align-items: center; }
+  .au-chips a { font-size: .7rem; border: 1px solid #c5d4de; border-radius: 4px; padding: .08rem .4rem; text-decoration: none; color: #245066; background: #f4f8fb; }
+  .au-chips a.is-on { background: #1f6f8b; color: #fff; border-color: #1f6f8b; }
+  .au-chips .au-stat { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; margin-left: .25rem; }
+  .au-scroll { max-height: 250px; overflow: auto; }
+  .au-tests { width: 100%; border-collapse: collapse; font-size: .74rem; }
+  .au-tests th { background: #eef5f8; text-align: left; font-weight: 650; padding: .3rem .35rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; position: sticky; top: 0; }
+  .au-tests td { padding: .28rem .35rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
+  .au-tests tr.is-selected { background: #e7f3f8; }
+  .au-tests a { color: inherit; text-decoration: none; }
+  .au-holds { border-top: 1px solid #e6eef2; padding: .45rem .7rem .55rem; }
+  .au-holds h2 { font-size: .78rem; margin: 0 0 .3rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .au-foot { display: grid; grid-template-columns: 110px 1fr auto; gap: .3rem .45rem; align-items: center; padding: .55rem .7rem .7rem; border-top: 1px solid #e6eef2; }
+  .au-foot label { margin: 0; font-size: .7rem; color: #5c6b76; }
+  .au-foot .form-control, .au-foot .form-select { font-size: .76rem; padding: .12rem .35rem; height: 27px; }
+  .au-banner { background: #d9ecf6; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .12rem .7rem; padding: .5rem .7rem; font-size: .76rem; }
+  .au-banner b { font-weight: 650; }
+  .au-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; padding: .4rem .55rem; border-bottom: 1px solid #e6eef2; align-items: center; }
+  .au-toolbar .btn-auth { background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 650; }
+  .au-toolbar .btn-auth:hover { background: #15803d; border-color: #15803d; color: #fff; }
+  .au-toolbar .btn-skip { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .au-toolbar .btn-skip:hover { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  .au-toolbar .btn-hold { background: #38bdf8; border-color: #0ea5e9; color: #0c4a6e; font-weight: 650; }
+  .au-grid-wrap { overflow: auto; max-height: 58vh; }
+  .au-grid { width: 100%; border-collapse: collapse; font-size: .74rem; min-width: 980px; }
+  .au-grid th { background: #f3f7f9; text-align: left; font-weight: 650; padding: .3rem .35rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+  .au-grid td { padding: .24rem .3rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
+  .au-section { background: #e7f2fb; font-weight: 650; color: #1d4e89; }
+  .au-abnormal { color: #b42318; font-weight: 700; }
+  .au-alarm { color: #b42318; font-weight: 650; }
+  .au-badge { display: inline-block; font-size: .65rem; font-weight: 700; padding: .05rem .3rem; border-radius: 3px; }
+  .au-badge-rev { background: #dcfce7; color: #166534; }
+  .au-badge-hold { background: #fee2e2; color: #991b1b; }
+  .au-badge-skip { background: #e0e7ff; color: #3730a3; }
+  .au-badge-draft { background: #fef3c7; color: #92400e; }
+  .au-empty { padding: 1.5rem; color: #64748b; }
+  .au-side { border-top: 1px solid #e6eef2; padding: .45rem .7rem .7rem; }
+  .au-side h3 { font-size: .78rem; margin: 0 0 .35rem; }
+  .au-docs a { font-size: .72rem; }
+  .au-history { max-height: 9rem; overflow: auto; font-size: .72rem; }
+  .au-mandatory { color: #b42318; font-size: .72rem; }
+  @media (max-width: 1100px) {
+    .au-shell { grid-template-columns: 1fr; }
+    .au-banner { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+
+<div class="au-topbar mb-2">
+  <div class="d-flex align-items-center gap-2">
+    <h1>Authentication</h1>
+    <div class="au-top-actions">
+      <a class="au-icon" href="?stage=auth&amp;{{ auth_filter_qs }}" title="Refresh"><i class="bi bi-arrow-clockwise"></i></a>
+      <a class="au-icon" href="{{ auth_clear_href }}" title="Clear filters"><i class="bi bi-calendar3"></i></a>
+      {% if auth_work %}
+      <a class="au-icon" href="#au-history" title="Review history"><i class="bi bi-clock-history"></i></a>
+      {% endif %}
+    </div>
+  </div>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <span class="au-mandatory">■ Mandatory fields</span>
+    <a class="btn btn-sm {% if auth_filters.aview != 'old' %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?stage=auth&amp;{{ auth_filter_qs }}&amp;aview=grid">GridView</a>
+    <a class="btn btn-sm {% if auth_filters.aview == 'old' %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?stage=auth&amp;{{ auth_filter_qs }}&amp;aview=old">Old View</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ auth_clear_href }}">Clear</a>
+  </div>
+</div>
+
+{% if not auth_user_has_signature %}
+<div class="alert alert-warning py-2 small">Upload your signature in <a href="{% url 'account-profile' %}">Account → Profile</a> before authenticating. Authenticated reports must show a signature.</div>
+{% endif %}
+
+<div class="au-shell">
+  <section class="au-card">
+    <form method="get" class="au-filters">
+      <input type="hidden" name="stage" value="auth">
+      <input type="hidden" name="alist" value="{{ auth_filters.alist }}">
+      <input type="hidden" name="aview" value="{{ auth_filters.aview }}">
+      {% if auth_filters.astat %}<input type="hidden" name="astat" value="1">{% endif %}
+      {% if auth_work %}<input type="hidden" name="asel" value="{{ auth_work.focus.pk }}">{% endif %}
+      <label>From Dt</label>
+      <input class="form-control" type="date" name="afrom" value="{{ auth_filters.afrom }}">
+      <label>To Dt</label>
+      <input class="form-control" type="date" name="ato" value="{{ auth_filters.ato }}">
+      <label>UHID</label>
+      <input class="form-control" name="auhid" value="{{ auth_filters.auhid }}">
+      <label>Sample ID</label>
+      <input class="form-control" name="asid" value="{{ auth_filters.asid }}">
+      <label>VIS#</label>
+      <input class="form-control" name="avid" value="{{ auth_filters.avid }}">
+      <label>Test Name</label>
+      <input class="form-control" name="atest" value="{{ auth_filters.atest }}">
+      <label>Lab Group</label>
+      <select class="form-select" name="agroup">
+        <option value="">All</option>
+        {% for group in auth_groups %}
+        <option value="{{ group.pk }}" {% if auth_filters.agroup == group.pk|stringformat:"s" %}selected{% endif %}>{{ group.name }}</option>
+        {% endfor %}
+      </select>
+      <label>Client Type</label>
+      <select class="form-select" name="actype">
+        <option value="">—SELECT—</option>
+        {% for ctype in auth_client_types %}
+        <option value="{{ ctype.code }}" {% if auth_filters.actype == ctype.code %}selected{% endif %}>{{ ctype.name }}</option>
+        {% endfor %}
+      </select>
+      <label>Location</label>
+      <select class="form-select" name="aloc">
+        <option value="">All</option>
+        {% for centre in auth_centres %}
+        <option value="{{ centre.pk }}" {% if auth_filters.aloc == centre.pk|stringformat:"s" %}selected{% endif %}>{{ centre.code }} — {{ centre.name }}</option>
+        {% endfor %}
+      </select>
+      <label>Ward Name</label>
+      <select class="form-select" name="award">
+        <option value="">—All—</option>
+        {% for ward in auth_wards %}
+        <option value="{{ ward }}" {% if auth_filters.award == ward %}selected{% endif %}>{{ ward }}</option>
+        {% endfor %}
+      </select>
+      <label>Referred By</label>
+      <input class="form-control" name="adoctor" value="{{ auth_filters.adoctor }}" placeholder="Doctor name / code" list="auth-doctor-list">
+      <datalist id="auth-doctor-list">
+        {% for doctor in auth_doctors %}
+        <option value="{{ doctor.first_name }} {{ doctor.last_name }}">{{ doctor.doctor_code }}</option>
+        {% endfor %}
+      </datalist>
+      <label>IP/OP</label>
+      <select class="form-select" name="acare">
+        {% for value, label in auth_care_settings %}
+        <option value="{{ value }}" {% if auth_filters.acare == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <label>Channel</label>
+      <select class="form-select" name="achannel">
+        <option value="">All</option>
+        {% for value, label in auth_channels %}
+        <option value="{{ value }}" {% if auth_filters.achannel == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <div></div>
+      <button class="btn btn-sm btn-outline-primary" type="submit">Search</button>
+    </form>
+
+    <div class="au-chips">
+      <a class="{% if auth_filters.alist == 'queue' %}is-on{% endif %}" href="?stage=auth&amp;alist=queue{% if auth_filters.astat %}&amp;astat=1{% endif %}">Services</a>
+      <a class="{% if auth_filters.alist == 'holds' %}is-on{% endif %}" href="?stage=auth&amp;alist=holds{% if auth_filters.astat %}&amp;astat=1{% endif %}">Holds</a>
+      <a class="{% if auth_filters.alist == 'skipped' %}is-on{% endif %}" href="?stage=auth&amp;alist=skipped{% if auth_filters.astat %}&amp;astat=1{% endif %}">Skipped</a>
+      <label class="au-stat"><input type="checkbox" {% if auth_filters.astat %}checked{% endif %} onchange="window.location='?stage=auth&alist={{ auth_filters.alist }}&astat='+(this.checked?'1':'0')"> STAT</label>
+    </div>
+
+    <form method="post" id="au-desk-form">
+      {% csrf_token %}
+      <input type="hidden" name="stage" value="auth">
+      <input type="hidden" name="note" id="au-note-field" value="">
+      <input type="hidden" name="alist" value="{{ auth_filters.alist }}">
+      <input type="hidden" name="aview" value="{{ auth_filters.aview }}">
+      {% if auth_filters.astat %}<input type="hidden" name="astat" value="1">{% endif %}
+      {% if auth_work %}<input type="hidden" name="result" value="{{ auth_work.focus.pk }}"><input type="hidden" name="asel" value="{{ auth_work.focus.pk }}">{% endif %}
+      <div class="au-scroll">
+        <table class="au-tests">
+          <thead>
+            <tr>
+              <th></th>
+              <th>VIS#</th>
+              <th>Sample ID</th>
+              <th>Test Name</th>
+              <th>TAT</th>
+              <th>Status</th>
+              <th>Reviewed</th>
+              <th>Dept</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in auth_results %}
+            <tr class="{% if auth_work and auth_work.focus.pk == row.pk %}is-selected{% endif %}">
+              <td>
+                <input type="checkbox" name="result_ids" value="{{ row.pk }}" {% if auth_work and auth_work.focus.pk == row.pk %}checked{% endif %} aria-label="Select {{ row.sample.sample_id }}">
+              </td>
+              <td class="font-monospace"><a href="?stage=auth&amp;asel={{ row.pk }}&amp;{{ auth_filter_qs }}">{{ row.sample.order.visit.visit_id }}</a></td>
+              <td class="font-monospace"><a href="?stage=auth&amp;asel={{ row.pk }}&amp;{{ auth_filter_qs }}">{{ row.sample.sample_id }}</a></td>
+              <td>
+                <a href="?stage=auth&amp;asel={{ row.pk }}&amp;{{ auth_filter_qs }}">{{ row.sample.order.test.name }}</a>
+                {% if row.has_critical %}<span class="au-badge au-badge-hold">CRIT</span>{% elif row.has_abnormal %}<span class="au-badge au-badge-draft">ABN</span>{% endif %}
+              </td>
+              <td>{{ row.tat_label }}</td>
+              <td>
+                {% if row.auth_on_hold %}<span class="au-badge au-badge-hold">Hold</span>
+                {% elif row.auth_skipped %}<span class="au-badge au-badge-skip">Skipped</span>
+                {% else %}<span class="au-badge au-badge-rev">Reviewed</span>{% endif %}
+              </td>
+              <td>{% if row.reviewed_at %}{{ row.reviewed_at|date:"d-M-Y H:i" }}{% else %}—{% endif %}</td>
+              <td>{{ row.sample.order.test.service_group.name|default:row.sample.order.test.department|default:"—" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="8" class="text-muted">No Record(s) Found.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "includes/pagination.html" with page=auth_results %}
+
+      <div class="au-holds">
+        <h2>
+          <span>Pending Holds: {{ auth_hold_count }}</span>
+          <a class="au-icon" href="?stage=auth&amp;alist=holds" title="Refresh holds"><i class="bi bi-arrow-clockwise"></i></a>
+        </h2>
+        {% if auth_holds %}
+        <div class="table-responsive">
+          <table class="au-tests mb-0">
+            <thead><tr><th>Sample</th><th>Test</th><th>Held by</th><th>Note</th><th></th></tr></thead>
+            <tbody>
+              {% for hold in auth_holds %}
+              <tr>
+                <td class="font-monospace"><a href="?stage=auth&amp;alist=holds&amp;asel={{ hold.pk }}">{{ hold.sample.sample_id }}</a></td>
+                <td>{{ hold.sample.order.test.name }}</td>
+                <td>{{ hold.auth_held_by.get_username|default:"—" }}</td>
+                <td class="small">{{ hold.auth_hold_note|default:"—" }}</td>
+                <td>
+                  <form method="post" class="d-inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="clear_authentication_hold">
+                    <input type="hidden" name="stage" value="auth">
+                    <input type="hidden" name="result" value="{{ hold.pk }}">
+                    <button class="btn btn-sm btn-outline-dark" type="submit">Clear</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="small text-muted mb-0">No Record(s) Found.</p>
+        {% endif %}
+      </div>
+
+      {% if auth_work %}
+      <div class="au-foot">
+        <label>Help Value</label>
+        <input class="form-control" readonly value="{{ auth_work.focus.entered_by.get_username|default:'—' }} → {{ auth_work.focus.reviewed_by.get_username|default:'—' }} · {{ auth_work.focus.get_status_display }}">
+        <button class="btn btn-sm btn-outline-secondary" type="button" title="Lookup" onclick="window.alert('Entered by / first reviewed by for the focused result.')"><i class="bi bi-search"></i></button>
+        <label>Comments</label>
+        <input class="form-control" name="narrative" form="au-notes-form" value="{{ auth_work.narrative }}" placeholder="Authenticator comments">
+        <button class="btn btn-sm btn-outline-secondary" type="button" title="Lookup" onclick="document.querySelector('#au-notes-form [name=narrative]').focus()"><i class="bi bi-search"></i></button>
+        <label>Remarks</label>
+        <input class="form-control" name="remarks" form="au-notes-form" value="{{ auth_work.remarks }}" placeholder="Internal remarks">
+        <button class="btn btn-sm btn-outline-secondary" type="button" title="Lookup" onclick="document.querySelector('#au-notes-form [name=remarks]').focus()"><i class="bi bi-search"></i></button>
+        <label>Critical Info Dt</label>
+        <input class="form-control" readonly value="{% if auth_work.critical_at %}{{ auth_work.critical_at|date:'d M Y H:i' }}{% else %}—{% endif %}">
+        <span></span>
+        <label>Shared report</label>
+        <select class="form-select" name="shared_report" form="au-notes-form" id="au-shared-report">
+          <option value="0" {% if not auth_work.shared_report %}selected{% endif %}>No</option>
+          <option value="1" {% if auth_work.shared_report %}selected{% endif %}>Yes</option>
+        </select>
+        <span></span>
+      </div>
+      {% endif %}
+    </form>
+
+    {% if auth_work %}
+    <form method="post" id="au-notes-form" class="px-3 pb-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_authentication_notes">
+      <input type="hidden" name="stage" value="auth">
+      <input type="hidden" name="result" value="{{ auth_work.focus.pk }}">
+      <input type="hidden" name="asel" value="{{ auth_work.focus.pk }}">
+      <button class="btn btn-sm btn-outline-secondary" type="submit">Save comments / remarks</button>
+    </form>
+
+    {% if auth_work.documents or auth_work.patient.clinical_history or auth_work.history %}
+    <div class="au-side">
+      {% if auth_work.documents %}
+      <h3>Attachments</h3>
+      <div class="au-docs mb-2">
+        {% for doc in auth_work.documents %}
+        <div><a href="{% url 'patient-document-download' doc.pk %}" target="_blank" rel="noopener">{{ doc.get_document_type_display }} · {{ doc.created_at|date:"d-M-Y" }}</a></div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if auth_work.patient.clinical_history %}
+      <h3>Clinical history</h3>
+      <p class="small text-muted mb-2">{{ auth_work.patient.clinical_history }}</p>
+      {% endif %}
+      {% if auth_work.history %}
+      <h3 id="au-history">Review trail</h3>
+      <div class="au-history">
+        {% for event in auth_work.history %}
+        <div class="mb-1"><strong>{{ event.action }}</strong> · {{ event.by }} · {{ event.when|date:"d-M H:i" }}{% if event.note %} — {{ event.note }}{% endif %}</div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% endif %}
+  </section>
+
+  <section class="au-card">
+    {% if auth_work %}
+    <div class="au-toolbar">
+      <span class="small text-muted me-auto ps-1">Focus: {{ auth_work.focus.sample.sample_id }} · {{ auth_work.focus.sample.order.test.name }}</span>
+      {% if auth_work.focus.auth_skipped %}
+      <button class="btn btn-sm btn-outline-primary" type="submit" form="au-desk-form" name="action" value="unskip_authentication">Unskip</button>
+      {% else %}
+      <button class="btn btn-sm btn-skip" type="submit" form="au-desk-form" name="action" value="skip_authentication" onclick="return auConfirmNote('Optional skip note', false)">Skip</button>
+      {% endif %}
+      {% if auth_work.focus.auth_on_hold %}
+      <button class="btn btn-sm btn-outline-warning" type="submit" form="au-desk-form" name="action" value="clear_authentication_hold">Clear hold</button>
+      {% else %}
+      <button class="btn btn-sm btn-hold" type="submit" form="au-desk-form" name="action" value="hold_authentication" onclick="return auConfirmNote('Hold reason (optional)', false)">On Hold</button>
+      {% endif %}
+      <button class="btn btn-sm btn-auth" type="submit" form="au-desk-form" name="action" value="authenticate" onclick="return auAuthenticate()" {% if not auth_user_has_signature or auth_work.focus.auth_on_hold %}disabled{% endif %}>Authenticate</button>
+      <a class="au-icon" href="{{ auth_work.preview_url }}" target="_blank" rel="noopener" title="Preview report"><i class="bi bi-file-earmark-pdf"></i></a>
+      <button class="au-icon" type="button" title="Zoom grid" onclick="document.querySelector('.au-grid-wrap').classList.toggle('au-zoomed')"><i class="bi bi-zoom-in"></i></button>
+      {% if auth_work.documents %}
+      <a class="au-icon" href="{% url 'patient-document-download' auth_work.documents.0.pk %}" target="_blank" rel="noopener" title="Attachments"><i class="bi bi-paperclip"></i></a>
+      {% else %}
+      <span class="au-icon" title="No attachments"><i class="bi bi-paperclip"></i></span>
+      {% endif %}
+      <a class="au-icon" href="#au-history" title="Messages / trail"><i class="bi bi-chat-dots"></i></a>
+    </div>
+
+    <div class="au-banner">
+      <div><b>UHID</b> : {{ auth_work.patient.uhid }}</div>
+      <div><b>Name</b> : {% if auth_work.patient.title %}{{ auth_work.patient.title }} {% endif %}{{ auth_work.patient.name }}</div>
+      <div><b>Gender / Age</b> : {{ auth_work.patient.sex }}{% if auth_work.patient.age %} / {{ auth_work.patient.age }}{% endif %}</div>
+      <div><b>Visit#</b> : {{ auth_work.patient.visit_id }}</div>
+      <div><b>Mobile#</b> : {{ auth_work.patient.mobile|default:"—" }}</div>
+      <div><b>Alt Mobile#</b> : {{ auth_work.patient.alt_mobile|default:"—" }}</div>
+      <div><b>Visit Date</b> : {{ auth_work.patient.visit_date|date:"d-M-Y" }}</div>
+      <div><b>Client Name</b> : {{ auth_work.patient.client|default:"—" }}</div>
+      <div><b>Channel Name</b> : {{ auth_work.patient.channel|default:"—" }}</div>
+      <div><b>Reg Center</b> : {{ auth_work.patient.centre }}</div>
+      <div><b>Ref Dr</b> : {{ auth_work.patient.doctor|default:"—" }}</div>
+      <div><b>Doc Mobile#</b> : {{ auth_work.patient.doctor_mobile|default:"—" }}</div>
+      <div><b>Weight / Height</b> : {{ auth_work.patient.weight_height|default:"—" }}</div>
+      <div><b>Client Mobile No</b> : {{ auth_work.patient.client_mobile|default:"—" }}</div>
+      <div><b>ROOM</b> : {{ auth_work.patient.room|default:"—" }}</div>
+      <div><b>Ward Name</b> : {{ auth_work.patient.ward|default:"—" }}</div>
+      <div><b>BED</b> : {{ auth_work.patient.bed|default:"—" }}</div>
+      <div><b>IP/OP</b> : {{ auth_work.patient.care_setting|default:"—" }}</div>
+    </div>
+
+    <div class="au-grid-wrap">
+      <table class="au-grid">
+        <thead>
+          <tr>
+            <th>Parameter Name</th>
+            <th>Parameter Value</th>
+            <th>Units</th>
+            <th>Normal Value</th>
+            <th>Method</th>
+            <th>Param Note</th>
+            <th>L/H/N</th>
+            <th>Alarm</th>
+            <th>Is Show Report</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for panel in auth_work.panels %}
+          <tr class="au-section">
+            <td colspan="9">
+              Test Name : {{ panel.sample.order.test.name }}
+              <span class="small fw-normal text-muted ms-2">
+                {{ panel.sample.sample_id }} · {{ panel.result.get_status_display }}
+                {% if panel.result.auth_on_hold %} · On hold{% endif %}
+                {% if panel.result.auth_skipped %} · Skipped{% endif %}
+              </span>
+            </td>
+          </tr>
+          {% for field in panel.fields %}
+            {% if field.widget == 'section' %}
+            <tr class="au-section"><td colspan="9">{{ field.section_label|default:field.parameter.name }}</td></tr>
+            {% else %}
+            <tr>
+              <td>{{ field.parameter.name }}{% if field.is_required %} <span class="au-mandatory">*</span>{% endif %}</td>
+              <td><span class="{% if field.is_abnormal %}au-abnormal{% endif %}">{{ field.saved_value|default:"—" }}</span></td>
+              <td>{{ field.unit }}</td>
+              <td class="ref-range">{% if field.show_reference_range %}{{ field.reference_text|safe }}{% endif %}</td>
+              <td>{{ field.parameter.method_name|default:"—" }}</td>
+              <td>{{ field.saved_comment|default:"—"|striptags|truncatechars:80 }}</td>
+              <td>
+                <span class="{% if field.is_abnormal %}au-abnormal{% endif %}">
+                  {% if field.saved_flag == 'HIGH' or field.saved_flag == 'CRITICAL_HIGH' %}High
+                  {% elif field.saved_flag == 'LOW' or field.saved_flag == 'CRITICAL_LOW' %}Low
+                  {% elif field.saved_flag == 'NORMAL' %}N
+                  {% else %}{{ field.saved_flag|default:"—" }}{% endif %}
+                </span>
+              </td>
+              <td class="{% if field.alarm %}au-alarm{% endif %}">{% if field.alarm %}Critical{% else %}—{% endif %}</td>
+              <td>{% if field.saved_show %}Yes{% else %}No{% endif %}</td>
+            </tr>
+            {% endif %}
+          {% empty %}
+            <tr><td colspan="9" class="text-muted">No parameters configured for this test.</td></tr>
+          {% endfor %}
+          {% empty %}
+          <tr><td colspan="9" class="text-muted">No authentication panels for this visit.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="au-empty">Select a reviewed result from Services to authenticate, place on hold, skip, preview the report, or open attachments.</div>
+    {% endif %}
+  </section>
+</div>
+
+<style>
+  .au-grid-wrap.au-zoomed { max-height: 78vh; }
+  .au-grid-wrap.au-zoomed .au-grid { font-size: .9rem; }
+</style>
+
+<script>
+function auConfirmNote(promptText, required) {
+  var note = window.prompt(promptText, '');
+  if (note === null) return false;
+  note = (note || '').trim();
+  if (required && !note) {
+    window.alert('A note is required.');
+    return false;
+  }
+  document.getElementById('au-note-field').value = note;
+  return true;
+}
+function auAuthenticate() {
+  {% if not auth_user_has_signature %}
+  window.alert('Upload your report signature under Account → Profile before authenticating.');
+  return false;
+  {% endif %}
+  var shared = document.getElementById('au-shared-report');
+  if (shared) {
+    var hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = 'shared_report';
+    hidden.value = shared.value;
+    document.getElementById('au-desk-form').appendChild(hidden);
+  }
+  return auConfirmNote('Authentication note (optional)', false);
+}
+</script>

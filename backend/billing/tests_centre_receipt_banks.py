@@ -63,6 +63,49 @@ class CentreReceiptAndBankTests(TestCase):
         self.assertTrue(pdf.startswith(b'%PDF'))
         self.assertGreater(len(pdf), 500)
 
+    def test_centre_name_can_be_hidden_on_receipt(self):
+        from billing.receipt_layout import get_receipt_format, receipt_branding_context
+
+        self.centre.show_centre_name_on_receipt = False
+        self.centre.save(update_fields=['show_centre_name_on_receipt'])
+        fmt = get_receipt_format(self.centre)
+        branding = receipt_branding_context(self.centre, fmt=fmt, org_legal_name='Health Focus Diagnostics')
+        keys = [block['key'] for block in branding['blocks']]
+        self.assertNotIn('centre_name', keys)
+        self.assertIn('org_name', keys)
+        payment = Payment.objects.create(
+            invoice=self.invoice, amount=Decimal('1000.00'), method='CASH', received_by=self.user,
+        )
+        pdf = build_receipt_pdf(payment)
+        self.assertTrue(pdf.startswith(b'%PDF'))
+
+    def test_thermal_receipt_layout_order_and_paper(self):
+        from billing.receipt_layout import get_receipt_format, paper_page_size_points, receipt_branding_context
+        from reportlab.lib.units import mm
+
+        fmt = get_receipt_format(self.centre)
+        fmt.paper_width = 'THERMAL_58'
+        fmt.header_order = ['centre_name', 'logo', 'org_name', 'address', 'contact']
+        fmt.show_org_name = False
+        fmt.show_contact = False
+        fmt.show_address = False
+        fmt.show_logo = False
+        fmt.save()
+        self.centre.show_centre_name_on_receipt = True
+        self.centre.address = ''
+        self.centre.save(update_fields=['show_centre_name_on_receipt', 'address'])
+        branding = receipt_branding_context(self.centre, fmt=fmt, org_legal_name='Org Legal')
+        self.assertEqual(branding['paper_width_mm'], 58)
+        self.assertTrue(branding['is_thermal'])
+        self.assertEqual([b['key'] for b in branding['blocks']], ['centre_name'])
+        width, _height = paper_page_size_points(fmt)
+        self.assertAlmostEqual(width, 58 * mm, places=2)
+        payment = Payment.objects.create(
+            invoice=self.invoice, amount=Decimal('1000.00'), method='CASH', received_by=self.user,
+        )
+        pdf = build_receipt_pdf(payment)
+        self.assertTrue(pdf.startswith(b'%PDF'))
+
     def test_price_display_defaults_off_when_channel_missing_or_off(self):
         self.assertFalse(effective_show_test_prices(centre=self.centre, channel_code='SELF'))
         RegistrationChannel.objects.create(

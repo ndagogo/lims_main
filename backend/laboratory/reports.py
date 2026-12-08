@@ -5,18 +5,24 @@ import os
 from django.conf import settings
 
 
-def build_result_pdf(result, *, letterhead=True):
+def build_result_pdf(result, *, letterhead=True, preview=False):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
     sample = result.sample
     patient = sample.order.visit.patient
-    from core.report_format import resolve_authenticator_for_report, signature_media_path
+    from core.report_format import apply_format_and_signature, resolve_authenticator_for_report, signature_media_path
 
     snap = result.configuration_snapshot or {}
+    if preview or not snap:
+        from laboratory.templates_svc import build_configuration_snapshot
+        snap = build_configuration_snapshot(result)
+        snap = apply_format_and_signature(
+            snap, centre=result.sample.centre, signer=None, kind='lab',
+        )
     fmt = snap.get('format') or {}
-    auth = resolve_authenticator_for_report(
+    auth = {} if preview else resolve_authenticator_for_report(
         snap.get('authenticator') or {},
         getattr(result, 'authenticated_by', None),
     )
@@ -33,7 +39,7 @@ def build_result_pdf(result, *, letterhead=True):
     from core.organization import organization_short_name
     pdf.setTitle(f'{organization_short_name()} {sample.sample_id}')
 
-    watermark = (fmt.get('watermark_text') or '').strip()
+    watermark = 'UNVERIFIED — PREVIEW' if preview else (fmt.get('watermark_text') or '').strip()
     if watermark:
         pdf.saveState()
         pdf.setFont(font, 40)
@@ -111,33 +117,47 @@ def build_result_pdf(result, *, letterhead=True):
         pdf.drawString(margin, y, 'AMENDED — this copy is not the current released report.')
         y -= 18
 
+    from django.utils import timezone
     from referrals.services import report_referring_name
     referred = report_referring_name(sample.order.visit)
     age = _patient_age_label(patient)
     sex = patient.get_sex_display() if getattr(patient, 'sex', None) else ''
     specimen = sample.specimen_type or sample.order.test.specimen or ''
-    # Two-column patient grid (matches catalog preview).
+    visit = sample.order.visit
+    registered_at = getattr(visit, 'created_at', None)
+    collected_at = getattr(sample, 'collected_at', None)
+    reported_at = (
+        getattr(result, 'authenticated_at', None)
+        or getattr(result, 'reviewed_at', None)
+        or getattr(result, 'entered_at', None)
+    )
+    printed_at = getattr(result, 'released_at', None) or timezone.now()
+    # Two-column patient grid (matches catalog preview). Labels are bold.
     pdf.setStrokeColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
     pdf.setLineWidth(0.7)
     pdf.line(margin, y + 4, width - margin, y + 4)
     y -= 12
-    pdf.setFont(font, max(8, size - 1))
+    label_size = max(8, size - 1)
     left_col = [
-        f'Name: {patient.first_name} {patient.last_name}'.strip(),
-        f'UHID: {patient.uhid or "—"}',
-        f'Sample type: {specimen or "—"}',
-        f'Sample ID: {sample.sample_id}',
+        ('Name', f'{patient.first_name} {patient.last_name}'.strip()),
+        ('UHID', patient.uhid or '—'),
+        ('Sample type', specimen or '—'),
+        ('Sample ID', sample.sample_id),
+        ('Registered', _format_report_datetime(registered_at)),
+        ('Reported', _format_report_datetime(reported_at)),
     ]
     right_col = [
-        f'Age / Gender: {age or "—"}{" / " + sex if sex else ""}',
-        f'Visit: {sample.order.visit.visit_id}',
-        f'Ref. doctor: {referred or "—"}',
-        f'Status: {result.get_status_display() if hasattr(result, "get_status_display") else result.status}',
+        ('Age / Gender', f'{age or "—"}{" / " + sex if sex else ""}'),
+        ('Visit', visit.visit_id),
+        ('Ref. doctor', referred or '—'),
+        ('Status', result.get_status_display() if hasattr(result, 'get_status_display') else result.status),
+        ('Collected', _format_report_datetime(collected_at)),
+        ('Printed / Dispatched', _format_report_datetime(printed_at)),
     ]
     mid = width / 2
     for left, right in zip(left_col, right_col):
-        pdf.drawString(margin, y, left[:52])
-        pdf.drawString(mid, y, right[:52])
+        _draw_labeled_field(pdf, margin, y, left[0], left[1], bold=bold, font=font, size=label_size, max_chars=52)
+        _draw_labeled_field(pdf, mid, y, right[0], right[1], bold=bold, font=font, size=label_size, max_chars=48)
         y -= 12
     pdf.line(margin, y + 4, width - margin, y + 4)
     y -= 14
@@ -166,18 +186,21 @@ def build_result_pdf(result, *, letterhead=True):
         pdf.drawString(margin, y, report_title.upper()[:90])
         pdf.setFillColorRGB(0, 0, 0)
         y -= 14
-    # Column geometry aligned like the HTML preview table.
+    # Column geometry: name · result · units · reference · method (far right).
     usable = width - (2 * margin)
-    name_w = usable * 0.38
+    name_w = usable * 0.30
     value_x = margin + name_w
-    unit_x = margin + usable * 0.55
-    range_x = margin + usable * 0.68
+    unit_x = margin + usable * 0.46
+    range_x = margin + usable * 0.56
+    method_x = margin + usable * 0.78
+    right_edge = width - margin
     pdf.setFont(bold, max(7, size - 2))
     pdf.setFillColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
-    pdf.drawString(margin, y, captions[0][:34])
-    pdf.drawString(value_x, y, captions[1][:14])
-    pdf.drawString(unit_x, y, captions[2][:12])
-    pdf.drawString(range_x, y, captions[3][:36])
+    pdf.drawString(margin, y, captions[0][:28])
+    pdf.drawString(value_x, y, captions[1][:12])
+    pdf.drawString(unit_x, y, captions[2][:10])
+    pdf.drawString(range_x, y, captions[3][:28])
+    pdf.drawRightString(right_edge, y, 'METHOD')
     pdf.setFillColorRGB(0, 0, 0)
     y -= 6
     pdf.setStrokeColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
@@ -215,33 +238,45 @@ def build_result_pdf(result, *, letterhead=True):
         unit = row_snap.get('unit') or (row.parameter.unit if row else '')
         range_text = ''
         if row_snap.get('show_reference_range', True):
-            range_text = (row.reference_display if row else '') or row_snap.get('matched_display') or ''
+            from laboratory.services import plain_range_text
+            range_text = plain_range_text(
+                (row.reference_display if row else '') or row_snap.get('matched_display') or ''
+            )
+        method = (row_snap.get('method_name') or '').strip()
+        if not method and row is not None:
+            method = (getattr(row.parameter, 'method_name', '') or '').strip()
+        position = (row_snap.get('result_position') or 'BENEATH').upper()
+        if not position and row is not None:
+            position = (getattr(row.parameter, 'result_position', '') or 'BENEATH').upper()
         name_font = bold if row_snap.get('parameter_in_bold') else font
         name_size = size + (1 if row_snap.get('text_size') == 'BIG' else -1 if row_snap.get('text_size') == 'SMALL' else 0)
         pdf.setFont(name_font, max(8, name_size))
-        pdf.drawString(margin, y, name[:42])
+        pdf.drawString(margin, y, name[:34])
         abnormal = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
         pdf.setFont(bold if abnormal else font, size)
         if abnormal:
             pdf.setFillColorRGB(0.71, 0.14, 0.09)
-        shown = value[:18]
+        shown = value[:16]
         if flag in ('LOW', 'CRITICAL_LOW'):
             shown = f'{shown} L'.strip()
         elif flag in ('HIGH', 'CRITICAL_HIGH'):
             shown = f'{shown} H'.strip()
-        pdf.drawString(value_x, y, shown[:20])
+        pdf.drawString(value_x, y, shown[:18])
         pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont(font, size)
-        pdf.drawString(unit_x, y, (unit or '')[:14])
-        pdf.drawString(range_x, y, range_text[:34])
-        y -= 11
-        method = (row_snap.get('method_name') or '').strip()
-        if not method and row is not None:
-            method = (getattr(row.parameter, 'method_name', '') or '').strip()
-        if method:
+        pdf.drawString(unit_x, y, (unit or '')[:12])
+        pdf.drawString(range_x, y, range_text[:26])
+        if method and position == 'BESIDE':
             pdf.setFillColorRGB(0.42, 0.38, 0.34)
             pdf.setFont(font, max(7, size - 2))
-            pdf.drawString(margin, y, f'Method : {method}'[:70])
+            pdf.drawRightString(right_edge, y, method[:28])
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.setFont(font, size)
+        y -= 11
+        if method and position != 'BESIDE':
+            pdf.setFillColorRGB(0.42, 0.38, 0.34)
+            pdf.setFont(font, max(7, size - 2))
+            pdf.drawRightString(right_edge, y, f'Method : {method}'[:36])
             pdf.setFillColorRGB(0, 0, 0)
             y -= 10
             pdf.setFont(font, size)
@@ -333,18 +368,27 @@ def build_result_pdf(result, *, letterhead=True):
 
 def result_table(result):
     """Column captions and ordered rows from the test format frozen on the result."""
+    from laboratory.services import plain_range_text
+
     snap = result.configuration_snapshot or {}
     tpl = snap.get('template') if isinstance(snap.get('template'), dict) else {}
     rows = []
     for item, row in _ordered_result_rows(result, snap):
+        reference = ((row.reference_display if row else '') or item.get('matched_display') or '')
         rows.append({
             'subtitle': (item.get('section_label') or '').strip(),
             'name': item.get('name') or (row.parameter.name if row else ''),
             'method': (item.get('method_name') or (getattr(row.parameter, 'method_name', '') if row else '') or ''),
+            'method_position': (
+                (item.get('result_position') or '')
+                or (getattr(row.parameter, 'result_position', '') if row else '')
+                or 'BENEATH'
+            ).upper(),
             'value': (row.value if row else item.get('value')) or '',
             'flag': (row.flag if row else item.get('flag')) or '',
             'unit': item.get('unit') or (row.parameter.unit if row else ''),
-            'reference': ((row.reference_display if row else '') or item.get('matched_display') or ''),
+            'reference': reference,
+            'reference_plain': plain_range_text(reference),
             'bold': bool(item.get('parameter_in_bold')),
         })
     test_name = result.sample.order.test.name
@@ -355,6 +399,7 @@ def result_table(result):
             tpl.get('column_caption_2') or 'Result',
             tpl.get('column_caption_3') or 'Units',
             tpl.get('column_caption_4') or 'Biological Reference Interval',
+            'Method',
         ],
         'header': tpl.get('report_header') or '',
         'footer': tpl.get('report_footer') or '',
@@ -398,6 +443,31 @@ def _draw_aligned(pdf, align, margin, width, y, text, font_name, size):
         pdf.drawRightString(width - margin, y, shown)
     else:
         pdf.drawString(margin, y, shown)
+
+
+def _format_report_datetime(value):
+    if not value:
+        return '—'
+    from django.utils import timezone
+    if hasattr(value, 'tzinfo') and timezone.is_aware(value):
+        value = timezone.localtime(value)
+    if hasattr(value, 'strftime') and hasattr(value, 'hour'):
+        return value.strftime('%d %b %Y, %H:%M')
+    if hasattr(value, 'strftime'):
+        return value.strftime('%d %b %Y')
+    return str(value)
+
+
+def _draw_labeled_field(pdf, x, y, label, value, *, bold, font, size, max_chars=52):
+    """Draw a bold field label and a regular-weight value on one line."""
+    label_text = f'{label}: '
+    value_text = str(value or '—')
+    pdf.setFont(bold, size)
+    pdf.drawString(x, y, label_text)
+    label_w = pdf.stringWidth(label_text, bold, size)
+    remaining = max(8, max_chars - len(label_text))
+    pdf.setFont(font, size)
+    pdf.drawString(x + label_w, y, value_text[:remaining])
 
 
 def _bold_font(font):

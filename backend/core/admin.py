@@ -1,6 +1,9 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import User, Centre, CentreBank, CentrePhone, CentreReportFormat, UserCentreAccess, AuditEvent
+from .models import (
+    User, Centre, CentreBank, CentrePhone, CentreReceiptFormat, CentreReportFormat,
+    UserCentreAccess, AuditEvent,
+)
 
 
 class CentrePhoneInline(admin.TabularInline):
@@ -45,7 +48,10 @@ class PlatformUserAdmin(UserAdmin):
 @admin.register(Centre)
 class CentreAdmin(admin.ModelAdmin):
     list_display=('code','name','is_active','phone'); search_fields=('code','name'); list_filter=('is_active',)
-    fields = ('code', 'name', 'address', 'phone', 'email', 'logo', 'timezone', 'receipt_footer', 'is_active')
+    fields = (
+        'code', 'name', 'address', 'phone', 'email', 'logo', 'timezone',
+        'receipt_footer', 'show_centre_name_on_receipt', 'is_active',
+    )
     inlines = [CentrePhoneInline, CentreBankInline]
 @admin.register(CentrePhone)
 class CentrePhoneAdmin(admin.ModelAdmin):
@@ -61,6 +67,10 @@ class CentreBankAdmin(admin.ModelAdmin):
 class CentreReportFormatAdmin(admin.ModelAdmin):
     list_display=('centre','layout_style','font_family','show_authenticator_signature')
     list_filter=('layout_style','font_family')
+@admin.register(CentreReceiptFormat)
+class CentreReceiptFormatAdmin(admin.ModelAdmin):
+    list_display = ('centre', 'paper_width', 'body_font_size', 'compact_mode')
+    list_filter = ('paper_width', 'compact_mode')
 @admin.register(UserCentreAccess)
 class UserCentreAccessAdmin(admin.ModelAdmin):
     list_display=('user','centre','can_view','can_register','can_edit','can_approve','is_default'); list_filter=('centre','can_view','can_register')

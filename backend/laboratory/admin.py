@@ -1,9 +1,9 @@
 from django.contrib import admin
 from .models import (
-    ServiceGroup, SpecimenType, ContainerType, StatType, Test, Tariff, TestPrice, LabOrder, Sample, SampleCodeConfig, SampleActivity,
+    AnalyticalMethod, ParameterGender, ServiceGroup, SpecimenType, ContainerType, StatType, Test, Tariff, TestPrice, LabOrder, Sample, SampleCodeConfig, SampleActivity,
     SampleBarcodePrint, SampleBatch, BatchSample, SampleProcessing, TestParameter, ResultTemplate,
     ResultTemplateField, LabResult, ResultValue, ResultReview, ReferenceRange,
-    QcMaterial, QcRun, QcTarget, TatEscalation, TatPause, TatPauseReason, TatRule,
+    QcMaterial, QcRun, QcTarget, TatEscalation, TatPause, TatPauseReason, TatRule, UnitOfMeasure,
 )
 
 
@@ -69,6 +69,27 @@ class TatRuleAdmin(admin.ModelAdmin):
     list_display = ('name', 'test', 'service_group', 'expected_minutes', 'clock_start', 'clock_end', 'is_active')
     list_filter = ('is_active', 'clock_start', 'clock_end')
     search_fields = ('name', 'test__code', 'service_group__name')
+
+
+@admin.register(AnalyticalMethod)
+class AnalyticalMethodAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'is_active')
+    search_fields = ('code', 'name')
+    list_filter = ('is_active',)
+
+
+@admin.register(ParameterGender)
+class ParameterGenderAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'match_sex', 'sort_order', 'is_active')
+    search_fields = ('code', 'name')
+    list_filter = ('is_active', 'match_sex')
+
+
+@admin.register(UnitOfMeasure)
+class UnitOfMeasureAdmin(admin.ModelAdmin):
+    list_display = ('code', 'symbol', 'name', 'is_active')
+    search_fields = ('code', 'symbol', 'name')
+    list_filter = ('is_active',)
 
 
 admin.site.register([

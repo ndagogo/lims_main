@@ -1024,7 +1024,8 @@ def _save_modality(request, modality):
 # --- Centres -------------------------------------------------------------
 
 def build_centres_context(request):
-    from core.models import CentreReportFormat
+    from billing.receipt_layout import get_receipt_format, order_editor_rows
+    from core.models import CentreReceiptFormat, CentreReportFormat
     from core.report_format import get_report_format
 
     query = _text(request.GET, 'q')
@@ -1040,18 +1041,22 @@ def build_centres_context(request):
     rows = _active_filter(rows, status)
     selected = None
     report_format = None
+    receipt_format = None
+    receipt_order_rows = []
     centre_phones = []
     centre_banks = []
     selected_id = request.GET.get('centre')
     if selected_id:
         selected = (
-            Centre.objects.select_related('sample_code_config', 'report_format')
+            Centre.objects.select_related('sample_code_config', 'report_format', 'receipt_format')
             .prefetch_related('phone_numbers', 'bank_accounts')
             .filter(pk=selected_id)
             .first()
         )
         if selected:
             report_format = get_report_format(selected)
+            receipt_format = get_receipt_format(selected)
+            receipt_order_rows = order_editor_rows(receipt_format)
             centre_phones = list(selected.phone_numbers.filter(is_active=True).order_by('sort_order', 'created_at'))
             centre_banks = list(selected.bank_accounts.filter(is_active=True).order_by('bank_name', 'account_number'))
     from core.access import can_set_result_watermark
@@ -1064,6 +1069,10 @@ def build_centres_context(request):
         'centre_phones': centre_phones,
         'centre_banks': centre_banks,
         'report_format': report_format,
+        'receipt_format': receipt_format,
+        'receipt_order_rows': receipt_order_rows,
+        'receipt_paper_choices': CentreReceiptFormat.PAPER_WIDTHS,
+        'receipt_align_choices': CentreReceiptFormat.ALIGNS,
         'layout_choices': CentreReportFormat.LAYOUTS,
         'font_choices': CentreReportFormat.FONTS,
         'can_set_result_watermark': can_set_result_watermark(request.user),
@@ -1080,6 +1089,8 @@ def handle_centres_post(request):
             return _save_centre(request, centre)
         if action == 'save_report_format':
             return _save_report_format(request, centre)
+        if action == 'save_receipt_format':
+            return _save_receipt_format(request, centre)
         if action == 'add_bank':
             return _add_centre_bank(request, centre)
         if action == 'update_bank':
@@ -1204,6 +1215,11 @@ def _save_centre(request, centre):
         'email': _text(request.POST, 'email'),
         'timezone': _text(request.POST, 'timezone') or 'Africa/Lagos',
         'receipt_footer': _text(request.POST, 'receipt_footer'),
+        'show_centre_name_on_receipt': (
+            _checked(request.POST, 'show_centre_name_on_receipt')
+            if request.POST.get('show_centre_name_submitted')
+            else True
+        ),
         'allow_same_user_result_lifecycle': _checked(request.POST, 'allow_same_user_result_lifecycle'),
         'is_active': _checked(request.POST, 'is_active') if centre or request.POST.get('is_active_submitted') else True,
     }
@@ -1397,6 +1413,101 @@ def _save_report_format(request, centre):
     }, centre=centre)
     messages.success(request, f'Result formatting for {centre.code} was saved.')
     return redirect(f'/catalog/lab-result-templates/?centre={centre.pk}')
+
+
+def _save_receipt_format(request, centre):
+    from billing.receipt_layout import get_receipt_format
+    from core.models import CentreReceiptFormat
+
+    fmt = get_receipt_format(centre)
+    paper = _text(request.POST, 'paper_width').upper() or 'THERMAL_80'
+    if paper not in dict(CentreReceiptFormat.PAPER_WIDTHS):
+        raise ValidationError('Choose a valid receipt paper width.')
+    try:
+        body_font_size = int(request.POST.get('body_font_size') or 11)
+        margin_mm = int(request.POST.get('margin_mm') or 4)
+    except (TypeError, ValueError):
+        raise ValidationError('Font size and margin must be numbers.')
+    if not 8 <= body_font_size <= 16:
+        raise ValidationError('Body font size must be between 8 and 16.')
+    max_margin = 20 if paper == 'A4' else 10
+    if not 2 <= margin_mm <= max_margin:
+        raise ValidationError(f'Margin must be between 2 and {max_margin} mm for this paper size.')
+    align_fields = (
+        'logo_align', 'org_align', 'name_align', 'address_align', 'contact_align', 'footer_align',
+    )
+    for field_name in align_fields:
+        align = _text(request.POST, field_name).upper() or getattr(fmt, field_name)
+        if align not in dict(CentreReceiptFormat.ALIGNS):
+            align = 'CENTER'
+        setattr(fmt, field_name, align)
+    if request.POST.get('receipt_visibility_submitted'):
+        fmt.show_org_name = _checked(request.POST, 'show_org_name')
+        fmt.show_logo = _checked(request.POST, 'show_logo')
+        fmt.show_address = _checked(request.POST, 'show_address')
+        fmt.show_contact = _checked(request.POST, 'show_contact')
+        fmt.show_footer = _checked(request.POST, 'show_footer')
+        centre.show_centre_name_on_receipt = _checked(request.POST, 'show_centre_name_on_receipt')
+        centre.save(update_fields=['show_centre_name_on_receipt', 'updated_at'])
+    order = request.POST.getlist('header_order')
+    allowed = set(CentreReceiptFormat.HEADER_ELEMENTS)
+    cleaned = [key for key in order if key in allowed]
+    for key in CentreReceiptFormat.HEADER_ELEMENTS:
+        if key not in cleaned:
+            cleaned.append(key)
+    fmt.header_order = cleaned
+    fmt.paper_width = paper
+    fmt.body_font_size = body_font_size
+    fmt.margin_mm = margin_mm
+    fmt.compact_mode = _checked(request.POST, 'compact_mode') if request.POST.get('receipt_visibility_submitted') else fmt.compact_mode
+    fmt.save()
+    _audit(request, 'CENTRE_RECEIPT_FORMAT_SAVED', centre, {
+        'paper': paper,
+        'order': cleaned,
+        'show_name': centre.show_centre_name_on_receipt,
+    }, centre=centre)
+    messages.success(request, f'Receipt layout for {centre.code} was saved.')
+    return redirect(f'/catalog/centres/?centre={centre.pk}#receipt-layout')
+
+
+def build_receipt_preview_context(request):
+    from billing.receipt_layout import get_receipt_format, receipt_branding_context
+    from core.organization import organization_legal_name
+
+    centres = Centre.objects.filter(is_active=True).order_by('name')
+    centre_id = request.GET.get('centre') or request.POST.get('centre')
+    selected = centres.filter(pk=centre_id).first() if centre_id else centres.first()
+    if not selected:
+        return {'selected': None, 'centres': centres, 'branding': None, 'sample': None}
+    fmt = get_receipt_format(selected)
+    org_name = organization_legal_name() or ''
+    branding = receipt_branding_context(selected, fmt=fmt, org_legal_name=org_name)
+    sample = {
+        'receipt_number': 'RCP-PREVIEW-001',
+        'paid_at': '07 Dec 2026, 14:32',
+        'patient_name': 'Ada Okeke',
+        'uhid': 'UH-100245',
+        'visit_id': 'V-2026-00128',
+        'invoice_number': 'INV-88421',
+        'items': [
+            {'description': 'Complete Blood Count (CBC)', 'amount': '6,500.00'},
+            {'description': 'Malaria Parasite (MP)', 'amount': '2,000.00'},
+        ],
+        'subtotal': '8,500.00',
+        'total': '8,500.00',
+        'amount_paid': '8,500.00',
+        'method': 'Cash',
+        'balance': '0.00',
+        'cashier': 'Front desk',
+    }
+    return {
+        'selected': selected,
+        'centres': centres,
+        'receipt_format': fmt,
+        'branding': branding,
+        'sample': sample,
+        'org_legal_name': org_name,
+    }
 
 
 def build_lab_template_context(request):

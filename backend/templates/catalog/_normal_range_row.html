@@ -1,0 +1,84 @@
+{# One Normal Ranges grid row. Pass row=None for a blank Add New row. #}
+<tr class="normal-range-row">
+  <td class="nr-del">
+    <button class="btn btn-link btn-sm text-danger p-0 fw-bold remove-normal-range" type="button" title="Delete row" aria-label="Delete row">&times;</button>
+    <input type="hidden" name="range_id" value="{% if row %}{{ row.pk }}{% endif %}">
+    <input type="hidden" name="range_approval_operator" value="{% if row %}{{ row.approval_operator }}{% endif %}">
+  </td>
+  <td>
+    <select class="form-select form-select-sm" name="range_gender">
+      <option value="">—</option>
+      {% for gender in genders %}
+      <option value="{{ gender.pk }}" {% if row and row.gender_id == gender.pk %}selected{% endif %}>{{ gender.name }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td><input class="form-control form-control-sm nr-num" name="range_age_min" value="{% if row %}{{ row.age_min_amount|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_age_max" value="{% if row %}{{ row.age_max_amount|default_if_none:'' }}{% endif %}"></td>
+  <td>
+    <select class="form-select form-select-sm" name="range_age_min_unit">
+      {% for value, label in age_units %}
+      <option value="{{ value }}" {% if row and row.age_min_unit == value %}selected{% elif not row and value == 'YEARS' %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td>
+    <select class="form-select form-select-sm" name="range_age_max_unit">
+      {% for value, label in age_units %}
+      <option value="{{ value }}" {% if row and row.age_max_unit == value %}selected{% elif not row and value == 'YEARS' %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td>
+    <select class="form-select form-select-sm range-operator" name="range_operator">
+      {% for value, label in range_operators %}
+      <option value="{{ value }}" {% if row and row.operator == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td><input class="form-control form-control-sm nr-num range-low" name="range_low" value="{% if row %}{{ row.low|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num range-high" name="range_high" value="{% if row %}{{ row.high|default_if_none:'' }}{% endif %}"></td>
+  <td class="nr-display">
+    <input type="hidden" class="range-display-input" name="range_display" value="{% if row %}{{ row.display_text }}{% endif %}">
+    <div class="range-display-preview" title="Double-click or Edit for rich text">{% if row and row.display_text %}{{ row.display_text|striptags|truncatechars:48 }}{% else %}—{% endif %}</div>
+    <button class="btn btn-link btn-sm p-0 edit-normal-range" type="button">Edit</button>
+  </td>
+  <td>
+    <select class="form-select form-select-sm" name="range_abnormal_operator">
+      {% for value, label in range_operators %}
+      <option value="{{ value }}" {% if row and row.abnormal_operator == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td>
+    <select class="form-select form-select-sm" name="range_critical_operator">
+      {% for value, label in range_operators %}
+      <option value="{{ value }}" {% if row and row.critical_operator == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td><input class="form-control form-control-sm nr-num" name="range_critical_low" value="{% if row %}{{ row.critical_low|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_critical_high" value="{% if row %}{{ row.critical_high|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm" name="range_critical_value" value="{% if row %}{{ row.critical_value_text }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_approval_low" value="{% if row %}{{ row.approval_low|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_approval_high" value="{% if row %}{{ row.approval_high|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm" name="range_approval_value" value="{% if row %}{{ row.approval_value_text }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_verify_low" value="{% if row %}{{ row.verify_low|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_verify_high" value="{% if row %}{{ row.verify_high|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm" name="range_verify_range" value="{% if row %}{{ row.verify_range_text }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_app_low" value="{% if row %}{{ row.app_low|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_app_high" value="{% if row %}{{ row.app_high|default_if_none:'' }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_pan_low" value="{% if row %}{{ row.pan_low|default_if_none:'' }}{% endif %}" title="Min_Min"></td>
+  <td><input class="form-control form-control-sm nr-num" name="range_pan_high" value="{% if row %}{{ row.pan_high|default_if_none:'' }}{% endif %}" title="Max_Max"></td>
+  <td><input class="form-control form-control-sm" name="range_pan_range" value="{% if row %}{{ row.pan_range_text }}{% endif %}"></td>
+  <td><input class="form-control form-control-sm" name="range_app_flags" value="{% if row %}{{ row.app_flags }}{% endif %}"></td>
+  <td>
+    <select class="form-select form-select-sm range-unit" name="range_unit">
+      <option value="">—</option>
+      {% for unit in units %}
+      <option value="{{ unit.symbol }}" {% if row and row.unit == unit.symbol %}selected{% endif %}>{{ unit.symbol }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td><input class="form-control form-control-sm" name="range_population" value="{% if row %}{{ row.population_label }}{% endif %}" placeholder="Adult"></td>
+</tr>

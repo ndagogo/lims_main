@@ -96,6 +96,10 @@ class Centre(TimeStampedModel):
         default='',
         help_text='Notes printed at the bottom of payment receipts for this centre.',
     )
+    show_centre_name_on_receipt = models.BooleanField(
+        default=True,
+        help_text='When off, the centre display name is omitted from payment receipts.',
+    )
     allow_same_user_result_lifecycle = models.BooleanField(
         default=False,
         help_text=(
@@ -251,6 +255,65 @@ class CentreReportFormat(TimeStampedModel):
     @property
     def footer_is_pdf(self):
         return (self.footer_file.name or '').lower().endswith('.pdf')
+
+
+class CentreReceiptFormat(TimeStampedModel):
+    """Per-centre payment receipt layout for thermal and A4 printers."""
+    PAPER_WIDTHS = [
+        ('THERMAL_80', 'Thermal 80 mm (most common)'),
+        ('THERMAL_58', 'Thermal 58 mm (compact)'),
+        ('A4', 'A4 / letter sheet'),
+    ]
+    ALIGNS = [('LEFT', 'Left'), ('CENTER', 'Centre'), ('RIGHT', 'Right')]
+    HEADER_ELEMENTS = ('logo', 'org_name', 'centre_name', 'address', 'contact')
+
+    centre = models.OneToOneField(Centre, on_delete=models.CASCADE, related_name='receipt_format')
+    paper_width = models.CharField(max_length=12, choices=PAPER_WIDTHS, default='THERMAL_80')
+    show_org_name = models.BooleanField(default=True)
+    show_logo = models.BooleanField(default=True)
+    show_address = models.BooleanField(default=True)
+    show_contact = models.BooleanField(default=True)
+    show_footer = models.BooleanField(default=True)
+    logo_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
+    org_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
+    name_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
+    address_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
+    contact_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
+    footer_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
+    header_order = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='Ordered list of branding keys: logo, org_name, centre_name, address, contact.',
+    )
+    body_font_size = models.PositiveSmallIntegerField(default=11)
+    margin_mm = models.PositiveSmallIntegerField(default=4)
+    compact_mode = models.BooleanField(
+        default=True,
+        help_text='Tighter spacing suited to thermal rolls.',
+    )
+
+    def __str__(self):
+        return f'Receipt format · {self.centre.code}'
+
+    def normalized_header_order(self):
+        allowed = set(self.HEADER_ELEMENTS)
+        raw = self.header_order if isinstance(self.header_order, list) else []
+        ordered = [key for key in raw if key in allowed]
+        for key in self.HEADER_ELEMENTS:
+            if key not in ordered:
+                ordered.append(key)
+        return ordered
+
+    def paper_width_mm(self):
+        if self.paper_width == 'THERMAL_58':
+            return 58
+        if self.paper_width == 'THERMAL_80':
+            return 80
+        return 210
+
+    def is_thermal(self):
+        return self.paper_width in ('THERMAL_58', 'THERMAL_80')
+
 
 class UserCentreAccess(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
