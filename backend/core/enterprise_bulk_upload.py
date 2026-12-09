@@ -85,11 +85,14 @@ def bulk_upload_hub(request):
                     messages.success(
                         request,
                         f'Analysed {len(validation.outcomes)} row(s): '
-                        f'{validation.ready_count} ready, {validation.duplicate_count} duplicate, '
-                        f'{validation.error_count} error.',
+                        f'{validation.create_count} create, {validation.update_count} update, '
+                        f'{validation.duplicate_count} file-duplicate, {validation.error_count} error.',
                     )
                 else:
-                    messages.warning(request, 'No rows are ready to save. Fix duplicates/errors and re-validate.')
+                    messages.warning(
+                        request,
+                        'No rows are ready to save. Fix file duplicates/errors and re-validate.',
+                    )
                 return redirect(f'/enterprise/bulk-upload/?dataset={dataset_key}')
 
             if action == 'save':

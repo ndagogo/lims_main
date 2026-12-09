@@ -1,4 +1,4 @@
-"""Enterprise bulk upload engine: templates, parse, validate, duplicate checks, save."""
+"""Enterprise bulk upload engine: templates, parse, validate, safe upsert, save."""
 from core.bulk_upload.base import DATASETS, Dataset, get_dataset, register
 
 # Register all built-in datasets on import.

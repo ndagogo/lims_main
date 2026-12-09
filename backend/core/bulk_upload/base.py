@@ -32,10 +32,14 @@ class Column:
     help: str = ''
 
 
+# Rows with these statuses are eligible to save (create or safe catalogue update).
+SAVEABLE_STATUSES = frozenset({'ready', 'update'})
+
+
 @dataclass
 class RowOutcome:
     row_number: int
-    status: str  # ready | duplicate | error | skipped
+    status: str  # ready | update | duplicate | error | skipped
     message: str = ''
     preview: dict[str, Any] = field(default_factory=dict)
     payload: dict[str, Any] = field(default_factory=dict)
@@ -51,11 +55,15 @@ class ValidationReport:
     missing_headers: list[str]
     outcomes: list[RowOutcome]
     ready_count: int = 0
+    create_count: int = 0
+    update_count: int = 0
     duplicate_count: int = 0
     error_count: int = 0
 
     def summarize(self):
-        self.ready_count = sum(1 for o in self.outcomes if o.status == 'ready')
+        self.create_count = sum(1 for o in self.outcomes if o.status == 'ready')
+        self.update_count = sum(1 for o in self.outcomes if o.status == 'update')
+        self.ready_count = self.create_count + self.update_count
         self.duplicate_count = sum(1 for o in self.outcomes if o.status == 'duplicate')
         self.error_count = sum(1 for o in self.outcomes if o.status == 'error')
         return self
@@ -67,10 +75,14 @@ class ValidationReport:
             'headers_ok': self.headers_ok,
             'missing_headers': list(self.missing_headers),
             'ready_count': self.ready_count,
+            'create_count': self.create_count,
+            'update_count': self.update_count,
             'duplicate_count': self.duplicate_count,
             'error_count': self.error_count,
             'outcomes': [o.to_dict() for o in self.outcomes],
-            'payloads': [_json_safe(o.payload) for o in self.outcomes if o.status == 'ready'],
+            'payloads': [
+                _json_safe(o.payload) for o in self.outcomes if o.status in SAVEABLE_STATUSES
+            ],
         }
 
 
