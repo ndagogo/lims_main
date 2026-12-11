@@ -13,14 +13,56 @@ from laboratory.models import LabOrder, LabResult, Sample, SampleActivity, Sampl
 
 LAB_STAGES = [
     ('batch', 'Batch Generation', 'Create and dispatch sample batches'),
-    ('receive', 'Batch Receiving', 'Scan, accept, missing, or reject tubes at department receiving'),
-    ('process', 'Department Receiving', 'Accept tubes at the department, then start processing before result entry'),
+    (
+        'receive',
+        'Batch Receiving',
+        'Inbound batches only — when processing centre differs from registration centre',
+    ),
+    (
+        'process',
+        'Department Receiving',
+        'Same-centre batches — Accept / Missing / Reject / Hold (processing starts on Accept)',
+    ),
     ('entry', 'Result Entry', 'Result entry'),
     ('review', 'First Review', 'First review / validation'),
     ('auth', 'Authenticate', 'Result authentication'),
     ('release', 'Release', 'Controlled result release'),
     ('overview', 'Overview', 'Counts, TAT, QC, analyzers'),
 ]
+
+
+def _is_cross_centre_sample(sample):
+    """True when registration centre differs from processing centre (sample.centre)."""
+    visit_centre_id = getattr(getattr(getattr(sample, 'order', None), 'visit', None), 'centre_id', None)
+    return bool(visit_centre_id and sample.centre_id and visit_centre_id != sample.centre_id)
+
+
+def _cross_centre_sample_q():
+    """Samples routed to a processing centre different from registration."""
+    from django.db.models import F, Q
+    return Q(order__visit__centre_id__isnull=False) & ~Q(order__visit__centre_id=F('centre_id'))
+
+
+def _same_centre_sample_q():
+    from django.db.models import F, Q
+    return Q(order__visit__centre_id__isnull=False) & Q(order__visit__centre_id=F('centre_id'))
+
+
+def _batches_with_cross_centre_samples(batches):
+    from django.db.models import F, Q
+    return batches.filter(
+        items__sample__order__visit__centre_id__isnull=False,
+    ).exclude(
+        items__sample__order__visit__centre_id=F('items__sample__centre_id'),
+    ).distinct()
+
+
+def _batches_with_same_centre_samples(batches):
+    from django.db.models import F
+    return batches.filter(
+        items__sample__order__visit__centre_id__isnull=False,
+        items__sample__order__visit__centre_id=F('items__sample__centre_id'),
+    ).distinct()
 
 
 def _finish(status, body, success):
@@ -30,9 +72,10 @@ def _finish(status, body, success):
 
 
 def _receive_desk_save(request):
-    """Enterprise batch-receiving desk: accept / missing / reject selected tubes."""
+    """Accept / missing / reject / hold selected tubes (Batch Receiving or Department Receiving)."""
     post = request.POST
     batch_id = (post.get('batch') or '').strip()
+    stage = (post.get('stage') or '').strip().lower()
     if not batch_id:
         return False, 'Open a batch before saving.'
     accept = [v for v in post.getlist('accept') if v]
@@ -41,6 +84,29 @@ def _receive_desk_save(request):
     hold = [v for v in post.getlist('hold') if v]
     if not accept and not missing and not reject and not hold:
         return False, 'Select at least one sample to accept, mark missing, reject, or hold.'
+
+    chosen_ids = set(accept) | set(missing) | set(reject) | set(hold)
+    chosen_samples = {
+        s.sample_id: s
+        for s in Sample.objects.filter(sample_id__in=chosen_ids).select_related('order__visit')
+    }
+    if stage == 'receive':
+        wrong = [sid for sid, sample in chosen_samples.items() if not _is_cross_centre_sample(sample)]
+        if wrong:
+            return (
+                False,
+                'Batch Receiving is only for tubes whose processing centre differs from registration. '
+                'Same-centre tubes belong on Department Receiving.',
+            )
+    elif stage == 'process':
+        wrong = [sid for sid, sample in chosen_samples.items() if _is_cross_centre_sample(sample)]
+        if wrong:
+            return (
+                False,
+                'Department Receiving is for same-centre tubes only. '
+                'Cross-centre inbound batches belong on Batch Receiving.',
+            )
+
     remarks = {}
     for key in post.keys():
         if not key.startswith('remarks-'):
@@ -48,7 +114,7 @@ def _receive_desk_save(request):
         sid = key[len('remarks-'):]
         remarks[sid] = (post.get(key) or '').strip()
     reject_lines = [
-        {'sample_id': sid, 'reason': remarks.get(sid) or 'Rejected at department receiving'}
+        {'sample_id': sid, 'reason': remarks.get(sid) or 'Rejected at receiving'}
         for sid in reject
     ]
     payload = {
@@ -71,7 +137,15 @@ def _receive_desk_save(request):
             parts.append(f'{len(reject)} rejected')
         if hold:
             parts.append(f'{len(hold)} held')
-        return True, 'Department receiving saved: ' + ', '.join(parts) + '.'
+        desk = 'Batch receiving' if stage == 'receive' else 'Department receiving'
+        summary = f'{desk} saved: ' + ', '.join(parts) + '.'
+        if accept:
+            summary += ' Accepted tubes moved to Result Entry.'
+        if missing or reject:
+            summary += ' Missing/rejected tubes returned for re-batching.'
+        if hold and not accept and not missing and not reject:
+            summary += ' Held tubes stay until cleared.'
+        return True, summary
     return False, describe(body)
 
 
@@ -121,6 +195,78 @@ def _values_for_sample(post, sample_key):
     )
 
 
+def _batch_generation_save(request):
+    """Create a batch and/or flag selected tubes for phlebotomy recollection.
+
+    Recollect on the batch desk means the drawn sample is unsuitable for processing.
+    The sample is marked REJECTED/UNSUITABLE so it leaves the collected queue and
+    appears on Phlebotomy → Pending recollection. The new draw happens there —
+    we never delete or rewrite patient order history.
+    """
+    post = request.POST
+    user = request.user
+    recollect_ids = [value for value in post.getlist('recollect_ids') if value]
+    sample_ids = [value for value in post.getlist('sample_ids') if value]
+    # A sample cannot be batched and sent for recollection in the same save.
+    recollect_set = set(recollect_ids)
+    sample_ids = [sid for sid in sample_ids if sid not in recollect_set]
+
+    if not recollect_ids and not sample_ids:
+        return False, 'Select samples to batch, or tick Recollect on tubes that need a new draw.'
+
+    recollected = []
+    errors = []
+    for sid in recollect_ids:
+        reason = (post.get(f'remarks-{sid}') or '').strip()
+        if not reason:
+            errors.append(f'Enter a Remarks reason before requesting recollection for {sid}.')
+            continue
+        sample = Sample.objects.filter(sample_id=sid).first()
+        if sample is None:
+            errors.append(f'Sample {sid} was not found.')
+            continue
+        status, body = call_action(SampleViewSet, 'reject', user, sample.pk, {
+            'reason': reason,
+            'disposition': 'UNSUITABLE',
+            'corrective_action': 'Recollection requested at batch generation',
+        })
+        if 200 <= status < 300:
+            recollected.append(sid)
+        else:
+            errors.append(f'{sid}: {describe(body)}')
+
+    batch_ok = False
+    batch_message = ''
+    if sample_ids:
+        payload = {'centre': post.get('centre'), 'sample_ids': sample_ids}
+        if (post.get('department') or '').strip():
+            payload['department'] = post.get('department').strip()
+        status, body = call_create(SampleBatchViewSet, user, payload)
+        if 200 <= status < 300:
+            batch_ok = True
+            code = (body or {}).get('batch_code') if isinstance(body, dict) else ''
+            batch_message = f'Batch {code} created.' if code else 'Batch created.'
+        else:
+            errors.append(describe(body))
+
+    if not recollected and not batch_ok:
+        return False, errors[0] if errors else 'Nothing was saved.'
+
+    parts = []
+    if recollected:
+        labels = ', '.join(recollected)
+        parts.append(
+            f'{len(recollected)} sample(s) flagged for recollection ({labels}). '
+            'They now appear on Phlebotomy → Pending recollection.'
+        )
+    if batch_ok:
+        parts.append(batch_message)
+    summary = ' '.join(parts)
+    if errors:
+        summary = f'{summary} Some rows were not saved: {errors[0]}'
+    return True, summary
+
+
 def handle_laboratory_post(request):
     from django.core.exceptions import PermissionDenied as ScreenDenied
 
@@ -158,10 +304,7 @@ def handle_laboratory_post(request):
             'corrective_action': post.get('corrective_action', ''),
         }), 'Sample rejected.')
     if action == 'batch':
-        payload = {'centre': post.get('centre'), 'sample_ids': post.getlist('sample_ids')}
-        if (post.get('department') or '').strip():
-            payload['department'] = post.get('department').strip()
-        return _finish(*call_create(SampleBatchViewSet, user, payload), 'Batch created.')
+        return _batch_generation_save(request)
     if action == 'dispatch':
         status, body = call_action(SampleBatchViewSet, 'dispatch_batch', user, post.get('batch'), {})
         if 200 <= status < 300 and isinstance(body, dict) and body.get('id'):
@@ -1288,20 +1431,19 @@ def _entry_panel_for_sample(sample, *, preferred_template=None):
 
 def _build_entry_context(request, samples, centre_rows):
     """Result-entry workbench: filtered worklist plus multi-select parameter panels."""
-    from django.db.models import Exists, OuterRef, Q
+    from django.db.models import Q
     from django.utils.dateparse import parse_date
     from urllib.parse import urlencode
 
     from integrations.models import Analyzer
-    from laboratory.models import ResultTemplate, SampleProcessing, ServiceGroup
+    from laboratory.models import ResultTemplate, ServiceGroup
     from patients.models import CHANNEL_CHOICES
     from referrals.models import ReferralAttribution
 
     filters = _entry_filters(request)
-    open_processing = SampleProcessing.objects.filter(sample_id=OuterRef('pk'), completed_at__isnull=True)
-    queue = samples.filter(status__in=['PROCESSING', 'RESULT_ENTERED']).annotate(
-        open_processing_exists=Exists(open_processing),
-    ).filter(open_processing_exists=False)
+    # Accept at Department Receiving starts processing and opens Result Entry —
+    # no separate Complete processing gate.
+    queue = samples.filter(status__in=['PROCESSING', 'RESULT_ENTERED'])
     if filters['evid']:
         queue = queue.filter(order__visit__visit_id__icontains=filters['evid'])
     if filters['esid']:
@@ -1689,19 +1831,17 @@ def build_laboratory_context(request):
     recent_qc = QcRun.objects.filter(material__in=qc_materials).select_related('material', 'parameter').order_by('-run_at')[:20]
 
     sample_counts = {status: samples.filter(status=status).count() for status, _label in Sample.STATUS_CHOICES}
-    # Badges must match what each desk can open. Do not count already-accepted /
-    # in-processing samples on Department Receiving — that left a non-zero badge
-    # with an empty tube grid after accept.
-    dispatched_batches = batches.filter(status='DISPATCHED')
-    pending_receive_tubes = samples.filter(
+    # Batch Receiving = cross-centre inbound only. Department Receiving = same-centre only.
+    waiting_membership = dict(
         status='BATCHED',
-        batch_memberships__batch__status='DISPATCHED',
-    ).distinct().count()
-    awaiting_dept_start = sample_counts.get('RECEIVED', 0)
+        batch_memberships__batch__status__in=['DISPATCHED', 'RECEIVED'],
+    )
+    cross_waiting = samples.filter(**waiting_membership).filter(_cross_centre_sample_q()).distinct().count()
+    same_waiting = samples.filter(**waiting_membership).filter(_same_centre_sample_q()).distinct().count()
     stage_counts = {
         'batch': sample_counts.get('COLLECTED', 0),
-        'receive': pending_receive_tubes or dispatched_batches.count(),
-        'process': pending_receive_tubes + awaiting_dept_start,
+        'receive': cross_waiting,
+        'process': same_waiting,
         'entry': samples.filter(status='PROCESSING').count() + sample_counts.get('RESULT_ENTERED', 0),
         'review': results.filter(
             status__in=['DRAFT', 'SUBMITTED'], on_hold=False, review_skipped=False,
@@ -1932,6 +2072,7 @@ def _build_batch_generation_context(request, collected, batches, centre_rows, ba
 
 
 def _build_batch_receiving_context(request, batches):
+    """Inbound desk: only tubes whose processing centre ≠ registration centre."""
     from urllib.parse import urlencode
 
     from django.db.models import Count, Q
@@ -1948,9 +2089,10 @@ def _build_batch_receiving_context(request, batches):
     start = parse_date(date_from)
     end = parse_date(date_to)
 
-    queue = batches.filter(status__in=['DISPATCHED', 'RECEIVED', 'OPEN']).annotate(
-        sample_count=Count('items', distinct=True),
-    )
+    # Only batches that carry at least one cross-centre tube.
+    queue = _batches_with_cross_centre_samples(
+        batches.filter(status__in=['DISPATCHED', 'RECEIVED']),
+    ).annotate(sample_count=Count('items', distinct=True))
     if start:
         queue = queue.filter(Q(dispatched_at__date__gte=start) | Q(created_at__date__gte=start))
     if end:
@@ -1972,20 +2114,29 @@ def _build_batch_receiving_context(request, batches):
             | Q(department__icontains=service_group)
         ).distinct()
 
+    # Batches that still have cross-centre BATCHED tubes waiting.
+    from django.db.models import F
+    actionable = queue.filter(
+        items__sample__status='BATCHED',
+    ).exclude(
+        items__sample__order__visit__centre_id=F('items__sample__centre_id'),
+    ).distinct()
+
     browse = (request.GET.get('browse') or '') == '1'
     selected = None
     if batch_key:
-        selected = queue.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
-        if selected is None:
-            selected = batches.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
+        selected = _find_batch(queue, batch_key, fallback=_batches_with_cross_centre_samples(batches))
     elif not query and not browse:
-        selected = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at').first()
+        selected = (
+            actionable.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at').first()
+            or actionable.order_by('-dispatched_at', '-received_at', '-created_at').first()
+        )
 
     desk_rows = []
     pending_count = 0
     scanned_count = 0
     service_groups = sorted({
-        name for name in batches.filter(status='DISPATCHED').values_list(
+        name for name in queue.filter(status='DISPATCHED').values_list(
             'items__sample__order__test__service_group__name', flat=True,
         ) if name
     })
@@ -2002,6 +2153,8 @@ def _build_batch_receiving_context(request, batches):
         )
         for item in items:
             sample = item.sample
+            if not _is_cross_centre_sample(sample):
+                continue
             order = sample.order
             _decorate_order(order)
             patient = order.visit.patient
@@ -2025,7 +2178,9 @@ def _build_batch_receiving_context(request, batches):
                 'specimen': sample.specimen_type or order.desk_specimen or '',
                 'group': order.desk_group or selected.department,
                 'disposition': disposition,
-                'editable': sample.status == 'BATCHED' and selected.status == 'DISPATCHED',
+                'reg_centre': order.visit.centre.name if order.visit.centre_id else '',
+                'proc_centre': sample.centre.name if sample.centre_id else '',
+                'editable': sample.status == 'BATCHED' and selected.status in ('DISPATCHED', 'RECEIVED'),
                 'collected_at': sample.collected_at,
             })
 
@@ -2039,20 +2194,22 @@ def _build_batch_receiving_context(request, batches):
     if service_group:
         filters['service_group'] = service_group
     filter_qs = urlencode(filters)
-    # Clear resets filters and re-enables auto-open of the next dispatched batch.
     clear_params = {'stage': 'receive', **filters}
     grid_params = {'stage': 'receive', 'view': 'grid', **filters}
     if selected is not None:
         grid_params['batch'] = str(selected.pk)
 
-    pending_batches = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at')
+    pending_batches = actionable.order_by('-dispatched_at', '-received_at', '-created_at')
     return {
         'open_batches': paginate(request, queue.order_by('-created_at'), 'bpage'),
         'pending_batches': paginate(request, pending_batches, 'ppage'),
         'receive_desk': True,
         'selected_batch': selected,
         'desk_rows': desk_rows,
-        'pending_vac_count': pending_count if selected else pending_batches.count(),
+        'pending_vac_count': pending_count if selected else Sample.objects.filter(
+            status='BATCHED',
+            batch_memberships__batch__in=pending_batches,
+        ).filter(_cross_centre_sample_q()).distinct().count(),
         'scanned_vac_count': scanned_count,
         'search_query': query,
         'date_from': date_from,
@@ -2063,7 +2220,7 @@ def _build_batch_receiving_context(request, batches):
         'filter_qs': filter_qs,
         'clear_href': '?' + urlencode(clear_params),
         'grid_href': '?' + urlencode(grid_params),
-        'receive_editable': bool(selected and selected.status == 'DISPATCHED'),
+        'receive_editable': bool(selected and any(row['editable'] for row in desk_rows)),
     }
 
 
@@ -2084,6 +2241,28 @@ def _age_short(patient):
     return text
 
 
+def _find_batch(queryset, batch_key, *, fallback=None):
+    """Resolve a batch by UUID pk or human batch code (e.g. NWS-B0000003)."""
+    from uuid import UUID
+
+    from django.db.models import Q
+
+    key = (batch_key or '').strip()
+    if not key:
+        return None
+    try:
+        UUID(str(key))
+    except (TypeError, ValueError, AttributeError):
+        match = queryset.filter(batch_code__iexact=key).first()
+        if match is None and fallback is not None:
+            match = fallback.filter(batch_code__iexact=key).first()
+        return match
+    match = queryset.filter(Q(pk=key) | Q(batch_code__iexact=key)).first()
+    if match is None and fallback is not None:
+        match = fallback.filter(Q(pk=key) | Q(batch_code__iexact=key)).first()
+    return match
+
+
 def _build_department_receiving_context(request, batches, samples):
     """Department receiving desk: accept, hold, missing, or reject tubes on a dispatched batch."""
     from urllib.parse import urlencode
@@ -2098,6 +2277,7 @@ def _build_department_receiving_context(request, batches, samples):
     date_from = (request.GET.get('from') or '').strip()
     date_to = (request.GET.get('to') or '').strip()
     service_group = (request.GET.get('service_group') or '').strip()
+    centre_key = (request.GET.get('centre') or '').strip()
     batch_key = (request.GET.get('batch') or request.GET.get('batch_code') or '').strip()
     hold_bills = (request.GET.get('hold_bills') or '') in ('1', 'on', 'true')
     browse = (request.GET.get('browse') or '') == '1'
@@ -2107,13 +2287,16 @@ def _build_department_receiving_context(request, batches, samples):
     start = parse_date(date_from)
     end = parse_date(date_to)
 
-    queue = batches.filter(status__in=['DISPATCHED', 'RECEIVED']).annotate(
-        sample_count=Count('items', distinct=True),
-    )
+    # Same-centre desk only — cross-centre inbound work stays on Batch Receiving.
+    queue = _batches_with_same_centre_samples(
+        batches.filter(status__in=['DISPATCHED', 'RECEIVED']),
+    ).annotate(sample_count=Count('items', distinct=True))
     if start:
         queue = queue.filter(Q(dispatched_at__date__gte=start) | Q(created_at__date__gte=start))
     if end:
         queue = queue.filter(Q(dispatched_at__date__lte=end) | Q(created_at__date__lte=end))
+    if centre_key:
+        queue = queue.filter(Q(centre_id=centre_key) | Q(centre__code__iexact=centre_key) | Q(centre__name__iexact=centre_key))
     if service_group:
         queue = queue.filter(
             Q(items__sample__order__test__service_group__name__icontains=service_group)
@@ -2129,21 +2312,21 @@ def _build_department_receiving_context(request, batches, samples):
             | Q(items__sample__order__visit__patient__last_name__icontains=query)
         ).distinct()
 
+    from django.db.models import F
+    # Batches that still have same-centre BATCHED tubes waiting.
+    actionable = queue.filter(
+        items__sample__status='BATCHED',
+        items__sample__order__visit__centre_id=F('items__sample__centre_id'),
+    ).distinct()
+
     selected = None
     if batch_key:
-        selected = queue.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
-        if selected is None:
-            selected = batches.filter(Q(pk=batch_key) | Q(batch_code__iexact=batch_key)).first()
+        selected = _find_batch(queue, batch_key, fallback=_batches_with_same_centre_samples(batches))
     elif not query and not browse:
-        selected = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at').first()
-        if selected is None:
-            # After accept, keep the desk useful: open a recently received batch
-            # that still has tubes to start/complete processing.
-            selected = (
-                queue.filter(status='RECEIVED', items__sample__status__in=['RECEIVED', 'PROCESSING'])
-                .order_by('-received_at', '-created_at')
-                .first()
-            )
+        selected = (
+            actionable.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at').first()
+            or actionable.order_by('-dispatched_at', '-received_at', '-created_at').first()
+        )
 
     desk_rows = []
     pending_count = 0
@@ -2167,21 +2350,35 @@ def _build_department_receiving_context(request, batches, samples):
         ) if order_ids else set()
         for item in items:
             sample = item.sample
+            if _is_cross_centre_sample(sample):
+                continue
             order = sample.order
             _decorate_order(order)
             patient = order.visit.patient
             disposition = item.receive_disposition or 'PENDING'
             bill_held = order.pk in unpaid_orders
-            is_pending = sample.status == 'BATCHED' and disposition in ('PENDING', 'SCANNED', '')
+            # Any tube still BATCHED is pending work — even if disposition was left blank.
+            is_pending = sample.status == 'BATCHED' and disposition not in ('ACCEPTED', 'HOLD', 'MISSING', 'REJECTED')
             is_scanned = bool(item.scanned_at) or disposition in ('SCANNED', 'ACCEPTED')
             if disposition == 'HOLD' or (hold_bills and bill_held and sample.status == 'BATCHED'):
                 hold_count += 1
-            elif is_pending:
+            elif is_pending or (sample.status == 'BATCHED' and disposition in ('PENDING', 'SCANNED', '')):
                 pending_count += 1
             if is_scanned or disposition == 'ACCEPTED':
                 scanned_count += 1
-            open_processing = any(row.completed_at is None for row in sample.processing_records.all())
+            # Processing clock / Batch Received On = Accept time (not batch-level stamp alone).
+            accepted_at = None
+            if disposition == 'ACCEPTED':
+                accepted_activity = sample.activities.filter(action='DEPARTMENT_RECEIVED').order_by('created_at').first()
+                accepted_at = (
+                    accepted_activity.created_at if accepted_activity
+                    else (item.scanned_at or selected.received_at)
+                )
+            else:
+                accepted_at = item.scanned_at or selected.received_at
             receiver = selected.received_by
+            # BATCHED tubes are always tickable (Accept / Missing / Reject / Hold).
+            editable = bool(sample.status == 'BATCHED' and not (hold_bills and bill_held))
             desk_rows.append({
                 'item': item,
                 'sample': sample,
@@ -2197,12 +2394,10 @@ def _build_department_receiving_context(request, batches, samples):
                 'group': order.desk_group or selected.department or '',
                 'disposition': disposition,
                 'bill_held': bill_held,
-                'editable': sample.status == 'BATCHED' and selected.status == 'DISPATCHED' and not (hold_bills and bill_held),
+                'editable': editable,
                 'accept_locked': bool(hold_bills and bill_held and sample.status == 'BATCHED'),
                 'collected_at': sample.collected_at,
-                'open_processing': open_processing,
-                'can_start': sample.status == 'RECEIVED',
-                'can_complete': sample.status == 'PROCESSING' and open_processing,
+                'accepted_at': accepted_at,
                 'received_by': (getattr(receiver, 'staff_id', '') or getattr(receiver, 'username', '') or '') if receiver else '',
                 'received_on': selected.received_at,
                 'location': sample.centre.name if sample.centre_id else selected.centre.name,
@@ -2217,6 +2412,8 @@ def _build_department_receiving_context(request, batches, samples):
         filters['to'] = date_to
     if service_group:
         filters['service_group'] = service_group
+    if centre_key:
+        filters['centre'] = centre_key
     if hold_bills:
         filters['hold_bills'] = '1'
     if selected is not None:
@@ -2226,12 +2423,27 @@ def _build_department_receiving_context(request, batches, samples):
     grid_filters = {k: v for k, v in filters.items()}
     grid_filters['view'] = '' if view == 'grid' else 'grid'
     service_groups = list(ServiceGroup.objects.filter(is_active=True).order_by('name').values_list('name', flat=True))
-    pending_batches = queue.filter(status='DISPATCHED').order_by('-dispatched_at', '-created_at')
-    recent_received = queue.filter(status='RECEIVED').order_by('-received_at', '-created_at')
+    centres = list(
+        batches.filter(status__in=['DISPATCHED', 'RECEIVED'])
+        .order_by('centre__name')
+        .values_list('centre_id', 'centre__name')
+        .distinct()
+    )
+    pending_batches = actionable.order_by('-dispatched_at', '-received_at', '-created_at')
+    recent_received = queue.filter(status='RECEIVED').exclude(
+        pk__in=pending_batches.values_list('pk', flat=True),
+    ).order_by('-received_at', '-created_at')
+    editable_rows = [row for row in desk_rows if row['editable']]
     return {
         'dept_selected_batch': selected,
         'dept_rows': desk_rows,
-        'dept_pending_count': pending_count if selected else pending_batches.count(),
+        'dept_pending_count': (
+            pending_count if selected
+            else Sample.objects.filter(
+                status='BATCHED',
+                batch_memberships__batch__in=pending_batches,
+            ).distinct().count()
+        ),
         'dept_scanned_count': scanned_count,
         'dept_hold_count': hold_count,
         'dept_hold_bills': hold_bills,
@@ -2240,13 +2452,16 @@ def _build_department_receiving_context(request, batches, samples):
         'dept_date_to': date_to,
         'dept_service_group': service_group,
         'dept_service_groups': service_groups,
+        'dept_centre': centre_key or (str(selected.centre_id) if selected else ''),
+        'dept_centres': centres,
         'dept_view': view,
         'dept_clear_href': clear_href,
         'dept_grid_href': '?' + urlencode(grid_filters),
-        'dept_editable': bool(selected and selected.status == 'DISPATCHED'),
+        'dept_editable': bool(editable_rows),
         'dept_pending_batches': paginate(request, pending_batches, 'ppage'),
         'dept_recent_received': paginate(request, recent_received, 'rpage'),
         'dept_filter_qs': urlencode({k: v for k, v in filters.items() if k not in ('stage', 'batch')}),
+        'dept_has_work': bool(editable_rows),
     }
 
 

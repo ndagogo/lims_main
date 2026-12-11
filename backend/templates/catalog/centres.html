@@ -274,7 +274,9 @@
               <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_address" id="rcpt-addr" {% if receipt_format.show_address %}checked{% endif %}><label class="form-check-label" for="rcpt-addr">Address</label></div></div>
               <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_contact" id="rcpt-contact" {% if receipt_format.show_contact %}checked{% endif %}><label class="form-check-label" for="rcpt-contact">Phone &amp; email</label></div></div>
               <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_footer" id="rcpt-footer" {% if receipt_format.show_footer %}checked{% endif %}><label class="form-check-label" for="rcpt-footer">Receipt footer notes</label></div></div>
+              <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_referral_doctor" id="rcpt-doctor" {% if receipt_format.show_referral_doctor %}checked{% endif %}><label class="form-check-label" for="rcpt-doctor">Display referral doctor's name</label></div></div>
             </div>
+            <div class="form-text mt-2">When on, the referring doctor selected at patient registration is printed on payment receipts. Unknown (DEFAULT DOCTOR) is left off.</div>
           </div>
           <div class="col-12">
             <label class="form-label">Header order</label>

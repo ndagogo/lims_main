@@ -176,6 +176,7 @@
             <div><strong>Font</strong> · {{ branding.body_font_size }} px</div>
             <div><strong>Margin</strong> · {{ branding.margin_mm }} mm</div>
             <div><strong>Centre name</strong> · {% if selected.show_centre_name_on_receipt %}shown{% else %}hidden{% endif %}</div>
+            <div><strong>Referral doctor</strong> · {% if branding.show_referral_doctor %}shown{% else %}hidden{% endif %}</div>
             <div><strong>Compact</strong> · {% if branding.compact_mode %}yes{% else %}no{% endif %}</div>
           </div>
           <hr>
@@ -194,6 +195,8 @@
               <div class="muted">Received from</div>
               <div class="title">{{ sample.patient_name }}</div>
               <div>{{ sample.uhid }}</div>
+              <div>{{ sample.phone }}</div>
+              {% if sample.referring_doctor_name %}<div><strong>Referred by</strong> {{ sample.referring_doctor_name }}</div>{% endif %}
               <div class="mt-2 muted">Visit</div>
               <div>{{ sample.visit_id }} · {{ selected.code }}</div>
               <div>Invoice {{ sample.invoice_number }}</div>

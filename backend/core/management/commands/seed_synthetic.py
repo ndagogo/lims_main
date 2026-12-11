@@ -58,13 +58,19 @@ class Command(BaseCommand):
         tariffs = {}
         for name, _factor in tariff_factors:
             tariffs[name], _created = Tariff.objects.get_or_create(name=name)
+        from laboratory.service_group_codes import next_free_service_group_digit
         for code, name, department, department_code, service_group_name, service_group_code, specimen, base in lab_catalog:
-            group, _ = ServiceGroup.objects.get_or_create(
-                name=service_group_name, code=service_group_code, defaults={'is_active': True},
-            )
+            group = ServiceGroup.objects.filter(name__iexact=service_group_name).first()
+            if group is None:
+                digit = service_group_code
+                if ServiceGroup.objects.filter(code=digit).exists():
+                    digit = next_free_service_group_digit(ServiceGroup.objects.values_list('code', flat=True))
+                    if digit is None:
+                        raise CommandError(f'No free service-group digit left for {service_group_name}.')
+                group = ServiceGroup.objects.create(name=service_group_name, code=digit, is_active=True)
             row, _created = Test.objects.get_or_create(code=code, defaults={
                 'name': name, 'department': department, 'department_code': department_code,
-                'service_group': group, 'service_group_code': service_group_code, 'specimen': specimen,
+                'service_group': group, 'service_group_code': group.code, 'specimen': specimen,
             })
             if not _created and row.service_group_id != group.id:
                 row.service_group = group

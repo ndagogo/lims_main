@@ -274,6 +274,13 @@ class CentreReceiptFormat(TimeStampedModel):
     show_address = models.BooleanField(default=True)
     show_contact = models.BooleanField(default=True)
     show_footer = models.BooleanField(default=True)
+    show_referral_doctor = models.BooleanField(
+        default=False,
+        help_text=(
+            'When on, the referring doctor selected at patient registration is printed '
+            'on payment receipts. Off by default. The centre placeholder for an unknown doctor is omitted.'
+        ),
+    )
     logo_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
     org_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')
     name_align = models.CharField(max_length=8, choices=ALIGNS, default='CENTER')

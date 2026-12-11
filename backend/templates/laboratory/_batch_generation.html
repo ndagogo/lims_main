@@ -39,6 +39,9 @@
   .bg-empty { padding: 1.4rem .2rem; color: var(--muted); }
   .bg-filter { width: 100%; min-width: 4.5rem; height: 1.7rem; min-height: 1.7rem; font-size: .72rem; margin-top: .2rem; }
   .bg-hint { color: var(--danger); font-size: .78rem; font-weight: 650; }
+  .bg-recollect-note { color: #9a3412; font-size: .72rem; font-weight: 650; white-space: nowrap; }
+  .bg-grid tr.is-recollect-row { background: #fff7ed; }
+  .bg-prior-recollect { display: inline-block; margin-left: .25rem; font-size: .65rem; font-weight: 700; letter-spacing: .02em; color: #9a3412; background: #ffedd5; border-radius: 4px; padding: .05rem .3rem; }
   @media (max-width: 1100px) {
     .bg-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .bg-span-2, .bg-span-4 { grid-column: span 2; }
@@ -49,7 +52,7 @@
   <div class="bg-top">
     <div>
       <h1 class="bg-title">Batch Generation</h1>
-      <div class="small muted">Select collected samples from one centre. Any department may share a batch.</div>
+      <div class="small muted">Select collected samples to batch, or tick <strong>Recollect</strong> with a Remarks reason to send a tube back to Phlebotomy for a new draw.</div>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
       {% if selected_centre %}<span class="bg-centre">{{ selected_centre.name }}</span>{% endif %}
@@ -73,7 +76,7 @@
       <span class="bg-pill bg-pill-open">{{ open_batches.paginator.count }} Open batch{% if open_batches.paginator.count != 1 %}es{% endif %}</span>
     </div>
     <div class="bg-actions">
-      <span class="bg-hint">Select samples, then Save</span>
+      <span class="bg-hint">Select to batch, or tick Recollect + Remarks, then Save</span>
       {% if desk_rows and batch_centres %}
       <button class="btn btn-sm btn-primary" type="submit" form="bg-create"><i class="bi bi-floppy"></i> Save</button>
       {% endif %}
@@ -163,7 +166,7 @@
                 <th>Test Code</th>
                 <th>Processing Lab</th>
                 <th>Remarks</th>
-                <th>Recoll</th>
+                <th title="Tick to send this tube back for phlebotomy recollection">Recollect</th>
                 <th>Specimen Name</th>
               </tr>
               <tr class="bg-filters">
@@ -193,6 +196,7 @@
                 </td>
                 <td>
                   <span class="bg-sample">{{ row.sample.sample_id }}</span>
+                  {% if row.is_recollection %}<span class="bg-prior-recollect" title="This tube is already a replacement draw">RECOLLECTED</span>{% endif %}
                   <a class="open-link ms-1" href="{% url 'sample-label' row.sample.pk %}" target="_blank" rel="noopener">label</a>
                 </td>
                 <td class="small font-monospace">{{ row.visit_id }}</td>
@@ -209,10 +213,19 @@
                 <td class="small font-monospace">{{ row.order.test.code }}</td>
                 <td class="small">{{ row.centre.name }}</td>
                 <td>
-                  <input class="form-control form-control-sm" name="remarks-{{ row.sample.sample_id }}" maxlength="255" placeholder="—" aria-label="Remarks {{ row.sample.sample_id }}">
+                  <input class="form-control form-control-sm bg-remarks" name="remarks-{{ row.sample.sample_id }}" maxlength="255" placeholder="Required if Recollect" aria-label="Remarks {{ row.sample.sample_id }}">
                 </td>
                 <td class="text-center">
-                  <input class="form-check-input" type="checkbox" {% if row.is_recollection %}checked{% endif %} disabled aria-label="Recollection {{ row.sample.sample_id }}">
+                  <input
+                    class="form-check-input bg-recollect"
+                    type="checkbox"
+                    name="recollect_ids"
+                    value="{{ row.sample.sample_id }}"
+                    data-sample="{{ row.sample.sample_id }}"
+                    aria-label="Request recollection for {{ row.sample.sample_id }}"
+                    title="Mark unsuitable — send to Phlebotomy for a new draw"
+                  >
+                  <div class="bg-recollect-note d-none" data-recollect-hint>Needs redraw</div>
                 </td>
                 <td class="small">{{ row.specimen|default:'—' }}</td>
               </tr>
@@ -285,12 +298,30 @@
 (function () {
   var desk = document.querySelector('[data-batch-generation]');
   if (!desk) return;
+  var form = document.getElementById('bg-create');
   var all = document.getElementById('bg-all');
   var picks = Array.prototype.slice.call(desk.querySelectorAll('.bg-pick'));
+  var recollects = Array.prototype.slice.call(desk.querySelectorAll('.bg-recollect'));
   var pill = desk.querySelector('[data-selected-pill]');
   var centre = document.getElementById('bg-centre');
   var createCentre = document.getElementById('bg-create-centre');
   var filters = document.getElementById('bg-filters');
+
+  function syncRecollectRow(box) {
+    var row = box.closest('tr');
+    if (!row) return;
+    var hint = row.querySelector('[data-recollect-hint]');
+    var pick = row.querySelector('.bg-pick');
+    var remarks = row.querySelector('.bg-remarks');
+    row.classList.toggle('is-recollect-row', box.checked);
+    if (hint) hint.classList.toggle('d-none', !box.checked);
+    if (box.checked && pick) pick.checked = false;
+    if (remarks) {
+      remarks.required = box.checked;
+      remarks.placeholder = box.checked ? 'Reason for recollection (required)' : 'Required if Recollect';
+      if (box.checked) remarks.focus();
+    }
+  }
 
   function refreshCount() {
     var n = picks.filter(function (el) { return el.checked && el.closest('tr').style.display !== 'none'; }).length;
@@ -305,13 +336,65 @@
   if (all) {
     all.addEventListener('change', function () {
       picks.forEach(function (el) {
-        if (el.closest('tr').style.display !== 'none') el.checked = all.checked;
+        if (el.closest('tr').style.display !== 'none') {
+          el.checked = all.checked;
+          if (all.checked) {
+            var rec = el.closest('tr').querySelector('.bg-recollect');
+            if (rec) {
+              rec.checked = false;
+              syncRecollectRow(rec);
+            }
+          }
+        }
       });
       refreshCount();
     });
   }
-  picks.forEach(function (el) { el.addEventListener('change', refreshCount); });
+  picks.forEach(function (el) {
+    el.addEventListener('change', function () {
+      if (el.checked) {
+        var rec = el.closest('tr').querySelector('.bg-recollect');
+        if (rec) {
+          rec.checked = false;
+          syncRecollectRow(rec);
+        }
+      }
+      refreshCount();
+    });
+  });
+  recollects.forEach(function (el) {
+    el.addEventListener('change', function () {
+      syncRecollectRow(el);
+      refreshCount();
+    });
+    syncRecollectRow(el);
+  });
   refreshCount();
+
+  if (form) {
+    form.addEventListener('submit', function (event) {
+      var missing = [];
+      recollects.forEach(function (el) {
+        if (!el.checked) return;
+        var row = el.closest('tr');
+        var remarks = row ? row.querySelector('.bg-remarks') : null;
+        if (!remarks || !remarks.value.trim()) {
+          missing.push(el.value);
+        }
+      });
+      if (missing.length) {
+        event.preventDefault();
+        window.alert('Enter a Remarks reason for every sample marked Recollect:\n' + missing.join(', '));
+        return;
+      }
+      var anyPick = picks.some(function (el) { return el.checked; });
+      var anyRec = recollects.some(function (el) { return el.checked; });
+      if (!anyPick && !anyRec) {
+        event.preventDefault();
+        window.alert('Select samples to batch, or tick Recollect on tubes that need a new draw.');
+      }
+    });
+  }
 
   if (centre && createCentre) {
     centre.addEventListener('change', function () {

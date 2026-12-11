@@ -20,7 +20,7 @@
   .dr-search .form-control { flex: 1 1 auto; min-width: 0; }
   .dr-tests { margin-top: .85rem; }
   .dr-tests h2 { font-size: .92rem; margin: 0 0 .35rem; }
-  .dr-grid { font-size: .78rem; min-width: 1680px; }
+  .dr-grid { font-size: .78rem; min-width: 1580px; }
   .dr-grid th { white-space: nowrap; font-size: .7rem; background: #fafaf9; position: sticky; top: 0; z-index: 1; }
   .dr-grid td { vertical-align: middle; }
   .dr-sample { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; }
@@ -48,13 +48,16 @@
     <div class="d-flex flex-wrap align-items-center gap-3">
       <div>
         <h1 class="dr-title">Department Receiving</h1>
-        <p class="small text-muted mb-0">1) Tick Accept on dispatched tubes and Save. 2) Accepted rows show <strong>Accepted</strong> plus <strong>Start processing</strong> so Result Entry can open.</p>
+        <p class="small text-muted mb-0">Same-centre batches only. Tick <strong>Accept</strong> (→ Result Entry), <strong>Missing</strong> / <strong>Reject</strong> (→ re-batch), or <strong>Hold</strong> (stays here), then Save. Cross-centre inbound tubes use Batch Receiving.</p>
       </div>
       <div class="dr-counts">
         <span class="dr-count"><span class="dr-badge dr-badge-hold" data-hold-count>{{ dept_hold_count }}</span> Hold Count</span>
         <span class="dr-count"><span class="dr-badge dr-badge-pending" data-pending-count>{{ dept_pending_count }}</span> Pending Vacutainer Count</span>
         <span class="dr-count"><span class="dr-badge dr-badge-scanned" data-scanned-count>{{ dept_scanned_count }}</span> Scanned Vacutainer Count</span>
       </div>
+      {% if dept_selected_batch and not dept_editable %}
+      <span class="badge text-bg-light border">Review only — all tubes on this batch are already dispositioned. Open a waiting batch below.</span>
+      {% endif %}
       <form method="get" class="d-inline">
         <input type="hidden" name="stage" value="process">
         {% if dept_selected_batch %}<input type="hidden" name="batch" value="{{ dept_selected_batch.pk }}">{% endif %}
@@ -62,6 +65,7 @@
         {% if dept_date_from %}<input type="hidden" name="from" value="{{ dept_date_from }}">{% endif %}
         {% if dept_date_to %}<input type="hidden" name="to" value="{{ dept_date_to }}">{% endif %}
         {% if dept_service_group %}<input type="hidden" name="service_group" value="{{ dept_service_group }}">{% endif %}
+        {% if dept_centre %}<input type="hidden" name="centre" value="{{ dept_centre }}">{% endif %}
         {% if dept_view %}<input type="hidden" name="view" value="{{ dept_view }}">{% endif %}
         <label class="form-check m-0 small">
           <input class="form-check-input" type="checkbox" name="hold_bills" value="1" {% if dept_hold_bills %}checked{% endif %} onchange="this.form.submit()">
@@ -70,11 +74,9 @@
       </form>
     </div>
     <div class="dr-actions">
-      {% if dept_editable %}
-      <button class="btn btn-sm btn-primary" type="submit" form="dr-receive">Save</button>
-      {% endif %}
-      <a class="btn btn-sm btn-outline-secondary" href="{{ dept_clear_href }}">Clear</a>
-      <a class="btn btn-sm btn-outline-secondary" href="{{ dept_grid_href }}">Gridview</a>
+      <button class="btn btn-sm btn-primary" type="submit" form="dr-receive" title="Save dispositions" {% if not dept_editable %}disabled{% endif %}><i class="bi bi-floppy"></i> Save</button>
+      <a class="btn btn-sm btn-outline-secondary" href="{{ dept_clear_href }}" title="Clear filters"><i class="bi bi-arrow-counterclockwise"></i> Clear</a>
+      <a class="btn btn-sm btn-outline-secondary" href="{{ dept_grid_href }}" title="Toggle grid"><i class="bi bi-grid"></i> Gridview</a>
     </div>
   </div>
 
@@ -112,7 +114,12 @@
       </div>
       <div class="dr-field">
         <label for="dr-centre">Collection center</label>
-        <input id="dr-centre" class="form-control dr-readonly" value="{% if dept_selected_batch %}{{ dept_selected_batch.centre.name }}{% endif %}" readonly>
+        <select id="dr-centre" class="form-select" name="centre" onchange="this.form.submit()" aria-label="Collection center">
+          <option value="">All centres</option>
+          {% for cid, cname in dept_centres %}
+          <option value="{{ cid }}" {% if dept_centre == cid|stringformat:"s" %}selected{% endif %}>{{ cname }}</option>
+          {% endfor %}
+        </select>
       </div>
       <div class="dr-field">
         <label for="dr-temp">Rec.Temp(C)</label>
@@ -146,17 +153,16 @@
         <table class="table table-sm table-hover dr-grid mb-0">
           <thead>
             <tr>
-              <th>Accept</th>
-              <th>Missing</th>
-              <th>Reject</th>
-              <th>Hold</th>
+              <th><label class="d-flex align-items-center gap-1 mb-0"><input id="dr-accept-all" class="form-check-input" type="checkbox" {% if not dept_editable %}disabled{% endif %} aria-label="Accept all"> Accept</label></th>
+              <th><span class="d-inline-block">Missing</span></th>
+              <th><span class="d-inline-block">Reject</span></th>
+              <th><span class="d-inline-block">Hold</span></th>
               <th>Remarks</th>
               <th>Sample ID</th>
               <th>VID#</th>
               <th>Collected Date</th>
               <th>Customer Name</th>
-              <th>Age</th>
-              <th>Gender</th>
+              <th>Age / Gender</th>
               <th>Test Name</th>
               <th>Service Group</th>
               <th>Batch Code</th>
@@ -164,10 +170,9 @@
               <th>UHID#</th>
               <th>Test Cd</th>
               <th>Batch Received By</th>
-              <th>Batch Received On</th>
+              <th title="Batch receive time; processing clock starts at Accept">Batch Received On</th>
               <th>Loc Name</th>
               <th>Specimen Name</th>
-              <th title="After Accept, start processing so Result Entry can open">Processing</th>
             </tr>
             <tr>
               <th></th><th></th><th></th><th></th>
@@ -176,56 +181,62 @@
               <th><input class="form-control dr-filter" data-col="6" placeholder="Search" aria-label="Filter visit"></th>
               <th><input class="form-control dr-filter" data-col="7" placeholder="Search" aria-label="Filter collected"></th>
               <th><input class="form-control dr-filter" data-col="8" placeholder="Search" aria-label="Filter customer"></th>
-              <th><input class="form-control dr-filter" data-col="9" placeholder="Search" aria-label="Filter age"></th>
-              <th><input class="form-control dr-filter" data-col="10" placeholder="Search" aria-label="Filter gender"></th>
-              <th><input class="form-control dr-filter" data-col="11" placeholder="Search" aria-label="Filter test"></th>
-              <th><input class="form-control dr-filter" data-col="12" placeholder="Search" aria-label="Filter group"></th>
-              <th><input class="form-control dr-filter" data-col="13" placeholder="Search" aria-label="Filter batch"></th>
-              <th><input class="form-control dr-filter" data-col="14" placeholder="Search" aria-label="Filter vacutainer"></th>
-              <th><input class="form-control dr-filter" data-col="15" placeholder="Search" aria-label="Filter UHID"></th>
-              <th><input class="form-control dr-filter" data-col="16" placeholder="Search" aria-label="Filter test code"></th>
-              <th></th><th></th><th></th><th></th><th></th>
+              <th><input class="form-control dr-filter" data-col="9" placeholder="Search" aria-label="Filter age / gender"></th>
+              <th><input class="form-control dr-filter" data-col="10" placeholder="Search" aria-label="Filter test"></th>
+              <th><input class="form-control dr-filter" data-col="11" placeholder="Search" aria-label="Filter group"></th>
+              <th><input class="form-control dr-filter" data-col="12" placeholder="Search" aria-label="Filter batch"></th>
+              <th><input class="form-control dr-filter" data-col="13" placeholder="Search" aria-label="Filter vacutainer"></th>
+              <th><input class="form-control dr-filter" data-col="14" placeholder="Search" aria-label="Filter UHID"></th>
+              <th><input class="form-control dr-filter" data-col="15" placeholder="Search" aria-label="Filter test code"></th>
+              <th></th><th></th><th></th><th></th>
             </tr>
           </thead>
           <tbody>
             {% for row in dept_rows %}
             <tr class="{% if row.disposition == 'ACCEPTED' or row.disposition == 'SCANNED' %}dr-row-scanned{% elif row.disposition == 'MISSING' %}dr-row-missing{% elif row.disposition == 'REJECTED' %}dr-row-reject{% elif row.disposition == 'HOLD' or row.accept_locked %}dr-row-hold{% endif %}"
-                data-sample-id="{{ row.sample.sample_id }}" data-row>
+                data-sample-id="{{ row.sample.sample_id }}" data-row data-editable="{% if row.editable %}1{% else %}0{% endif %}">
+              <td>
+                {% if row.accept_locked and not row.editable %}
+                <span class="dr-bill" title="Unpaid bill — hold until settled">Bill</span>
+                {% elif row.editable %}
+                <input class="form-check-input dr-accept" type="checkbox" name="accept" value="{{ row.sample.sample_id }}" form="dr-receive" aria-label="Accept {{ row.sample.sample_id }}">
+                {% else %}
+                <input class="form-check-input dr-accept" type="checkbox" {% if row.disposition == 'ACCEPTED' or row.disposition == 'SCANNED' %}checked{% endif %} disabled aria-label="Accept {{ row.sample.sample_id }}">
+                {% endif %}
+              </td>
               <td>
                 {% if row.editable %}
-                <input class="form-check-input dr-accept" type="checkbox" name="accept" value="{{ row.sample.sample_id }}" form="dr-receive" {% if row.disposition == 'ACCEPTED' or row.disposition == 'SCANNED' %}checked{% endif %} aria-label="Accept {{ row.sample.sample_id }}">
-                {% elif row.accept_locked %}
-                <span class="dr-bill">Bill</span>
-                {% else %}
-                <span class="small text-success fw-semibold">{% if row.disposition == 'ACCEPTED' %}Accepted{% else %}—{% endif %}</span>
-                {% endif %}
-              </td>
-              <td>
-                {% if row.editable or row.accept_locked %}
                 <input class="form-check-input dr-missing" type="checkbox" name="missing" value="{{ row.sample.sample_id }}" form="dr-receive" {% if row.disposition == 'MISSING' %}checked{% endif %} aria-label="Missing {{ row.sample.sample_id }}">
+                {% else %}
+                <input class="form-check-input dr-missing" type="checkbox" {% if row.disposition == 'MISSING' %}checked{% endif %} disabled aria-label="Missing {{ row.sample.sample_id }}">
                 {% endif %}
               </td>
               <td>
-                {% if row.editable or row.accept_locked %}
+                {% if row.editable %}
                 <input class="form-check-input dr-reject" type="checkbox" name="reject" value="{{ row.sample.sample_id }}" form="dr-receive" {% if row.disposition == 'REJECTED' %}checked{% endif %} aria-label="Reject {{ row.sample.sample_id }}">
+                {% else %}
+                <input class="form-check-input dr-reject" type="checkbox" {% if row.disposition == 'REJECTED' %}checked{% endif %} disabled aria-label="Reject {{ row.sample.sample_id }}">
                 {% endif %}
               </td>
               <td>
-                {% if row.editable or row.accept_locked %}
-                <input class="form-check-input dr-hold" type="checkbox" name="hold" value="{{ row.sample.sample_id }}" form="dr-receive" {% if row.disposition == 'HOLD' or row.accept_locked %}checked{% endif %} aria-label="Hold {{ row.sample.sample_id }}">
-                {% elif row.disposition == 'HOLD' %}<span class="small text-warning fw-semibold">Held</span>{% endif %}
+                {% if row.editable %}
+                <input class="form-check-input dr-hold" type="checkbox" name="hold" value="{{ row.sample.sample_id }}" form="dr-receive" {% if row.disposition == 'HOLD' %}checked{% endif %} aria-label="Hold {{ row.sample.sample_id }}">
+                {% else %}
+                <input class="form-check-input dr-hold" type="checkbox" {% if row.disposition == 'HOLD' %}checked{% endif %} disabled aria-label="Hold {{ row.sample.sample_id }}">
+                {% endif %}
               </td>
               <td>
-                {% if row.editable or row.accept_locked %}
+                {% if row.editable %}
                 <input class="form-control form-control-sm" name="remarks-{{ row.sample.sample_id }}" form="dr-receive" value="{{ row.item.remarks }}" maxlength="255" aria-label="Remarks {{ row.sample.sample_id }}">
-                {% else %}{{ row.item.remarks|default:"—" }}{% endif %}
+                {% else %}
+                <input class="form-control form-control-sm" value="{{ row.item.remarks }}" maxlength="255" readonly aria-label="Remarks {{ row.sample.sample_id }}">
+                {% endif %}
               </td>
               <td><span class="dr-sample">{{ row.sample.sample_id }}</span></td>
               <td class="font-monospace">{{ row.visit_id }}</td>
               <td>{% if row.collected_at %}{{ row.collected_at|date:"d-M-Y H:i" }}{% else %}—{% endif %}</td>
               <td class="fw-semibold">{{ row.patient_name }}</td>
-              <td>{{ row.age|default:"—" }}</td>
-              <td>{{ row.sex|default:"—" }}</td>
+              <td>{% if row.age or row.sex %}{{ row.age|default:"—" }} / {{ row.sex|default:"—" }}{% else %}—{% endif %}</td>
               <td>{{ row.order.test.name }}</td>
               <td>{{ row.group|default:"—" }}</td>
               <td class="font-monospace">{% if dept_selected_batch %}{{ dept_selected_batch.batch_code }}{% endif %}</td>
@@ -233,21 +244,12 @@
               <td class="font-monospace">{{ row.uhid|default:"—" }}</td>
               <td class="font-monospace">{{ row.order.test.code }}</td>
               <td>{{ row.received_by|default:"—" }}</td>
-              <td>{% if row.received_on %}{{ row.received_on|date:"d-M-Y H:i" }}{% else %}—{% endif %}</td>
+              <td>{% if row.accepted_at %}{{ row.accepted_at|date:"d-M-Y H:i" }}{% elif row.received_on %}{{ row.received_on|date:"d-M-Y H:i" }}{% else %}—{% endif %}</td>
               <td>{{ row.location }}</td>
               <td>{{ row.specimen|default:"—" }}</td>
-              <td>
-                {% if row.can_start %}
-                <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="start_processing"><input type="hidden" name="stage" value="process"><input type="hidden" name="sample" value="{{ row.sample.pk }}">{% if dept_selected_batch %}<input type="hidden" name="batch" value="{{ dept_selected_batch.pk }}">{% endif %}<button class="btn btn-sm btn-outline-primary" type="submit" title="Moves the sample from Received to Processing">Start processing</button></form>
-                {% elif row.can_complete %}
-                <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="complete_processing"><input type="hidden" name="stage" value="process"><input type="hidden" name="sample" value="{{ row.sample.pk }}">{% if dept_selected_batch %}<input type="hidden" name="batch" value="{{ dept_selected_batch.pk }}">{% endif %}<button class="btn btn-sm btn-outline-success" type="submit">Complete processing</button></form>
-                {% elif row.sample.status == 'PROCESSING' %}
-                <span class="small text-success">Ready for result entry</span>
-                {% else %}—{% endif %}
-              </td>
             </tr>
             {% empty %}
-            <tr><td colspan="22" class="text-muted py-4">
+            <tr><td colspan="20" class="text-muted py-4">
               {% if dept_selected_batch %}
               No tubes are listed on this batch.
               {% else %}
@@ -261,7 +263,7 @@
     </div>
 
     <div class="mt-3">
-      <h2 class="h6">Dispatched batches waiting</h2>
+      <h2 class="h6">Batches waiting for Accept / Missing / Reject / Hold</h2>
       <div class="table-responsive">
         <table class="table table-sm mb-0">
           <thead><tr><th>Batch No</th><th>Collection center</th><th>Service group</th><th>Samples</th><th>Dispatched</th><th></th></tr></thead>
@@ -276,7 +278,7 @@
               <td class="text-end"><a class="btn btn-sm btn-outline-dark" href="?stage=process&amp;batch={{ batch.pk }}{% if dept_filter_qs %}&amp;{{ dept_filter_qs }}{% endif %}">Open</a></td>
             </tr>
             {% empty %}
-            <tr><td colspan="6" class="text-muted">No dispatched batches are waiting. If the nav badge showed work, open a recently received batch below to start/complete processing.</td></tr>
+            <tr><td colspan="6" class="text-muted">No dispatched batches are waiting. Open a recently received batch below to review accepted tubes.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -316,6 +318,7 @@
   if (!root) return;
   var scan = document.getElementById('dr-scan');
   var form = document.getElementById('dr-receive');
+  var acceptAll = document.getElementById('dr-accept-all');
 
   function count(selector) {
     return root.querySelectorAll(selector + ':checked').length;
@@ -365,6 +368,22 @@
       });
     });
   });
+
+  if (acceptAll) {
+    acceptAll.addEventListener('change', function () {
+      root.querySelectorAll('tr[data-row]').forEach(function (row) {
+        if (row.style.display === 'none') return;
+        var box = row.querySelector('.dr-accept');
+        if (!box || box.disabled) return;
+        box.checked = acceptAll.checked;
+        if (acceptAll.checked) exclusive(row, 'accept');
+        else {
+          row.classList.remove('dr-row-scanned', 'dr-row-missing', 'dr-row-reject', 'dr-row-hold');
+        }
+      });
+      refreshCounts();
+    });
+  }
 
   if (scan) {
     scan.addEventListener('keydown', function (event) {

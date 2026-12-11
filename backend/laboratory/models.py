@@ -8,23 +8,33 @@ from core.models import TimeStampedModel, Centre, SequenceCounter
 from patients.models import Visit
 
 class ServiceGroup(TimeStampedModel):
-    """Named lab service group; single-digit code is embedded in sample IDs."""
+    """Named lab service group; its single-digit code is embedded in sample IDs and must be unique."""
     name = models.CharField(max_length=80)
-    code = models.CharField(max_length=1, help_text='Single digit used in sample IDs')
+    code = models.CharField(max_length=1, help_text='Single digit used in sample IDs. Must be unique.')
     is_active = models.BooleanField(default=True)
 
     class Meta:
         ordering = ['name', 'code']
         constraints = [
             models.UniqueConstraint(fields=['name', 'code'], name='uniq_service_group_name_code'),
+            models.UniqueConstraint(fields=['code'], name='uniq_service_group_code'),
         ]
 
     def __str__(self):
         return f'{self.code} — {self.name}'
 
     def clean(self):
-        if self.code and not self.code.isdigit():
+        code = (self.code or '').strip()
+        if not code or len(code) != 1 or not code.isdigit():
             raise ValidationError({'code': 'Service group code must be a single digit.'})
+        taken = ServiceGroup.objects.filter(code=code)
+        if self.pk:
+            taken = taken.exclude(pk=self.pk)
+        owner = taken.first()
+        if owner is not None:
+            raise ValidationError({
+                'code': f'Digit {code} is already used by {owner.name}. Each service group code must be unique.',
+            })
         qs = ServiceGroup.objects.filter(name__iexact=self.name)
         if self.pk:
             qs = qs.exclude(pk=self.pk)

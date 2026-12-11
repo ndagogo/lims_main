@@ -35,9 +35,19 @@
   .sc-grid { font-size: .8rem; min-width: 1180px; }
   .sc-grid th { white-space: nowrap; font-size: .72rem; letter-spacing: .01em; color: #44403c; background: #fafaf9; position: sticky; top: 0; }
   .sc-grid td { vertical-align: middle; }
+  .sc-grid th:first-child, .sc-grid td:first-child {
+    position: sticky; left: 0; z-index: 2; background: #fff; box-shadow: 1px 0 0 var(--line);
+  }
+  .sc-grid th:first-child { z-index: 3; background: #fafaf9; }
+  .sc-desk-focus { outline: 2px solid #86efac; outline-offset: 2px; border-radius: 16px; animation: sc-pulse 1.2s ease 1; }
+  @keyframes sc-pulse {
+    from { box-shadow: 0 0 0 0 rgba(34, 197, 94, .35); }
+    to { box-shadow: 0 0 0 12px rgba(34, 197, 94, 0); }
+  }
   .sc-clip { max-width: 11rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sc-queue { margin-top: .9rem; }
   .sc-empty { padding: 1.4rem .2rem; color: var(--muted); }
+  .sc-open-hint { font-size: .78rem; color: var(--muted); }
   @media (max-width: 1100px) {
     .sc-identity { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .sc-span-2, .sc-span-3 { grid-column: span 2; }
@@ -86,7 +96,11 @@
       <button class="btn btn-sm btn-outline-dark" type="submit">Go</button>
     </form>
     <div class="sc-actions">
-      <span class="sc-mandatory">Select a test before saving</span>
+      {% if queue == 'recollect' %}
+      <span class="sc-mandatory" id="sc-hint">Select sample(s), then Save to create the new draw</span>
+      {% else %}
+      <span class="sc-mandatory" id="sc-hint">Select a test before saving</span>
+      {% endif %}
       {% if identity and not desk_view %}
       <button class="btn btn-sm btn-primary" type="submit" form="sc-collect"><i class="bi bi-check2"></i> Save</button>
       {% endif %}
@@ -95,7 +109,7 @@
     </div>
   </div>
 
-  <div class="sc-body">
+  <div class="sc-body" id="sc-desk">
     {% if desk_view == 'history' %}
       <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
         <div>
@@ -253,11 +267,14 @@
 
         <div class="sc-tests">
           <h2>Test details</h2>
+          {% if queue == 'recollect' %}
+          <p class="sc-open-hint mb-2">Samples below were flagged for recollection. They are pre-selected — confirm the reason, then Save to issue a new sample ID and barcode.</p>
+          {% endif %}
           <div class="table-responsive">
             <table class="table table-sm table-hover sc-grid mb-0">
               <thead>
                 <tr>
-                  <th><label class="d-flex align-items-center gap-1 mb-0"><input id="sc-all" type="checkbox" aria-label="All"> All</label></th>
+                  <th><label class="d-flex align-items-center gap-1 mb-0"><input id="sc-all" type="checkbox" aria-label="All" {% if queue == 'recollect' and desk_rows %}checked{% endif %}> All</label></th>
                   <th>Test name</th>
                   <th>Service group name</th>
                   <th>STAT</th>
@@ -278,7 +295,7 @@
                 <tr>
                   <td>
                     {% if row.kind == 'sample' %}
-                    <input class="sc-row" type="checkbox" name="sample" value="{{ row.sample.pk }}" aria-label="Select {{ row.order.test.name }}">
+                    <input class="sc-row" type="checkbox" name="sample" value="{{ row.sample.pk }}" aria-label="Select {{ row.order.test.name }}" {% if queue == 'recollect' %}checked{% endif %}>
                     {% else %}
                     <input class="sc-row" type="checkbox" name="order" value="{{ row.order.pk }}" aria-label="Select {{ row.order.test.name }}">
                     {% endif %}
@@ -349,7 +366,12 @@
               <td>{% include "includes/stat_badge.html" with stat=sample.order.stat %}</td>
               <td class="small">{{ sample.rejection_reason|default:"—" }}</td>
               <td class="small">{{ sample.centre.name }} <span class="muted">(processing)</span></td>
-              <td class="text-end"><a class="btn btn-sm btn-outline-dark" href="?queue=recollect&amp;visit={{ sample.order.visit.pk }}{% if filter_qs %}&amp;{{ filter_qs }}{% endif %}">Open</a></td>
+              <td class="text-end">
+                <a
+                  class="btn btn-sm btn-primary"
+                  href="{% url 'phlebotomy-workspace' %}?queue=recollect&amp;visit={{ sample.order.visit.pk }}{% if filter_qs %}&amp;{{ filter_qs }}{% endif %}#sc-desk"
+                >Open</a>
+              </td>
             </tr>
             {% empty %}
             <tr><td colspan="7" class="muted">No samples are waiting for recollection.</td></tr>
@@ -394,7 +416,12 @@
               <td class="small">{{ order.desk_specimen|default:"—" }}</td>
               <td class="small">{{ order.desk_vacutainer|default:"—" }}</td>
               <td class="small">{{ order.visit.centre.name }} <span class="muted">(registration)</span></td>
-              <td class="text-end"><a class="btn btn-sm btn-outline-dark" href="?queue=pending&amp;visit={{ order.visit.pk }}{% if filter_qs %}&amp;{{ filter_qs }}{% endif %}">Open</a></td>
+              <td class="text-end">
+                <a
+                  class="btn btn-sm btn-primary"
+                  href="{% url 'phlebotomy-workspace' %}?queue=pending&amp;visit={{ order.visit.pk }}{% if filter_qs %}&amp;{{ filter_qs }}{% endif %}#sc-desk"
+                >Open</a>
+              </td>
             </tr>
             {% empty %}
             <tr><td colspan="8" class="muted">No paid orders are waiting for collection.</td></tr>
@@ -422,6 +449,16 @@
         sel.value = processing.value;
       });
     });
+  }
+
+  // Open should land on the patient desk and make the next action obvious.
+  var desk = document.getElementById('sc-desk');
+  var params = new URLSearchParams(window.location.search);
+  if (desk && params.get('visit')) {
+    desk.classList.add('sc-desk-focus');
+    if (window.location.hash === '#sc-desk' || params.get('queue') === 'recollect') {
+      desk.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 })();
 </script>

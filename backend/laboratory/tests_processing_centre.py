@@ -1,4 +1,8 @@
-"""Processing centre chosen at collection routes the sample for batch receiving."""
+"""Processing centre chosen at collection routes the sample for lab work.
+
+When processing centre ≠ registration centre, the tube appears on Batch Receiving
+at the processing centre. Same-centre tubes skip Batch Receiving.
+"""
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model

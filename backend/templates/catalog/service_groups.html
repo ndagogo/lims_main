@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Service groups | Catalog | {{ org_short_name }}{% endblock %}
 {% block content %}
-{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Service groups" subtitle="Each name must be unique. Tests must pick a service group — duplicates are blocked." %}
+{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Service groups" subtitle="Each name and each digit must be unique. The digit is printed in sample IDs, so two groups cannot share a code." %}
 <div class="row g-4">
   <div class="col-xl-7">
     <div class="card p-4 catalog-enter">
@@ -34,7 +34,8 @@
         <input type="hidden" name="action" value="create">
         <input type="hidden" name="is_active_submitted" value="1">
         <div class="col-md-8"><label class="form-label">Name</label><input class="form-control" name="name" required></div>
-        <div class="col-md-4"><label class="form-label">Digit</label><input class="form-control" name="code" maxlength="1" required></div>
+        <div class="col-md-4"><label class="form-label">Digit</label><input class="form-control" name="code" maxlength="1" inputmode="numeric" required></div>
+        <div class="col-12"><div class="form-text">One digit from 1–9 or 0. It cannot match another service group.</div></div>
         <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="group-active" checked><label class="form-check-label" for="group-active">Active</label></div></div>
         <div class="col-12"><button class="btn btn-primary" type="submit">Create group</button></div>
       </form>
@@ -54,7 +55,8 @@
           <input type="hidden" name="action" value="update">
           <input type="hidden" name="group" value="{{ selected.pk }}">
           <div class="col-md-8"><label class="form-label">Name</label><input class="form-control" name="name" value="{{ selected.name }}" required></div>
-          <div class="col-md-4"><label class="form-label">Digit</label><input class="form-control" name="code" value="{{ selected.code }}" maxlength="1" required></div>
+          <div class="col-md-4"><label class="form-label">Digit</label><input class="form-control" name="code" value="{{ selected.code }}" maxlength="1" inputmode="numeric" required></div>
+          <div class="col-12"><div class="form-text">Changing this digit updates the code stored on every test in the group.</div></div>
           <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="edit-group-active" {% if selected.is_active %}checked{% endif %}><label class="form-check-label" for="edit-group-active">Active</label></div></div>
           <div class="col-12"><button class="btn btn-primary btn-sm" type="submit">Save group</button></div>
         </form>

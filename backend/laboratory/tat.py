@@ -466,6 +466,9 @@ def stage_durations(sample, timeline: list[dict] | None = None) -> list[dict[str
     # Ensure current status contributes an anchor.
     if sample.status == 'PROCESSING' and 'processing' not in first_at:
         first_at['processing'] = sample.updated_at
+    # Processing clock starts at department Accept (not a later Start processing click).
+    if first_at.get('receive'):
+        first_at['processing'] = first_at['receive']
     points = [(key, label, first_at[key]) for key, label in STAGE_ORDER if key in first_at]
     points.sort(key=lambda row: row[2])
     now = timezone.now()

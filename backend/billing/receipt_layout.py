@@ -107,8 +107,28 @@ def receipt_branding_context(centre, *, fmt=None, org_legal_name=''):
         'body_font_size': fmt.body_font_size,
         'margin_mm': fmt.margin_mm,
         'compact_mode': fmt.compact_mode,
+        'show_referral_doctor': bool(fmt.show_referral_doctor),
         'sheet_max_width': f'{fmt.paper_width_mm()}mm' if fmt.is_thermal() else '760px',
     }
+
+
+def receipt_referring_doctor_name(visit, *, fmt=None) -> str:
+    """Referring doctor chosen at registration, when this centre prints that name."""
+    from django.core.exceptions import ObjectDoesNotExist
+
+    fmt = fmt or get_receipt_format(visit.centre)
+    if not fmt.show_referral_doctor:
+        return ''
+    try:
+        doctor = visit.referral_attribution.doctor
+    except ObjectDoesNotExist:
+        return ''
+    if getattr(doctor, 'is_default_placeholder', False):
+        return ''
+    return ' '.join(
+        part for part in (doctor.title, doctor.first_name, doctor.last_name)
+        if (part or '').strip()
+    )
 
 
 def order_editor_rows(fmt: CentreReceiptFormat):

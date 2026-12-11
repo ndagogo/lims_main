@@ -94,9 +94,13 @@ def _resolve_service_group(name: str, code: str = '') -> ServiceGroup:
         if existing:
             return existing
     if code and len(code) == 1 and code.isdigit():
-        existing = ServiceGroup.objects.filter(code=code, name__iexact=name or code).first()
-        if existing:
-            return existing
+        owner = ServiceGroup.objects.filter(code=code).first()
+        if owner:
+            if not name or owner.name.lower() == name.lower():
+                return owner
+            raise ValueError(
+                f'Service group code {code} is already used by {owner.name}. Codes must be unique.'
+            )
         if name:
             group = ServiceGroup(name=name, code=code, is_active=True)
             group.full_clean()
@@ -105,8 +109,8 @@ def _resolve_service_group(name: str, code: str = '') -> ServiceGroup:
     # Allocate a free digit for a new named group.
     if not name:
         raise ValueError('ServiceGroupName is required to create a new group.')
-    used = set(ServiceGroup.objects.values_list('code', flat=True))
-    digit = next((d for d in '1234567890' if d not in used), None)
+    from laboratory.service_group_codes import next_free_service_group_digit
+    digit = next_free_service_group_digit(ServiceGroup.objects.values_list('code', flat=True))
     if digit is None:
         raise ValueError('No free service-group digit left; create a service group manually first.')
     group = ServiceGroup(name=name, code=digit, is_active=True)
@@ -137,9 +141,15 @@ def validate_lab_tests(headers, rows, *, actor=None) -> ValidationReport:
             existing = Test.objects.filter(name__iexact=name).first()
             group_name = _cell(row, 'ServiceGroupName') or (existing.service_group.name if existing and existing.service_group_id else 'General')
             group_code = _cell(row, 'ServiceGroupCode')
-            group = ServiceGroup.objects.filter(name__iexact=group_name).first()
+            group = ServiceGroup.objects.filter(name__iexact=group_name).first() if group_name else None
             if group is None and group_code and len(group_code) == 1 and group_code.isdigit():
-                group = ServiceGroup.objects.filter(code=group_code).first()
+                owner = ServiceGroup.objects.filter(code=group_code).first()
+                if owner and (not group_name or owner.name.lower() == group_name.lower()):
+                    group = owner
+                elif owner and group_name:
+                    raise ValueError(
+                        f'Service group code {group_code} is already used by {owner.name}. Codes must be unique.'
+                    )
             department = _cell(row, 'Department') or (existing.department if existing else 'PATHOLOGY')
             dept_code = _cell(row, 'DepartmentCode') or (existing.department_code if existing else '1')
             if len(dept_code) != 1 or not dept_code.isdigit():

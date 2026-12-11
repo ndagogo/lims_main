@@ -223,13 +223,13 @@ def assert_transition(lab_order, action, *, user=None, payload=None, note='', en
         hint = ''
         if action == 'start' and instance.current_step.code == 'RECEIVED':
             hint = (
-                ' Add a Sample processing step after Dept receiving, publish that version, '
-                'then click Start processing again.'
+                ' Add a Sample processing step after Dept receiving and publish that version. '
+                'Accept at Department Receiving starts processing automatically.'
             )
         elif action == 'enter_result' and instance.current_step.code == 'RECEIVED':
             hint = (
-                ' Samples must Start processing before Result entry. '
-                'Add Sample processing between Dept receiving and Result entry.'
+                ' Accept the sample at Department Receiving first (Accept starts processing). '
+                'Add Sample processing between Dept receiving and Result entry if missing.'
             )
         raise ValidationError(
             f'Workflow {instance.workflow.code} v{instance.workflow.version} does not allow '
@@ -309,7 +309,7 @@ DEFAULT_ACTION_BY_TO = {
     'COLLECTED': ('collect', 'Collect sample'),
     'BATCHED': ('batch', 'Add to batch'),
     'RECEIVED': ('receive', 'Department receive'),
-    'PROCESSING': ('start', 'Start processing'),
+    'PROCESSING': ('start', 'Accept / start processing'),
     'CULTURE': ('start', 'Start culture'),
     'INCUBATION': ('incubate', 'Begin incubation'),
     'CYTO_PENDING': ('to_pending', 'Cytology pending'),
@@ -327,7 +327,7 @@ DEFAULT_ACTION_BY_TO = {
 }
 
 COMPLIANCE_STEP_CODES = frozenset({'AUTHENTICATED', 'RELEASED'})
-# Steps that cover the lab "Start processing" desk action after department receive.
+# Steps that cover processing after department Accept (clock starts on Accept).
 PROCESSING_STEP_CODES = frozenset({
     'PROCESSING', 'CULTURE', 'INCUBATION', 'CYTO_PENDING', 'CYTO_PROCESSING',
     'GROSSING', 'EMBEDDING', 'MICROSCOPY',
@@ -496,7 +496,7 @@ def validate_workflow_definition(workflow):
                 'level': 'error',
                 'message': (
                     'Add “Sample processing” between Dept receiving and Result entry. '
-                    'Department Receiving uses Start processing before results can be entered.'
+                    'Accept at Department Receiving starts processing before results can be entered.'
                 ),
             })
 

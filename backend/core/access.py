@@ -207,11 +207,11 @@ LAB_STAGE_LABELS = {
 }
 
 # Map desk POST actions to the Laboratory stage privilege they require.
+# receive_desk is resolved from the posted stage (receive vs process) in lab_stage_for_action.
 LAB_ACTION_STAGES = {
     'batch': 'batch',
     'dispatch': 'batch',
     'receive': 'receive',
-    'receive_desk': 'receive',
     'start_processing': 'process',
     'complete_processing': 'process',
     'enter_result': 'entry',
@@ -264,9 +264,15 @@ def require_lab_stage(user, stage):
 def lab_stage_for_action(action, fallback_stage=''):
     """Resolve which Laboratory stage privilege a POST action needs."""
     action = (action or '').strip()
+    fallback = (fallback_stage or '').strip().lower()
+    # Shared Accept/Missing/Reject save — privilege follows the desk that posted it.
+    if action == 'receive_desk':
+        if fallback in ('receive', 'process'):
+            return fallback
+        return 'receive'
     if action in LAB_ACTION_STAGES:
         return LAB_ACTION_STAGES[action]
-    return (fallback_stage or '').strip().lower()
+    return fallback
 
 
 # Privileges that unlock a workspace for custom roles (in addition to named Groups).

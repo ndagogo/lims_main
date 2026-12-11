@@ -111,6 +111,7 @@ def receipt_payment(user, pk):
     payment = get_object_or_404(
         Payment.objects.select_related(
             'invoice__visit__patient', 'invoice__visit__centre', 'invoice__visit__client',
+            'invoice__visit__referral_attribution__doctor',
             'centre_bank', 'received_by', 'reversed_by',
         ).prefetch_related('invoice__items', 'invoice__payments', 'invoice__visit__centre__phone_numbers'),
         pk=pk,

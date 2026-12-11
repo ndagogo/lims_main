@@ -590,7 +590,7 @@ def _save_reference_range(request, test):
 def build_service_groups_context(request):
     query = _text(request.GET, 'q')
     status = request.GET.get('status') or 'all'
-    rows = ServiceGroup.objects.annotate(test_count=Count('tests')).order_by('name', 'code')
+    rows = ServiceGroup.objects.annotate(test_count=Count('tests')).order_by('code', 'name')
     if query:
         rows = rows.filter(Q(name__icontains=query) | Q(code__icontains=query))
     rows = _active_filter(rows, status)
@@ -646,6 +646,16 @@ def _service_group_duplicate_error(name, *, exclude_pk=None):
     return None
 
 
+def _service_group_code_error(code, *, exclude_pk=None):
+    qs = ServiceGroup.objects.filter(code=code)
+    if exclude_pk:
+        qs = qs.exclude(pk=exclude_pk)
+    owner = qs.first()
+    if owner is not None:
+        return f'Digit {code} is already used by {owner.name}. Each service group code must be unique.'
+    return None
+
+
 def _save_service_group(request, group):
     name = _text(request.POST, 'name')
     code = _text(request.POST, 'code')
@@ -654,6 +664,9 @@ def _save_service_group(request, group):
     if len(code) != 1 or not code.isdigit():
         raise ValidationError('Service group code must be a single digit.')
     is_active = _checked(request.POST, 'is_active') if group or request.POST.get('is_active_submitted') else True
+    code_error = _service_group_code_error(code, exclude_pk=group.pk if group else None)
+    if code_error:
+        raise ValidationError(code_error)
     if group is None:
         dup = _service_group_duplicate_error(name)
         if dup:
@@ -1447,6 +1460,7 @@ def _save_receipt_format(request, centre):
         fmt.show_address = _checked(request.POST, 'show_address')
         fmt.show_contact = _checked(request.POST, 'show_contact')
         fmt.show_footer = _checked(request.POST, 'show_footer')
+        fmt.show_referral_doctor = _checked(request.POST, 'show_referral_doctor')
         centre.show_centre_name_on_receipt = _checked(request.POST, 'show_centre_name_on_receipt')
         centre.save(update_fields=['show_centre_name_on_receipt', 'updated_at'])
     order = request.POST.getlist('header_order')
@@ -1465,6 +1479,7 @@ def _save_receipt_format(request, centre):
         'paper': paper,
         'order': cleaned,
         'show_name': centre.show_centre_name_on_receipt,
+        'show_referral_doctor': fmt.show_referral_doctor,
     }, centre=centre)
     messages.success(request, f'Receipt layout for {centre.code} was saved.')
     return redirect(f'/catalog/centres/?centre={centre.pk}#receipt-layout')
@@ -1487,6 +1502,7 @@ def build_receipt_preview_context(request):
         'paid_at': '07 Dec 2026, 14:32',
         'patient_name': 'Ada Okeke',
         'uhid': 'UH-100245',
+        'phone': '+234 08031234567',
         'visit_id': 'V-2026-00128',
         'invoice_number': 'INV-88421',
         'items': [
@@ -1499,6 +1515,7 @@ def build_receipt_preview_context(request):
         'method': 'Cash',
         'balance': '0.00',
         'cashier': 'Front desk',
+        'referring_doctor_name': 'Dr Chinedu Eze' if fmt.show_referral_doctor else '',
     }
     return {
         'selected': selected,

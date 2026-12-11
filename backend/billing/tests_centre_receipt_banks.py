@@ -1,9 +1,12 @@
 """Centre receipt phones/footer, price-display defaults OFF, POS/TRANSFER bank tagging."""
 from decimal import Decimal
+from io import BytesIO
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
+from django.urls import reverse
+from pypdf import PdfReader
 from rest_framework.test import APIClient
 
 from billing.models import Invoice, Payment
@@ -14,6 +17,11 @@ from patients.models import Patient, RegistrationChannel, Visit
 
 
 User = get_user_model()
+
+
+def _pdf_text(payload):
+    reader = PdfReader(BytesIO(payload))
+    return '\n'.join(page.extract_text() or '' for page in reader.pages)
 
 
 class CentreReceiptAndBankTests(TestCase):
@@ -132,3 +140,78 @@ class CentreReceiptAndBankTests(TestCase):
         self.assertEqual(ok.status_code, 201, ok.content)
         payment = Payment.objects.get(pk=ok.data['id'])
         self.assertEqual(payment.centre_bank_id, self.bank.pk)
+
+    def test_referral_doctor_name_follows_receipt_toggle(self):
+        from billing.receipt_layout import get_receipt_format, receipt_referring_doctor_name
+        from referrals.defaults import ensure_default_doctor
+        from referrals.models import ReferralAttribution, ReferralDoctor
+
+        doctor = ReferralDoctor.objects.create(
+            centre=self.centre, doctor_code='TST-DR0001', title='Dr',
+            first_name='Chinedu', last_name='Eze',
+            commission_type='PERCENT', commission_value=Decimal('0'),
+        )
+        ReferralAttribution.objects.create(visit=self.visit, doctor=doctor, recorded_by=self.user)
+        fmt = get_receipt_format(self.centre)
+        self.assertFalse(fmt.show_referral_doctor)
+        self.assertEqual(receipt_referring_doctor_name(self.visit, fmt=fmt), '')
+
+        payment = Payment.objects.create(
+            invoice=self.invoice, amount=Decimal('1000.00'), method='CASH', received_by=self.user,
+        )
+        hidden = _pdf_text(build_receipt_pdf(payment))
+        self.assertNotIn('Chinedu', hidden)
+
+        fmt.show_referral_doctor = True
+        fmt.save(update_fields=['show_referral_doctor', 'updated_at'])
+        self.assertEqual(receipt_referring_doctor_name(self.visit, fmt=fmt), 'Dr Chinedu Eze')
+        shown = _pdf_text(build_receipt_pdf(payment))
+        self.assertIn('Referred by', shown)
+        self.assertIn('Dr Chinedu Eze', shown)
+        self.assertLess(shown.find('0800111222'), shown.find('Referred by'))
+
+        self.client.force_login(self.user)
+        page = self.client.get(reverse('payment-receipt', args=[payment.pk]))
+        html = page.content.decode()
+        self.assertLess(html.find('0800111222'), html.find('<strong>Referred by</strong>'))
+        self.assertIn('Dr Chinedu Eze', html)
+
+        attribution = self.visit.referral_attribution
+        attribution.doctor = ensure_default_doctor(self.centre)
+        attribution.save()
+        self.visit.referral_attribution = attribution
+        self.assertEqual(receipt_referring_doctor_name(self.visit, fmt=fmt), '')
+        blank = _pdf_text(build_receipt_pdf(payment))
+        self.assertNotIn('DEFAULT', blank)
+        self.assertNotIn('Chinedu', blank)
+
+    def test_receipt_customisation_saves_referral_doctor_toggle(self):
+        from billing.receipt_layout import get_receipt_format
+
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        self.client.force_login(self.user)
+        page = self.client.get(f'/catalog/centres/?centre={self.centre.pk}')
+        self.assertContains(page, 'name="show_referral_doctor"')
+        self.assertContains(page, 'Display referral doctor')
+        saved = self.client.post('/catalog/centres/', {
+            'action': 'save_receipt_format',
+            'centre': str(self.centre.pk),
+            'paper_width': 'THERMAL_80',
+            'body_font_size': '11',
+            'margin_mm': '4',
+            'receipt_visibility_submitted': '1',
+            'show_referral_doctor': 'on',
+            'show_centre_name_on_receipt': 'on',
+            'compact_mode': 'on',
+            'header_order': ['logo', 'org_name', 'centre_name', 'address', 'contact'],
+        })
+        self.assertEqual(saved.status_code, 302, saved.content)
+        fmt = get_receipt_format(self.centre)
+        fmt.refresh_from_db()
+        self.assertTrue(fmt.show_referral_doctor)
+        preview = self.client.get(f'/catalog/receipt-preview/?centre={self.centre.pk}')
+        preview_html = preview.content.decode()
+        self.assertLess(preview_html.find('08031234567'), preview_html.find('<strong>Referred by</strong>'))
+        self.assertIn('Dr Chinedu Eze', preview_html)
+        self.assertContains(preview, 'Referral doctor')

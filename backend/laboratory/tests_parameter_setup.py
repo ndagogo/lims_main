@@ -32,6 +32,9 @@ class ParameterAndFormatSetupTests(TestCase):
         page = self.client.get('/catalog/parameters/')
         self.assertContains(page, 'Test parameters')
         self.assertContains(page, 'g/dL')
+        self.assertContains(page, 'id="test-search"')
+        self.assertContains(page, 'Search test name or code')
+        self.assertContains(page, 'Complete Blood Count')
         saved = self.client.post('/catalog/parameters/', {
             'action': 'save_parameter',
             'test': self.test.pk,
@@ -54,6 +57,11 @@ class ParameterAndFormatSetupTests(TestCase):
         tests_page = self.client.get(f'/catalog/tests/?test={self.test.pk}')
         self.assertNotContains(tests_page, 'Parameters (structured result fields)')
         self.assertContains(tests_page, 'Test parameters')
+        found = self.client.get('/catalog/parameters/?q=Haemoglobin')
+        self.assertContains(found, 'Haemoglobin')
+        self.assertContains(found, self.test.code)
+        missed = self.client.get('/catalog/parameters/?q=ZZZ-not-a-test')
+        self.assertContains(missed, 'No parameters match that search.')
 
         fmt = self.client.post('/catalog/formats/', {
             'action': 'save_format',

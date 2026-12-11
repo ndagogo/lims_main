@@ -69,7 +69,7 @@ class CentreReportFormatAdmin(admin.ModelAdmin):
     list_filter=('layout_style','font_family')
 @admin.register(CentreReceiptFormat)
 class CentreReceiptFormatAdmin(admin.ModelAdmin):
-    list_display = ('centre', 'paper_width', 'body_font_size', 'compact_mode')
+    list_display = ('centre', 'paper_width', 'body_font_size', 'compact_mode', 'show_referral_doctor')
     list_filter = ('paper_width', 'compact_mode')
 @admin.register(UserCentreAccess)
 class UserCentreAccessAdmin(admin.ModelAdmin):

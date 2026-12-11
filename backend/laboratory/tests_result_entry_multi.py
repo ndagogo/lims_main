@@ -9,8 +9,8 @@ from billing.models import Invoice, InvoiceItem, Payment
 from core.models import Centre, UserCentreAccess
 from patients.models import Patient, Visit
 from .models import (
-    LabOrder, LabResult, ResultValue, Sample, SampleCodeConfig, ServiceGroup,
-    Tariff, Test, TestParameter,
+    LabOrder, LabResult, ResultValue, Sample, SampleCodeConfig, SampleProcessing,
+    ServiceGroup, Tariff, Test, TestParameter,
 )
 
 User = get_user_model()
@@ -105,3 +105,25 @@ class ResultEntryMultiSelectTests(TestCase):
         self.assertEqual(va.value, '5.2')
         self.assertIn('<b>Follicular</b>', va.comment)
         self.assertEqual(vb.value, '3.1')
+
+    def test_department_accept_processing_row_does_not_block_result_entry(self):
+        sample = self.samples[0]
+        param = self.params[0]
+        SampleProcessing.objects.create(
+            sample=sample, action='PROCESSING_STARTED', notes='Started on department accept',
+            performed_by=self.user,
+        )
+        response = self.screen.post('/laboratory/', {
+            'action': 'enter_results',
+            'stage': 'entry',
+            'sample': str(sample.pk),
+            'sample_ids': [str(sample.pk)],
+            f'param-{sample.pk}-{param.pk}': '4.8',
+            f'flag-{sample.pk}-{param.pk}': 'NORMAL',
+            f'show-{sample.pk}-{param.pk}': '1',
+        })
+        self.assertEqual(response.status_code, 302)
+        result = LabResult.objects.get(sample=sample)
+        self.assertEqual(result.status, 'DRAFT')
+        self.assertEqual(ResultValue.objects.get(result=result, parameter=param).value, '4.8')
+        self.assertTrue(sample.processing_records.filter(completed_at__isnull=True).exists())

@@ -18,7 +18,10 @@ from laboratory.templates_svc import publish_template
 def build_parameters_context(request):
     query = _text(request.GET, 'q')
     test_id = (request.GET.get('test') or '').strip()
+    tests = list(Test.objects.filter(is_active=True).order_by('name'))
     selected_test = Test.objects.filter(pk=test_id).first() if test_id else None
+    if selected_test and all(row.pk != selected_test.pk for row in tests):
+        tests.insert(0, selected_test)
     rows = TestParameter.objects.select_related('test', 'unit_of_measure', 'method').order_by(
         'test__name', 'display_order', 'name',
     )
@@ -42,7 +45,7 @@ def build_parameters_context(request):
     copy_from = None
     copy_id = (request.GET.get('copy') or '').strip()
     if copy_id and editing is None:
-        copy_from = TestParameter.objects.select_related('method', 'unit_of_measure').filter(pk=copy_id).first()
+        copy_from = TestParameter.objects.select_related('test', 'method', 'unit_of_measure').filter(pk=copy_id).first()
     units = UnitOfMeasure.objects.filter(is_active=True).order_by('name')
     methods = AnalyticalMethod.objects.filter(is_active=True).order_by('name')
     genders = ParameterGender.objects.filter(is_active=True).order_by('sort_order', 'name')
@@ -55,7 +58,11 @@ def build_parameters_context(request):
         'directory': paginate(request, rows, 'page'),
         'page_sizes': PAGE_SIZES,
         'query': query,
-        'tests': Test.objects.filter(is_active=True).order_by('name'),
+        'tests': tests,
+        'test_finder': [
+            {'id': test.pk, 'code': test.code, 'name': test.name}
+            for test in tests
+        ],
         'selected_test': selected_test,
         'editing': editing,
         'editing_ranges': editing_ranges,

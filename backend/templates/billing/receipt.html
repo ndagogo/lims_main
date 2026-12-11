@@ -167,6 +167,7 @@
         <div class="title">{{ invoice.visit.patient.first_name }} {{ invoice.visit.patient.last_name }}</div>
         <div>{{ invoice.visit.patient.uhid }}</div>
         <div>{{ invoice.visit.patient.phone_country_code }} {{ invoice.visit.patient.phone_number }}</div>
+        {% if referring_doctor_name %}<div><strong>Referred by</strong> {{ referring_doctor_name }}</div>{% endif %}
         {% if invoice.visit.client %}<div>{{ invoice.visit.client.get_kind_display }}: {{ invoice.visit.client.name }}</div>{% endif %}
       </div>
       <div>

@@ -38,8 +38,11 @@ def assigned_collector(request, centre):
 
 def resolve_processing_centre(request, fallback_centre):
     """
-    Centre that will receive the sample for batch receiving and later lab work.
-    Defaults to the registration / previous sample centre when not supplied.
+    Centre that will process the sample (sample.centre).
+
+    When this differs from the registration centre, the tube must pass through
+    Batch Receiving at the processing centre. Same-centre work skips Batch
+    Receiving and goes Batch Generation → Department Receiving.
     """
     from core.models import Centre
     from laboratory.models import SampleCodeConfig
@@ -357,13 +360,27 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
         assert_sample_actionable(sample)
         if sample.status!='BATCHED': raise ValidationError('Only batched samples can be received by a department.')
         if not sample.batch_memberships.filter(batch__status='RECEIVED').exists(): raise ValidationError('The containing batch must be received by the department first.')
-        enforce_workflow(sample.order, 'receive', user=request.user)
-        set_status(sample,request,'RECEIVED','DEPARTMENT_RECEIVED',request.data.get('note','')); return Response(SampleSerializer(sample,context={'request':request}).data)
+        note = (request.data.get('note') or '').strip()
+        with transaction.atomic():
+            enforce_workflow(sample.order, 'receive', user=request.user)
+            set_status(sample, request, 'RECEIVED', 'DEPARTMENT_RECEIVED', note)
+            # Accept starts the processing clock — no separate Start processing step.
+            enforce_workflow(sample.order, 'start', user=request.user)
+            SampleProcessing.objects.create(
+                sample=sample, action='PROCESSING_STARTED',
+                notes=(note or 'Started on department accept')[:255],
+                performed_by=request.user,
+            )
+            set_status(sample, request, 'PROCESSING', 'PROCESSING_STARTED', note or 'Started on department accept')
+        return Response(SampleSerializer(sample, context={'request': request}).data)
     @action(detail=True,methods=['post'])
     def start_processing(self,request,pk=None):
+        """Kept for API compatibility; department Accept now auto-starts processing."""
         require_workspace(request.user, 'laboratory')
         sample=self.get_object(); require(request.user,sample.centre,'can_edit')
         assert_sample_actionable(sample)
+        if sample.status == 'PROCESSING':
+            return Response(SampleSerializer(sample, context={'request': request}).data)
         if sample.status!='RECEIVED': raise ValidationError('Sample must be received by the department first.')
         with transaction.atomic():
             enforce_workflow(sample.order, 'start', user=request.user)
@@ -388,7 +405,8 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
         assert_sample_actionable(sample)
         if sample.status not in ('PROCESSING', 'RESULT_ENTERED'):
             raise ValidationError('Sample must be in processing (or have a draft result) before result entry.')
-        if sample.processing_records.filter(completed_at__isnull=True).exists(): raise ValidationError('Complete the current processing activity before entering results.')
+        # Department accept opens a processing row and leaves it open. Result entry
+        # is the next step; there is no separate "complete processing" action on the desk.
         try:
             existing_result = sample.result
         except ObjectDoesNotExist:
@@ -562,7 +580,8 @@ class SampleBatchViewSet(viewsets.ModelViewSet):
         """
         require_workspace(request.user, 'laboratory')
         batch=self.get_object(); require(request.user,batch.centre,'can_edit')
-        if batch.status!='DISPATCHED': raise ValidationError('Only dispatched batches can be received.')
+        if batch.status not in ('DISPATCHED', 'RECEIVED'):
+            raise ValidationError('Only dispatched or partially received batches can be worked at Department Receiving.')
         data = request.data if hasattr(request, 'data') else {}
         accept_ids = data.get('accept_sample_ids')
         missing_ids = {str(v).strip() for v in (data.get('missing_sample_ids') or []) if str(v).strip()}
@@ -588,6 +607,7 @@ class SampleBatchViewSet(viewsets.ModelViewSet):
             accept_set = {
                 item.sample.sample_id for item in items
                 if item.sample.status == 'BATCHED'
+                and item.receive_disposition not in ('ACCEPTED',)
                 and item.sample.sample_id not in missing_ids
                 and item.sample.sample_id not in reject_map
                 and item.sample.sample_id not in hold_ids
@@ -610,40 +630,42 @@ class SampleBatchViewSet(viewsets.ModelViewSet):
                 temp_value = Decimal(str(temperature).strip())
             except (InvalidOperation, ValueError, TypeError) as exc:
                 raise ValidationError({'receive_temperature': 'Enter a valid temperature in °C.'}) from exc
+
+        def _return_to_batch_queue(sample, request, *, action, note):
+            """Missing / Reject leave Department Receiving and return for re-batching."""
+            if sample.status == 'BATCHED':
+                set_status(sample, request, 'COLLECTED', action, note)
+            elif sample.status not in Sample.TERMINAL_STATUSES and sample.status != 'COLLECTED':
+                set_status(sample, request, 'COLLECTED', action, note)
+            else:
+                activity(sample, request, action, sample.status, note)
+
         with transaction.atomic():
-            close_batch = bool(accept_set or missing_ids or reject_map)
             batch.receive_temperature = temp_value
             batch.receive_comments = comments
-            update_fields = ['receive_temperature', 'receive_comments', 'updated_at']
-            if close_batch:
-                batch.status = 'RECEIVED'
+            if not batch.received_at and (accept_set or missing_ids or reject_map or hold_ids):
                 batch.received_at = timezone.now()
                 batch.received_by = request.user
-                update_fields = [
-                    'status', 'received_at', 'received_by', 'receive_temperature', 'receive_comments', 'updated_at',
-                ]
-            batch.save(update_fields=update_fields)
+            batch.save(update_fields=[
+                'receive_temperature', 'receive_comments', 'received_at', 'received_by', 'updated_at',
+            ])
             for item in items:
                 sample = item.sample
                 sid = sample.sample_id
                 note = remarks_map.get(sid) or ''
                 if sid in reject_map:
                     reason = reject_map[sid]
-                    if sample.status in Sample.TERMINAL_STATUSES:
+                    if sample.status in Sample.TERMINAL_STATUSES and sample.status != 'REJECTED':
                         continue
-                    sample.rejection_reason = reason
-                    sample.disposition = 'REJECTED'
-                    sample.corrective_action = note
-                    sample.rejected_by = request.user
-                    sample.rejected_at = timezone.now()
-                    sample.save(update_fields=[
-                        'rejection_reason', 'disposition', 'corrective_action',
-                        'rejected_by', 'rejected_at', 'updated_at',
-                    ])
-                    set_status(sample, request, 'REJECTED', 'REJECTED', reason)
                     item.receive_disposition = 'REJECTED'
                     item.remarks = (note or reason)[:255]
                     item.save(update_fields=['receive_disposition', 'remarks', 'updated_at'])
+                    # Reject returns the tube for re-batching (Batch Generation / Receiving).
+                    _return_to_batch_queue(
+                        sample, request,
+                        action='RECEIVE_REJECTED',
+                        note=note or reason,
+                    )
                     continue
                 if sid in hold_ids and sample.status == 'BATCHED':
                     item.receive_disposition = 'HOLD'
@@ -655,12 +677,29 @@ class SampleBatchViewSet(viewsets.ModelViewSet):
                     item.receive_disposition = 'MISSING'
                     item.remarks = (note or 'Marked missing at receiving')[:255]
                     item.save(update_fields=['receive_disposition', 'remarks', 'updated_at'])
-                    activity(sample, request, 'RECEIVE_MISSING', sample.status, item.remarks)
+                    # Missing returns the tube for re-batching (Batch Generation / Receiving).
+                    _return_to_batch_queue(
+                        sample, request,
+                        action='RECEIVE_MISSING',
+                        note=item.remarks,
+                    )
                     continue
                 if sid in accept_set and sample.status == 'BATCHED':
                     assert_sample_actionable(sample)
                     enforce_workflow(sample.order, 'receive', user=request.user)
+                    # Accept starts the processing clock — no separate "Start processing" click.
                     set_status(sample, request, 'RECEIVED', 'DEPARTMENT_RECEIVED', batch.batch_code)
+                    enforce_workflow(sample.order, 'start', user=request.user)
+                    SampleProcessing.objects.create(
+                        sample=sample,
+                        action='PROCESSING_STARTED',
+                        notes=(note or 'Started on department accept')[:255],
+                        performed_by=request.user,
+                    )
+                    set_status(
+                        sample, request, 'PROCESSING', 'PROCESSING_STARTED',
+                        note or 'Started on department accept',
+                    )
                     item.receive_disposition = 'ACCEPTED'
                     if note:
                         item.remarks = note[:255]
@@ -670,6 +709,22 @@ class SampleBatchViewSet(viewsets.ModelViewSet):
                     item.save(update_fields=[
                         'receive_disposition', 'remarks', 'scanned_at', 'scanned_by', 'updated_at',
                     ])
+            # Close batch only when nothing is left on Hold / Pending.
+            remaining_open = batch.items.filter(
+                sample__status='BATCHED',
+                receive_disposition__in=['PENDING', 'SCANNED', 'HOLD', ''],
+            ).exists()
+            if remaining_open:
+                if batch.status != 'DISPATCHED':
+                    batch.status = 'DISPATCHED'
+                    batch.save(update_fields=['status', 'updated_at'])
+            else:
+                batch.status = 'RECEIVED'
+                if not batch.received_at:
+                    batch.received_at = timezone.now()
+                    batch.received_by = request.user
+                batch.save(update_fields=['status', 'received_at', 'received_by', 'updated_at'])
+        batch.refresh_from_db()
         return Response(SampleBatchSerializer(batch).data)
 class TestParameterViewSet(viewsets.ReadOnlyModelViewSet): queryset=TestParameter.objects.all(); serializer_class=TestParameterSerializer; permission_classes=[IsAuthenticated]; filterset_fields=['test']
 class ResultTemplateViewSet(viewsets.ReadOnlyModelViewSet): queryset=ResultTemplate.objects.filter(is_active=True); serializer_class=ResultTemplateSerializer; permission_classes=[IsAuthenticated]; filterset_fields=['test']

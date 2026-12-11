@@ -1043,7 +1043,9 @@ def accounts_bill_edit(request):
 def payment_receipt(request, pk):
     require_workspace(request.user, 'accounts')
     from billing.pricing import receipt_shows_line_prices
-    from billing.receipt_layout import get_receipt_format, receipt_branding_context
+    from billing.receipt_layout import (
+        get_receipt_format, receipt_branding_context, receipt_referring_doctor_name,
+    )
     from core.organization import organization_legal_name
     payment = receipt_payment(request.user, pk)
     centre = payment.invoice.visit.centre
@@ -1057,6 +1059,7 @@ def payment_receipt(request, pk):
         'show_test_prices': receipt_shows_line_prices(payment.invoice.visit),
         'branding': branding,
         'receipt_format': fmt,
+        'referring_doctor_name': receipt_referring_doctor_name(payment.invoice.visit, fmt=fmt),
     })
 
 

@@ -45,7 +45,9 @@ def _wrap(text, max_chars):
 
 def build_receipt_pdf(payment):
     from billing.pricing import receipt_shows_line_prices
-    from billing.receipt_layout import get_receipt_format, paper_page_size_points, receipt_branding_context
+    from billing.receipt_layout import (
+        get_receipt_format, paper_page_size_points, receipt_branding_context, receipt_referring_doctor_name,
+    )
     from core.organization import organization_legal_name
 
     invoice = payment.invoice
@@ -158,6 +160,38 @@ def build_receipt_pdf(payment):
     if patient.uhid:
         pdf.drawString(left, y, (patient.uhid or '')[:chars])
         y -= line_gap
+    phone = ' '.join(
+        part for part in (patient.phone_country_code, patient.phone_number) if (part or '').strip()
+    )
+    if phone:
+        pdf.setFont('Helvetica', font_size)
+        pdf.drawString(left, y, phone[:chars])
+        y -= line_gap
+    doctor_name = receipt_referring_doctor_name(visit, fmt=fmt)
+    if doctor_name:
+        label = 'Referred by'
+        ensure_space()
+        pdf.setFont('Helvetica-Bold', font_size)
+        pdf.drawString(left, y, label)
+        gap = pdf.stringWidth(label + ' ', 'Helvetica-Bold', font_size)
+        pdf.setFont('Helvetica', font_size)
+        name_width = max(12, content_w - gap)
+        name_chars = max(6, int(chars * name_width / max(content_w, 1)))
+        lines = _wrap(doctor_name, name_chars) or [doctor_name[:chars]]
+        first = lines[0]
+        if gap + pdf.stringWidth(first, 'Helvetica', font_size) <= content_w:
+            pdf.drawString(left + gap, y, first)
+            y -= line_gap
+            rest = lines[1:]
+        else:
+            y -= line_gap
+            rest = lines
+        for line in rest:
+            ensure_space()
+            pdf.setFont('Helvetica', font_size)
+            pdf.drawString(left, y, line[:chars])
+            y -= line_gap
+    pdf.setFont('Helvetica', font_size)
     pdf.drawString(left, y, f'{visit.visit_id} · {centre.code}'[:chars])
     y -= line_gap
     pdf.drawString(left, y, f'Invoice {invoice.invoice_number}'[:chars])
