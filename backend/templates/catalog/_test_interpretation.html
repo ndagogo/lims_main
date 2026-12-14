@@ -1,0 +1,52 @@
+<div class="test-interpretation col-12" data-store="{{ store_id }}">
+  <label class="form-label mb-1">Interpretation</label>
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <label class="form-label mb-0" for="{{ prefix }}-interpretation-location">Location</label>
+    <select class="form-select form-select-sm interpretation-location" id="{{ prefix }}-interpretation-location" style="max-width: 22rem;">
+      {% for centre in interpretation_centres %}
+        <option value="{{ centre.pk }}" {% if active_centre and centre.pk == active_centre.pk %}selected{% endif %}>{{ centre.name }}</option>
+      {% empty %}
+        <option value="">No centre yet</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="interp-rte">
+    <div class="interp-toolbar" role="toolbar" aria-label="Interpretation formatting">
+      <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+      <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+      <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
+      <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+      <button type="button" data-cmd="removeFormat" title="Clear formatting">⌫</button>
+      <span class="interp-sep"></span>
+      <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">•</button>
+      <button type="button" data-cmd="insertOrderedList" title="Numbered list">1.</button>
+      <span class="interp-sep"></span>
+      <button type="button" data-cmd="justifyLeft" title="Align left">Left</button>
+      <button type="button" data-cmd="justifyCenter" title="Align centre">Centre</button>
+      <button type="button" data-cmd="justifyRight" title="Align right">Right</button>
+      <span class="interp-sep"></span>
+      <label class="interp-tool" title="Text colour">A <input type="color" data-color="foreColor" value="#111111"></label>
+      <label class="interp-tool" title="Highlight">▮ <input type="color" data-color="hiliteColor" value="#fff59d"></label>
+      <select data-font-size title="Font size">
+        <option value="">Size</option>
+        <option value="2">Small</option>
+        <option value="3">Normal</option>
+        <option value="4">Large</option>
+        <option value="5">Larger</option>
+      </select>
+      <span class="interp-sep"></span>
+      <button type="button" data-cmd="superscript" title="Superscript">x²</button>
+      <button type="button" data-cmd="subscript" title="Subscript">x₂</button>
+      <button type="button" data-cmd="undo" title="Undo">↶</button>
+      <button type="button" data-cmd="redo" title="Redo">↷</button>
+    </div>
+    <div class="interp-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Type the interpretation that should print on this centre's result…"></div>
+    <div class="interp-status"><span>Prints on the result only when this box contains text.</span><span class="interp-counts">CHARS: 0 WORDS: 0</span></div>
+  </div>
+  <input type="hidden" name="interpretations" class="interpretation-payload" value="">
+  {% if prefix == "edit" %}
+    {{ interpretation_map|json_script:store_id }}
+  {% else %}
+    <script id="{{ store_id }}" type="application/json">{}</script>
+  {% endif %}
+</div>

@@ -312,6 +312,11 @@ def validate_imaging(headers, rows, *, actor=None) -> ValidationReport:
         return report.summarize()
     valid_modalities = {code for code, _ in ImagingModality.MODALITY_TYPES}
     seen = set()
+    code_counts = {}
+    for row in rows:
+        code = _cell(row, 'Code').upper()
+        if code:
+            code_counts[code] = code_counts.get(code, 0) + 1
     for index, row in enumerate(rows, start=2):
         try:
             name = normalize_test_name(_cell(row, 'ProcedureName'))
@@ -326,6 +331,11 @@ def validate_imaging(headers, rows, *, actor=None) -> ValidationReport:
                 continue
             seen.add(key)
             code = _cell(row, 'Code').upper()
+            if code and code_counts.get(code, 0) > 1:
+                raise ValueError(
+                    f'Code {code} is repeated in this file. Each procedure needs its own code. '
+                    'Leave Code blank and a unique code will be assigned.'
+                )
             existing = ImagingProcedure.objects.filter(name__iexact=name).first()
             if existing is None and code:
                 by_code = ImagingProcedure.objects.filter(code__iexact=code).first()
@@ -948,7 +958,7 @@ register(Dataset(
     columns=[
         Column('ProcedureName', True),
         Column('ModalityType', True, 'XRAY, CT, MRI, US, MAMMO, ECG, or OTHER'),
-        Column('Code', False, 'Leave blank to auto-assign.'),
+        Column('Code', False, 'Unique. Leave blank to auto-assign. Do not reuse one code for many procedures.'),
         Column('IsActive', False),
         Column('TariffName', False),
         Column('Price', False),

@@ -1,5 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ result.sample.order.test.name }} | {{ org_short_name }}{% endblock %}
+{% block extra_head %}
+<style>
+  .lab-interpretation-body p { margin: 0 0 0.4rem; }
+  .lab-interpretation-body ol, .lab-interpretation-body ul { margin: 0 0 0.5rem 1.25rem; padding: 0; }
+  .lab-interpretation-body li { margin: 0 0 0.2rem; }
+</style>
+{% endblock %}
 {% block content %}
 <p class="mb-3"><a class="pp-back" href="{% url 'portal-patient-home' %}">Back to your record</a></p>
 <article class="pp-sheet">
@@ -33,7 +40,14 @@
       </tbody>
     </table>
   </div>
-  {% if table.interpretation %}<p class="mt-3">{{ table.interpretation }}</p>{% endif %}
+  {% if table.interpretation_html %}
+    <section class="lab-interpretation mt-3">
+      <h2 class="h6 mb-2">Interpretation</h2>
+      <div class="lab-interpretation-body">{{ table.interpretation_html|safe }}</div>
+    </section>
+  {% elif table.interpretation %}
+    <p class="mt-3"><strong>Interpretation</strong><br>{{ table.interpretation }}</p>
+  {% endif %}
   {% if table.footer %}<p class="small muted">{{ table.footer }}</p>{% endif %}
   <a class="btn btn-dark mt-3" href="{% url 'portal-patient-result-pdf' result.pk %}">Download report</a>
 </article>

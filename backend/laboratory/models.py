@@ -162,6 +162,23 @@ class Test(TimeStampedModel):
 
     def __str__(self): return f'{self.code} — {self.name}'
 
+
+class TestInterpretation(TimeStampedModel):
+    """Centre-specific interpretive comment printed on a laboratory result."""
+    test = models.ForeignKey(Test, on_delete=models.CASCADE, related_name='interpretations')
+    centre = models.ForeignKey(Centre, on_delete=models.CASCADE, related_name='test_interpretations')
+    body = models.TextField(blank=True, default='')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['test', 'centre'], name='uniq_test_interpretation_centre'),
+        ]
+        ordering = ['test__name', 'centre__name']
+
+    def __str__(self):
+        return f'{self.test.code} / {self.centre.code}'
+
+
 class Tariff(TimeStampedModel):
     STATUS_CHOICES = [
         ('DRAFT', 'Not approved'),

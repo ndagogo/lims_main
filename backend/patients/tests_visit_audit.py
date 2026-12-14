@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import Client, RequestFactory, TestCase
+from django.utils import timezone
+from django.utils.formats import date_format
 
 from core.models import AuditEvent, Centre, UserCentreAccess
 from patients.models import Patient, Visit
@@ -83,5 +85,10 @@ class VisitAuditTrailTests(TestCase):
         self.client.force_login(self.user)
         page = self.client.get('/patients/register/')
         self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Date and time')
+        self.assertContains(page, date_format(timezone.localtime(self.visit.created_at), 'd M Y, H:i'))
+        self.assertContains(page, 'Action')
         self.assertContains(page, f'/visits/{self.visit.visit_id}/audit/')
         self.assertContains(page, 'Audit trail')
+        self.assertContains(page, f'/patients/{self.visit.patient_id}/timeline/')
+        self.assertContains(page, 'Timeline')

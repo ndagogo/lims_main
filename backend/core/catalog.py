@@ -13,7 +13,7 @@ from core.paging import PAGE_SIZES, paginate
 from laboratory.collection_catalog import refresh_tests_for_container, refresh_tests_for_specimen, sync_test_collection_labels
 from laboratory.models import (
     ContainerType, ReferenceRange, ResultTemplate, SampleCodeConfig, ServiceGroup, SpecimenType, StatType,
-    Tariff, Test, TestParameter,
+    Tariff, Test, TestInterpretation, TestParameter,
 )
 from laboratory.stat_catalog import clean_stat_color
 from patients.models import ClientType, OrganisationClient, PatientTitle, RegistrationChannel
@@ -162,7 +162,7 @@ def build_tests_context(request):
     if selected_id:
         selected = (
             Test.objects.select_related('service_group', 'default_template', 'specimen_type')
-            .prefetch_related('parameters__reference_ranges', 'result_templates', 'container_types')
+            .prefetch_related('parameters__reference_ranges', 'result_templates', 'container_types', 'interpretations')
             .filter(pk=selected_id)
             .first()
         )
@@ -203,6 +203,11 @@ def build_tests_context(request):
         ),
         'published_workflows': _published_workflows(),
         'existing_test_names': list(Test.objects.values_list('name', flat=True)),
+        'interpretation_centres': _interpretation_centres(selected),
+        'interpretation_map': (
+            {str(row.centre_id): row.body for row in selected.interpretations.all()}
+            if selected else {}
+        ),
     }
 
 
@@ -340,7 +345,48 @@ def _save_test(request, test):
         bind_catalog_workflow(default_workflow_code, test=test)
         _audit(request, 'TEST_UPDATED', test, {'code': test.code, 'name': test.name, 'is_active': test.is_active, 'workflow': test.default_workflow_code})
         messages.success(request, f'Test {test.code} was saved.')
+    _save_test_interpretations(request, test)
     return redirect(f'/catalog/tests/?test={test.pk}')
+
+
+def _interpretation_centres(selected):
+    centre_ids = []
+    if selected is not None:
+        centre_ids = list(selected.interpretations.values_list('centre_id', flat=True))
+    centres = Centre.objects.filter(is_active=True)
+    if centre_ids:
+        centres = Centre.objects.filter(Q(is_active=True) | Q(pk__in=centre_ids))
+    return centres.order_by('name')
+
+
+def _save_test_interpretations(request, test):
+    """Store each centre's interpretation. An empty editor removes that centre's text."""
+    import json
+    from laboratory.interpretation import interpretation_is_blank, sanitize_interpretation
+    raw = request.POST.get('interpretations')
+    if raw is None or not str(raw).strip():
+        return
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return
+    if not isinstance(payload, dict):
+        return
+    centres = {
+        str(row.pk): row
+        for row in Centre.objects.filter(pk__in=list(payload.keys()))
+    }
+    for key, html in payload.items():
+        centre = centres.get(str(key))
+        if centre is None:
+            continue
+        body = sanitize_interpretation(html if isinstance(html, str) else '')
+        if interpretation_is_blank(body):
+            TestInterpretation.objects.filter(test=test, centre=centre).delete()
+        else:
+            TestInterpretation.objects.update_or_create(
+                test=test, centre=centre, defaults={'body': body},
+            )
 
 
 def _posted_collection_types(request, *, previous_specimen_id=None, previous_container_ids=None):

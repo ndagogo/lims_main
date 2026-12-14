@@ -76,6 +76,7 @@
           <div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="create-test-active" checked><label class="form-check-label" for="create-test-active">Active</label></div>
         </div>
         <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="comments_required" id="c-comments"><label class="form-check-label" for="c-comments">Require clinical comment</label></div></div>
+        {% include "catalog/_test_interpretation.html" with prefix="create" store_id="create-interpretation-store" %}
         <div class="col-12"><button class="btn btn-primary" type="submit">Create test</button></div>
       </form>
     </div>
@@ -139,6 +140,7 @@
           </div>
           <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_outsourceable" id="e-out" {% if selected.is_outsourceable %}checked{% endif %}><label class="form-check-label" for="e-out">Outsourceable (tariff outsource price applies)</label></div></div>
           <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="comments_required" id="e-comments" {% if selected.comments_required %}checked{% endif %}><label class="form-check-label" for="e-comments">Require clinical comment</label></div></div>
+          {% include "catalog/_test_interpretation.html" with prefix="edit" store_id="edit-interpretation-store" %}
           <div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-primary btn-sm" type="submit">Save test</button>
             <a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-parameters' %}?test={{ selected.pk }}">Test parameters</a>
             <a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-formats' %}?test={{ selected.pk }}">Test format</a>
@@ -321,6 +323,27 @@
   </div>
 </div>
 {% endblock %}
+{% block extra_head %}
+<style>
+  .interp-rte { border: 1px solid #d6d3d1; border-radius: 6px; background: #fff; }
+  .interp-toolbar {
+    display: flex; flex-wrap: wrap; gap: 0.2rem; align-items: center;
+    padding: 0.35rem 0.45rem; border-bottom: 1px solid #e7e5e4; background: #fafaf9;
+  }
+  .interp-toolbar button, .interp-toolbar label.interp-tool {
+    border: 0; background: transparent; min-width: 1.7rem; height: 1.7rem; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center; color: #1c1917;
+    font-size: 0.8rem; cursor: pointer; padding: 0 0.35rem;
+  }
+  .interp-toolbar button:hover, .interp-toolbar label.interp-tool:hover { background: #e7e5e4; }
+  .interp-toolbar .interp-sep { width: 1px; height: 1.1rem; background: #d6d3d1; margin: 0 0.15rem; }
+  .interp-toolbar select { font-size: 0.75rem; height: 1.7rem; border: 1px solid #d6d3d1; border-radius: 4px; background: #fff; }
+  .interp-toolbar input[type="color"] { width: 1.35rem; height: 1.35rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .interp-editor { min-height: 16rem; max-height: 28rem; overflow: auto; padding: 0.9rem 1rem; outline: none; line-height: 1.45; }
+  .interp-editor:empty:before { content: attr(data-placeholder); color: #a8a29e; pointer-events: none; }
+  .interp-status { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.3rem 0.7rem 0.45rem; color: #78716c; font-size: 0.72rem; }
+</style>
+{% endblock %}
 {% block extra_js %}
 <script>
 (function () {
@@ -349,6 +372,88 @@
   }
   guard(document.getElementById('create-test-form'));
   guard(document.getElementById('update-test-form'));
+})();
+(function () {
+  function readStore(id) {
+    var node = document.getElementById(id);
+    if (!node) return {};
+    try {
+      var data = JSON.parse(node.textContent || '{}');
+      return data && typeof data === 'object' ? data : {};
+    } catch (err) {
+      return {};
+    }
+  }
+  function plainLength(editor) {
+    return (editor.innerText || '').replace(/\u00a0/g, ' ').trim();
+  }
+  function counts(editor) {
+    var text = plainLength(editor);
+    var words = text ? text.split(/\s+/).length : 0;
+    return 'CHARS: ' + text.length + ' WORDS: ' + words;
+  }
+  function blankHtml(html) {
+    var probe = document.createElement('div');
+    probe.innerHTML = html || '';
+    return !(probe.textContent || '').replace(/\u00a0/g, ' ').trim();
+  }
+  document.querySelectorAll('.test-interpretation').forEach(function (block) {
+    var editor = block.querySelector('.interp-editor');
+    var location = block.querySelector('.interpretation-location');
+    var payload = block.querySelector('.interpretation-payload');
+    var countEl = block.querySelector('.interp-counts');
+    var store = readStore(block.getAttribute('data-store'));
+    if (!editor || !location || !payload) return;
+
+    var currentId = location.value;
+    function editorHtml() {
+      var html = editor.innerHTML || '';
+      if (html === '<br>' || html === '<div><br></div>' || blankHtml(html)) return '';
+      return html;
+    }
+    function show(centreId) {
+      editor.innerHTML = store[centreId] || '';
+      if (countEl) countEl.textContent = counts(editor);
+    }
+    function remember() {
+      if (currentId) store[currentId] = editorHtml();
+      payload.value = JSON.stringify(store);
+    }
+    function exec(command, value) {
+      editor.focus();
+      try { document.execCommand(command, false, value || null); } catch (err) {}
+      remember();
+    }
+    location.addEventListener('change', function () {
+      if (currentId) store[currentId] = editorHtml();
+      currentId = location.value;
+      show(currentId);
+      payload.value = JSON.stringify(store);
+    });
+    editor.addEventListener('input', function () {
+      remember();
+      if (countEl) countEl.textContent = counts(editor);
+    });
+    block.querySelectorAll('[data-cmd]').forEach(function (btn) {
+      btn.addEventListener('mousedown', function (event) { event.preventDefault(); });
+      btn.addEventListener('click', function () { exec(btn.getAttribute('data-cmd')); });
+    });
+    block.querySelectorAll('input[data-color]').forEach(function (input) {
+      input.addEventListener('input', function () { exec(input.getAttribute('data-color'), input.value); });
+    });
+    var size = block.querySelector('[data-font-size]');
+    if (size) {
+      size.addEventListener('change', function () {
+        if (!size.value) return;
+        exec('fontSize', size.value);
+        size.value = '';
+      });
+    }
+    var form = block.closest('form');
+    if (form) form.addEventListener('submit', remember);
+    show(location.value);
+    remember();
+  });
 })();
 </script>
 {% endblock %}

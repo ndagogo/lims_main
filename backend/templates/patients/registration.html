@@ -157,11 +157,12 @@
   {% endif %}
   <div class="table-responsive">
     <table class="table align-middle">
-      <thead><tr><th>Visit</th><th>UHID</th><th>Patient</th><th>Centre</th><th>Referral</th><th>Paypoint</th><th>Documents</th><th></th></tr></thead>
+      <thead><tr><th>Visit</th><th>Date and time</th><th>UHID</th><th>Patient</th><th>Centre</th><th>Referral</th><th>Paypoint</th><th>Documents</th><th></th></tr></thead>
       <tbody>
         {% for visit in visits %}
           <tr>
             <td>{{ visit.visit_id }}</td>
+            <td class="text-nowrap small">{{ visit.created_at|date:"d M Y, H:i" }}</td>
             <td>{{ visit.patient.uhid }}</td>
             <td>{{ visit.patient.first_name }} {{ visit.patient.last_name }}</td>
             <td>{{ visit.centre.code }}</td>
@@ -183,12 +184,17 @@
               {% empty %}None{% endfor %}
             </td>
             <td class="text-nowrap">
-              <a class="btn btn-sm btn-outline-dark" href="{% url 'visit-audit' visit.visit_id %}">Audit trail</a>
-              <a class="btn btn-sm btn-outline-secondary" href="{% url 'patient-timeline' visit.patient_id %}">Timeline</a>
+              <div class="visit-action">
+                <button type="button" class="btn btn-sm btn-outline-dark visit-action-btn" aria-expanded="false" aria-haspopup="menu">Action</button>
+                <div class="visit-action-menu" role="menu" hidden>
+                  <a role="menuitem" href="{% url 'visit-audit' visit.visit_id %}">Audit trail</a>
+                  <a role="menuitem" href="{% url 'patient-timeline' visit.patient_id %}">Timeline</a>
+                </div>
+              </div>
             </td>
           </tr>
         {% empty %}
-          <tr><td colspan="8" class="muted py-4 text-center">No visits match this filter.</td></tr>
+          <tr><td colspan="9" class="muted py-4 text-center">No visits match this filter.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -694,5 +700,52 @@ function initTestPicker(picker) {
 }
 
 document.querySelectorAll('.test-picker').forEach(initTestPicker);
+</script>
+<style>
+  .visit-action { position: relative; display: inline-block; }
+  .visit-action-menu {
+    position: fixed; z-index: 1080; min-width: 10.5rem; margin: 0; padding: 0.35rem 0;
+    background: #fff; border: 1px solid rgba(15, 23, 42, 0.12); border-radius: 0.5rem;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  }
+  .visit-action-menu a {
+    display: block; padding: 0.4rem 0.85rem; color: inherit; text-decoration: none; white-space: nowrap;
+  }
+  .visit-action-menu a:hover, .visit-action-menu a:focus { background: #f4f1ea; }
+</style>
+<script>
+(function () {
+  function closeMenus() {
+    document.querySelectorAll('.visit-action-menu').forEach(function (menu) {
+      menu.hidden = true;
+      var btn = menu.parentElement && menu.parentElement.querySelector('.visit-action-btn');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+  document.querySelectorAll('.visit-action-btn').forEach(function (btn) {
+    btn.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      var menu = btn.parentElement.querySelector('.visit-action-menu');
+      var willOpen = menu.hidden;
+      closeMenus();
+      if (!willOpen) return;
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      var rect = btn.getBoundingClientRect();
+      var width = menu.offsetWidth;
+      var left = Math.max(8, rect.right - width);
+      var top = rect.bottom + 4;
+      if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 4);
+      menu.style.left = left + 'px';
+      menu.style.top = top + 'px';
+    });
+  });
+  document.addEventListener('click', closeMenus);
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') closeMenus();
+  });
+  window.addEventListener('scroll', closeMenus, true);
+})();
 </script>
 {% endblock %}

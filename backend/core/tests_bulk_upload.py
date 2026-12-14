@@ -219,3 +219,22 @@ class EnterpriseBulkUploadTests(TestCase):
         item.refresh_from_db()
         self.assertEqual(order.procedure_id, procedure.pk)
         self.assertEqual(item.unit_price, Decimal('8000.00'))
+
+    def test_repeated_imaging_code_is_rejected_before_save(self):
+        sheet = SimpleUploadedFile(
+            'same_code.csv',
+            (
+                'ProcedureName,ModalityType,Code,IsActive,TariffName,Price\n'
+                'Chest PA,XRAY,X-RAY_001,yes,,\n'
+                'Heel AP,XRAY,X-RAY_001,yes,,\n'
+            ).encode('utf-8'),
+            content_type='text/csv',
+        )
+        self.client.post('/enterprise/bulk-upload/', {
+            'dataset': 'imaging_procedures', 'action': 'validate', 'upload_file': sheet,
+        })
+        preview = self.client.get('/enterprise/bulk-upload/?dataset=imaging_procedures')
+        self.assertContains(preview, 'Code X-RAY_001 is repeated in this file')
+        self.assertContains(preview, 'Leave Code blank')
+        self.assertNotContains(preview, 'action" value="save"')
+        self.assertEqual(ImagingProcedure.objects.filter(code='X-RAY_001').count(), 0)

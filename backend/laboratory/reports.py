@@ -285,14 +285,21 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         pdf.setStrokeColorRGB(0.93, 0.91, 0.87)
         pdf.setLineWidth(0.4)
         pdf.line(margin, y + 6, width - margin, y + 6)
-    interpretation = (tpl.get('interpretation') or '').strip()
-    if interpretation:
+    from laboratory.interpretation import interpretation_html_for_result
+    html_interpretation = interpretation_html_for_result(result)
+    plain_interpretation = (tpl.get('interpretation') or '').strip()
+    if html_interpretation:
+        y = _draw_html_interpretation(
+            pdf, html_interpretation,
+            margin=margin, width=width, height=height, y=y, font=font, size=size, bold=bold,
+        )
+    elif plain_interpretation:
         y -= 10
         pdf.setFont(bold, max(8, size - 1))
         pdf.drawString(margin, y, 'Interpretation')
         y -= 12
         pdf.setFont(font, max(8, size - 1))
-        for chunk in _wrap(interpretation, 95):
+        for chunk in _wrap(plain_interpretation, 95):
             if y < margin + 72:
                 pdf.showPage()
                 y = height - margin
@@ -379,6 +386,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
 
 def result_table(result):
     """Column captions and ordered rows from the test format frozen on the result."""
+    from laboratory.interpretation import interpretation_html_for_result
     from laboratory.services import plain_range_text
 
     snap = result.configuration_snapshot or {}
@@ -403,6 +411,8 @@ def result_table(result):
             'bold': bool(item.get('parameter_in_bold')),
         })
     test_name = result.sample.order.test.name
+    html_interpretation = interpretation_html_for_result(result)
+    plain_interpretation = '' if html_interpretation else (tpl.get('interpretation') or '')
     return {
         'title': (tpl.get('report_title') or '').strip() or test_name,
         'captions': [
@@ -414,7 +424,8 @@ def result_table(result):
         ],
         'header': tpl.get('report_header') or '',
         'footer': tpl.get('report_footer') or '',
-        'interpretation': tpl.get('interpretation') or '',
+        'interpretation': plain_interpretation,
+        'interpretation_html': html_interpretation,
         'rows': rows,
     }
 
@@ -494,6 +505,45 @@ def _hex_rgb(value):
     if len(raw) != 6:
         raw = '102033'
     return tuple(int(raw[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def _draw_html_interpretation(pdf, html, *, margin, width, height, y, font, size, bold):
+    """Print a centre's rich-text interpretation under the result rows."""
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph
+    from laboratory.interpretation import to_reportlab_markup
+
+    markup = to_reportlab_markup(html)
+    if not markup:
+        return y
+    y -= 10
+    if y < margin + 72:
+        pdf.showPage()
+        y = height - margin
+    pdf.setFillColorRGB(0, 0, 0)
+    pdf.setFont(bold, max(8, size - 1))
+    pdf.drawString(margin, y, 'Interpretation')
+    y -= 14
+    style = ParagraphStyle(
+        'lab-interpretation',
+        fontName=font,
+        fontSize=max(8, size - 1),
+        leading=max(11, size + 2),
+    )
+    avail = width - (2 * margin)
+    for chunk in markup.split('<br/>'):
+        text = chunk.strip()
+        if not text:
+            y -= 8
+            continue
+        para = Paragraph(text, style)
+        _used, block_h = para.wrap(avail, 2000)
+        if y - block_h < margin + 48:
+            pdf.showPage()
+            y = height - margin
+        para.drawOn(pdf, margin, y - block_h)
+        y -= block_h + 2
+    return y
 
 
 def _wrap(text, size):
