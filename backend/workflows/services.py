@@ -171,7 +171,8 @@ def _invoice_paid(visit):
 
 
 def _has_document(visit, doc_type):
-    return visit.documents.filter(document_type=doc_type).exists()
+    from core.patient_forms import visit_patient_form_ok
+    return visit_patient_form_ok(visit, doc_type)
 
 
 def _evaluate_condition(condition, lab_order, payload):

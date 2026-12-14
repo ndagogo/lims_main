@@ -35,7 +35,6 @@ class ReferralDoctorProfileTests(TestCase):
             'action': 'create',
             'centre': str(self.home.pk),
             'centres': [str(self.home.pk), str(self.other.pk)],
-            'doctor_code': 'NWS-DR77',
             'title': 'Dr',
             'first_name': 'Ngozi',
             'last_name': 'Eze',
@@ -50,7 +49,7 @@ class ReferralDoctorProfileTests(TestCase):
             'appear_on_reports_submitted': '1',
         })
         self.assertEqual(created.status_code, 302)
-        doctor = ReferralDoctor.objects.get(doctor_code='NWS-DR77')
+        doctor = ReferralDoctor.objects.get(doctor_code='NWSNE00001')
         self.assertEqual(doctor.bank_name, 'Access Bank')
         self.assertEqual(doctor.account_number, '0123456789')
         self.assertEqual(doctor.onboarded_by_id, self.marketer.pk)
@@ -78,3 +77,69 @@ class ReferralDoctorProfileTests(TestCase):
         self.assertEqual(marketers[0]['doctors'], 1)
         self.assertEqual(marketers[0]['doctor_names'], ['Dr Ngozi Eze'])
         self.assertEqual(marketers[0]['visits'], 1)
+
+    def test_manual_create_assigns_code_and_limits_phone_and_account(self):
+        screen = Client()
+        screen.force_login(self.admin)
+        page = screen.get('/catalog/doctors/')
+        self.assertNotContains(page, 'name="doctor_code"')
+        self.assertContains(page, 'maxlength="11"')
+        self.assertContains(page, 'maxlength="10"')
+
+        def create(**extra):
+            payload = {
+                'action': 'create',
+                'centre': str(self.home.pk),
+                'title': 'Dr',
+                'first_name': 'Ife',
+                'last_name': 'Balogun',
+                'commission_type': 'PERCENT',
+                'commission_value': '0',
+                'is_active': 'on',
+                'is_active_submitted': '1',
+            }
+            payload.update(extra)
+            return screen.post('/catalog/doctors/', payload, follow=True)
+
+        long_phone = create(phone='080312345678')
+        self.assertContains(long_phone, 'Phone must be at most 11 digits.')
+        self.assertFalse(ReferralDoctor.objects.filter(first_name='Ife', last_name='Balogun').exists())
+
+        long_account = create(phone='08031234567', account_number='12345678901')
+        self.assertContains(long_account, 'Account number must be at most 10 digits.')
+
+        letters = create(phone='0803ABC4567', account_number='0123456789')
+        self.assertContains(letters, 'Phone must be at most 11 digits.')
+
+        saved = create(phone='08031234567', account_number='0123456789')
+        doctor = ReferralDoctor.objects.get(first_name='Ife', last_name='Balogun')
+        self.assertEqual(doctor.doctor_code, 'NWSIB00001')
+        self.assertEqual(doctor.phone, '08031234567')
+        self.assertEqual(doctor.account_number, '0123456789')
+        self.assertContains(saved, 'NWSIB00001')
+
+        again = create(first_name='Ikenna', last_name='Bello', phone='08030001111', account_number='1234567890')
+        second = ReferralDoctor.objects.get(first_name='Ikenna', last_name='Bello')
+        self.assertEqual(second.doctor_code, 'NWSIB00002')
+        self.assertContains(again, 'NWSIB00002')
+
+        kept = screen.post('/catalog/doctors/', {
+            'action': 'update',
+            'doctor': str(doctor.pk),
+            'centre': str(self.home.pk),
+            'doctor_code': 'CHANGED',
+            'title': 'Dr',
+            'first_name': 'Ifeoma',
+            'last_name': 'Balogun',
+            'phone': '08039998877',
+            'commission_type': 'PERCENT',
+            'commission_value': '0',
+            'is_active': 'on',
+            'appear_on_reports_submitted': '1',
+            'appear_on_reports': 'on',
+        }, follow=True)
+        doctor.refresh_from_db()
+        self.assertEqual(doctor.doctor_code, 'NWSIB00001')
+        self.assertEqual(doctor.first_name, 'Ifeoma')
+        self.assertEqual(doctor.phone, '08039998877')
+        self.assertContains(kept, 'NWSIB00001')

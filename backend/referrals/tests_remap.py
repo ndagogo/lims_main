@@ -95,6 +95,24 @@ class ReferringDoctorRemapTests(TestCase):
         visit.refresh_from_db()
         self.assertEqual(visit.referral_attribution.doctor_id, self.default.pk)
 
+    def test_remap_without_form_when_centre_turns_upload_off(self):
+        self.centre.require_patient_form = False
+        self.centre.save(update_fields=['require_patient_form'])
+        patient = Patient.objects.create(first_name='No', last_name='Scanner', phone_number='8099991111')
+        visit = Visit.objects.create(
+            patient=patient, centre=self.centre, registered_by=self.user, referral_source='DOCTOR',
+        )
+        ReferralAttribution.objects.create(visit=visit, doctor=self.default, recorded_by=self.user)
+        saved = self.client.post('/patients/referrals/remap/', {
+            'visit': str(visit.pk),
+            'referral_doctor': str(self.doctor.pk),
+            'referral_institutions': [str(self.clinic.pk)],
+            'referral_note': 'No scanner at this centre',
+        })
+        self.assertEqual(saved.status_code, 302)
+        visit.refresh_from_db()
+        self.assertEqual(visit.referral_attribution.doctor_id, self.doctor.pk)
+
     def test_remap_from_default_updates_attribution_and_audits(self):
         patient = Patient.objects.create(first_name='Ada', last_name='Okeke', phone_number='8022223333')
         visit = Visit.objects.create(

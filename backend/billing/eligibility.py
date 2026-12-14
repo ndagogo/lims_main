@@ -45,8 +45,10 @@ def visit_invoices_fully_paid(visit):
 
 
 def check_visit_release(visit, *, check_workflow=True, exclude_lab_order_id=None):
+    from core.patient_forms import visit_patient_form_ok
+
     blockers = []
-    if not visit.documents.filter(document_type__in=['REFERRAL', 'REGISTRATION']).exists():
+    if not visit_patient_form_ok(visit):
         blockers.append(ReleaseBlocker(
             'missing_document',
             'A referral or registration form must be uploaded before result release.',

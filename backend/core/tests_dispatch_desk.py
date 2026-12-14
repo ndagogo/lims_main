@@ -116,8 +116,8 @@ class DispatchDeskPaymentAndComposeTests(TestCase):
         self.assertContains(desk, 'Hygeia HMO')
         self.assertContains(desk, 'Results for this visit')
         self.assertContains(desk, 'Complete Blood Count')
-        self.assertContains(desk, 'Without header and footer')
-        self.assertContains(desk, 'With centre letterhead')
+        self.assertContains(desk, 'Dispatch With Header and Footer')
+        self.assertContains(desk, 'name="report_format"')
 
         sent = self.web.post('/results/dispatch/', {
             'action': 'compose_dispatch',
@@ -147,6 +147,7 @@ class DispatchDeskPaymentAndComposeTests(TestCase):
             'channels_self': ['HARDCOPY'],
             'link_expiry': '7',
             'comment': 'Both films and CBC ready',
+            'report_format': 'plain',
         }
         sent = self.web.post('/results/dispatch/', payload, follow=True)
         self.assertEqual(sent.status_code, 200)
@@ -163,6 +164,8 @@ class DispatchDeskPaymentAndComposeTests(TestCase):
         self.assertIn('Both films and CBC ready', rad_row.reason)
         self.assertIn('Self', rad_row.summary)
         self.assertIn('Complete Blood Count', lab_row.summary)
+        self.assertEqual(lab_row.print_style, 'plain')
+        self.assertEqual(rad_row.print_style, 'plain')
 
         batch = AuditEvent.objects.filter(action='RESULT_DISPATCH_BATCH', object_id=str(self.visit.pk)).latest('created_at')
         self.assertEqual(batch.detail.get('selection_count'), 2)

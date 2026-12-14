@@ -3,6 +3,7 @@ import csv
 import io
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from html import escape
 
 from django.db.models import Count, Sum
 from django.db.models.functions import TruncDate
@@ -85,6 +86,28 @@ def _money(value):
     return Decimal(value or 0).quantize(Decimal('0.01'))
 
 
+def referral_label(visit):
+    """Referring doctor on a payment or visit row. Self-referrals stay SELF."""
+    from django.core.exceptions import ObjectDoesNotExist
+
+    if (getattr(visit, 'referral_source', '') or '').upper() == 'SELF':
+        return 'SELF'
+    doctor = None
+    try:
+        doctor = visit.referral_attribution.doctor
+    except (ObjectDoesNotExist, AttributeError):
+        doctor = None
+    if doctor is not None and not getattr(doctor, 'is_default_placeholder', False):
+        name = ' '.join(
+            part for part in (doctor.title, doctor.first_name, doctor.last_name)
+            if (part or '').strip()
+        )
+        if name:
+            return name
+    display = getattr(visit, 'get_referral_source_display', None)
+    return display() if callable(display) else (getattr(visit, 'referral_source', '') or '')
+
+
 def _centre_scope(user, centre_id=None):
     centres = Centre.objects.filter(is_active=True).order_by('name')
     if not user.is_superuser:
@@ -132,7 +155,8 @@ def build_accountant_report(
     payments = Payment.objects.filter(
         status='CONFIRMED', created_at__gte=start_dt, created_at__lte=end_dt,
     ).select_related(
-        'invoice__visit__patient', 'invoice__visit__centre', 'received_by', 'centre_bank',
+        'invoice__visit__patient', 'invoice__visit__centre', 'invoice__visit__referral_attribution__doctor',
+        'received_by', 'centre_bank',
     )
     invoices = Invoice.objects.filter(
         created_at__gte=start_dt, created_at__lte=end_dt,
@@ -142,7 +166,7 @@ def build_accountant_report(
     ).select_related('invoice__visit__patient', 'invoice__visit__centre', 'requested_by', 'reviewed_by')
     visits = Visit.objects.filter(
         created_at__gte=start_dt, created_at__lte=end_dt,
-    ).select_related('patient', 'centre')
+    ).select_related('patient', 'centre', 'referral_attribution__doctor')
     outstanding = Invoice.objects.filter(status__in=['UNPAID', 'PART_PAID']).select_related(
         'visit__patient', 'visit__centre',
     ).prefetch_related('payments', 'refunds')
@@ -241,6 +265,7 @@ def build_accountant_report(
         'invoice': p.invoice.invoice_number,
         'patient': f'{p.invoice.visit.patient.first_name} {p.invoice.visit.patient.last_name}',
         'centre': p.invoice.visit.centre.code,
+        'referral': referral_label(p.invoice.visit),
         'method': p.method,
         'bank': p.centre_bank.display_label() if p.centre_bank_id else '',
         'amount': _money(p.amount),
@@ -280,7 +305,7 @@ def build_accountant_report(
         'patient': f'{v.patient.first_name} {v.patient.last_name}',
         'uhid': v.patient.uhid,
         'centre': v.centre.code,
-        'channel': v.referral_source,
+        'channel': referral_label(v),
         'status': v.status,
         'created_at': timezone.localtime(v.created_at).strftime('%Y-%m-%d %H:%M'),
     } for v in visits.order_by('-created_at')[:2000]]
@@ -358,7 +383,7 @@ def _dataset_table(report, dataset):
         ] for r in report['discount_rows']]
         title = 'Discounts'
     elif dataset == 'visits':
-        headers = ['Visit', 'Patient', 'UHID', 'Centre', 'Channel', 'Status', 'Created']
+        headers = ['Visit', 'Patient', 'UHID', 'Centre', 'Referral', 'Status', 'Created']
         rows = [[
             r['visit'], r['patient'], r['uhid'], r['centre'], r['channel'], r['status'], r['created_at'],
         ] for r in report['visit_rows']]
@@ -393,9 +418,9 @@ def _dataset_table(report, dataset):
             rows.append([f"Collections at {row['centre']}", row['total']])
         title = 'Executive summary'
     else:
-        headers = ['Receipt', 'Invoice', 'Patient', 'Centre', 'Method', 'Bank', 'Amount', 'Reference', 'Received by', 'Created']
+        headers = ['Receipt', 'Invoice', 'Patient', 'Centre', 'Referral', 'Method', 'Bank', 'Amount', 'Reference', 'Received by', 'Created']
         rows = [[
-            r['receipt'], r['invoice'], r['patient'], r['centre'], r['method'], r.get('bank', ''),
+            r['receipt'], r['invoice'], r['patient'], r['centre'], r.get('referral', ''), r['method'], r.get('bank', ''),
             r['amount'], r['reference'], r['received_by'], r['created_at'],
         ] for r in report['payment_rows']]
         title = 'Payments'
@@ -445,44 +470,123 @@ def _xlsx_response(title, headers, rows, basename):
     return response
 
 
+_PDF_COLUMN_WEIGHTS = {
+    'Receipt': 108, 'Invoice': 108, 'Visit': 72, 'Patient': 88, 'UHID': 88,
+    'Centre': 40, 'Referral': 96, 'Method': 48, 'Bank': 78, 'Amount': 58,
+    'Reference': 58, 'Received by': 68, 'Created': 64, 'Subtotal': 58,
+    'Discount': 58, 'Total': 58, 'Status': 56, 'Type': 52, 'Requested': 58,
+    'Applied': 58, 'Reason': 100, 'Requested by': 68, 'Reviewed by': 68,
+    'Metric': 320, 'Value': 140,
+}
+_PDF_MONEY_HEADERS = {'Amount', 'Subtotal', 'Discount', 'Total', 'Requested', 'Applied'}
+_PDF_CODE_HEADERS = {'Receipt', 'Invoice', 'Visit', 'UHID'}
+
+
+def _pdf_column_widths(headers, usable):
+    weights = [_PDF_COLUMN_WEIGHTS.get(header, 70) for header in headers]
+    scale = usable / sum(weights)
+    return [weight * scale for weight in weights]
+
+
+def _pdf_cell(value, header, style, money_style):
+    from reportlab.platypus import Paragraph
+
+    if isinstance(value, Decimal):
+        text = f'{value:,.2f}'
+        return Paragraph(text, money_style if header in _PDF_MONEY_HEADERS else style)
+    raw = '' if value is None else str(value)
+    if header in _PDF_CODE_HEADERS and '-' in raw:
+        head, tail = raw.split('-', 1)
+        text = f'{escape(head)}-<br/>{escape(tail)}'
+    else:
+        text = escape(raw).replace('\n', '<br/>') or '—'
+    return Paragraph(text, money_style if header in _PDF_MONEY_HEADERS else style)
+
+
 def _pdf_response(report, title, headers, rows, basename):
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.pdfgen import canvas
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    from core.organization import organization_legal_name, organization_short_name
 
     buffer = io.BytesIO()
-    pdf = canvas.Canvas(buffer, pagesize=landscape(A4))
-    width, height = landscape(A4)
-    y = height - 40
-    from core.organization import organization_legal_name, organization_short_name
-    pdf.setTitle(f'{organization_short_name()} {title}')
-    pdf.setFont('Helvetica-Bold', 12)
-    pdf.drawString(36, y, f'{organization_legal_name()} — Accountant report')
-    y -= 16
-    pdf.setFont('Helvetica', 9)
-    pdf.drawString(36, y, f'{title} · {report["period_label"]} · {report["start_date"]} to {report["end_date"]}')
-    y -= 18
-    pdf.setFont('Helvetica-Bold', 8)
-    col_width = max(60, (width - 72) / max(len(headers), 1))
-    x = 36
-    for header in headers:
-        pdf.drawString(x, y, str(header)[:18])
-        x += col_width
-    y -= 6
-    pdf.line(36, y, width - 36, y)
-    y -= 12
-    pdf.setFont('Helvetica', 7)
+    page = landscape(A4)
+    doc = SimpleDocTemplate(
+        buffer, pagesize=page, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=32,
+        title=f'{organization_short_name()} {title}',
+    )
+    usable = page[0] - doc.leftMargin - doc.rightMargin
+    header_style = ParagraphStyle(
+        'acct-head', fontName='Helvetica-Bold', fontSize=7.5, leading=9, textColor=colors.white,
+    )
+    cell_style = ParagraphStyle(
+        'acct-cell', fontName='Helvetica', fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1f2937'),
+    )
+    money_style = ParagraphStyle(
+        'acct-money', parent=cell_style, alignment=TA_RIGHT, fontName='Helvetica',
+    )
+    title_style = ParagraphStyle(
+        'acct-title', fontName='Helvetica-Bold', fontSize=13, leading=16, textColor=colors.HexColor('#102033'),
+    )
+    sub_style = ParagraphStyle(
+        'acct-sub', fontName='Helvetica', fontSize=9, leading=12, textColor=colors.HexColor('#334155'),
+    )
+    period = report.get('period_label') or f'{report["start_date"]} to {report["end_date"]}'
+    extra = report.get('filter_label') or ''
+    subtitle = f'{title} · {period}'
+    if extra and extra not in subtitle:
+        subtitle = f'{subtitle} · {extra}'
+    subtitle = f'{subtitle} · {len(rows)} row{"s" if len(rows) != 1 else ""}'
+    story = [
+        Paragraph(escape(f'{organization_legal_name()} — Accountant report'), title_style),
+        Spacer(1, 4),
+        Paragraph(escape(subtitle), sub_style),
+        Spacer(1, 10),
+    ]
+    data = [[Paragraph(escape(header), header_style) for header in headers]]
     for row in rows:
-        if y < 40:
-            pdf.showPage()
-            y = height - 40
-            pdf.setFont('Helvetica', 7)
-        x = 36
-        for cell in row:
-            text = f'{cell:.2f}' if isinstance(cell, Decimal) else str(cell)
-            pdf.drawString(x, y, text[:22])
-            x += col_width
-        y -= 11
-    pdf.save()
+        data.append([
+            _pdf_cell(cell, header, cell_style, money_style)
+            for header, cell in zip(headers, row)
+        ])
+    if len(data) == 1:
+        data.append([Paragraph('No rows in this period.', cell_style)] + [Paragraph('', cell_style) for _ in headers[1:]])
+    table = Table(data, repeatRows=1, colWidths=_pdf_column_widths(headers, usable))
+    style_commands = [
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#102033')),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+        ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f4f7fb')]),
+        ('LINEBELOW', (0, 0), (-1, 0), 0, colors.HexColor('#102033')),
+        ('LINEBELOW', (0, 1), (-1, -2), 0.2, colors.HexColor('#e2e8f0')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+    ]
+    for index, header in enumerate(headers):
+        if header in _PDF_MONEY_HEADERS:
+            style_commands.append(('ALIGN', (index, 0), (index, -1), 'RIGHT'))
+    table.setStyle(TableStyle(style_commands))
+    story.append(table)
+
+    def _paint_page(canvas, document):
+        canvas.saveState()
+        canvas.setStrokeColor(colors.HexColor('#e2e8f0'))
+        canvas.line(document.leftMargin, 22, page[0] - document.rightMargin, 22)
+        canvas.setFont('Helvetica', 8)
+        canvas.setFillColor(colors.HexColor('#64748b'))
+        canvas.drawString(document.leftMargin, 12, organization_short_name())
+        canvas.drawRightString(page[0] - document.rightMargin, 12, f'Page {document.page}')
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_paint_page, onLaterPages=_paint_page)
     response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{basename}.pdf"'
     return response

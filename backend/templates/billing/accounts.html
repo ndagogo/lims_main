@@ -33,7 +33,7 @@
   <p class="small muted">Invoices with a pending discount request are held until review is finished.</p>
   <div class="table-responsive">
     <table class="table align-middle">
-      <thead><tr><th>Patient</th><th>Visit</th><th>Tests</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Patient</th><th>Visit</th><th>Registered</th><th>Tests</th><th>Balance</th><th>Status</th><th></th></tr></thead>
       <tbody>
         {% for invoice in dues %}
           <tr>
@@ -42,6 +42,7 @@
               <div class="small muted">{{ invoice.visit.patient.uhid }} · {{ invoice.visit.patient.phone_number }}</div>
             </td>
             <td>{{ invoice.visit.visit_id }}<div class="small muted">{{ invoice.invoice_number }} · {{ invoice.visit.centre.code }}</div></td>
+            <td class="small text-nowrap">{{ invoice.visit.created_at|date:"d M Y, H:i" }}</td>
             <td>{% for item in invoice.items.all %}{{ item.description }}{% if not forloop.last %}, {% endif %}{% empty %}No tests{% endfor %}</td>
             <td>₦{{ invoice.balance|floatformat:2 }}</td>
             <td>
@@ -55,7 +56,7 @@
             <td><a class="btn btn-sm btn-primary" href="?q={{ due_query|urlencode }}&due={{ invoice.pk }}">Select</a></td>
           </tr>
         {% empty %}
-          <tr><td colspan="6" class="muted text-center py-4">No invoices ready to collect. Check discount requests below if one is waiting for approval.</td></tr>
+          <tr><td colspan="7" class="muted text-center py-4">No invoices ready to collect. Check discount requests below if one is waiting for approval.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -220,13 +221,14 @@
   <h2 class="h5">Invoices</h2>
   <div class="table-responsive">
     <table class="table align-middle">
-      <thead><tr><th>Invoice</th><th>Visit</th><th>Patient</th><th>Total</th><th>Status</th><th>Cancel</th><th>Reprint Invoice</th></tr></thead>
+      <thead><tr><th>Invoice</th><th>Visit</th><th>Patient</th><th>Registered</th><th>Total</th><th>Status</th><th>Cancel</th><th>Reprint Invoice</th></tr></thead>
       <tbody>
         {% for invoice in invoices %}
           <tr>
             <td>{{ invoice.invoice_number }}</td>
             <td>{{ invoice.visit.visit_id }}</td>
             <td>{{ invoice.visit.patient.first_name }} {{ invoice.visit.patient.last_name }}</td>
+            <td class="small text-nowrap">{{ invoice.visit.created_at|date:"d M Y, H:i" }}</td>
             <td>₦{{ invoice.total|floatformat:2 }}</td>
             <td>
               {% if invoice.status == 'PAID' %}<span class="badge badge-soft">Paid</span>
@@ -252,7 +254,7 @@
               {% endif %}
             </td>
           </tr>
-        {% empty %}<tr><td colspan="7" class="muted text-center py-4">No invoices for your centres.</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="8" class="muted text-center py-4">No invoices for your centres.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

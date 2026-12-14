@@ -42,12 +42,14 @@
             {% for centre in centres %}<option value="{{ centre.pk }}">{{ centre.code }} — {{ centre.name }}</option>{% endfor %}
           </select>
         </div>
-        <div class="col-md-6"><label class="form-label">Doctor code</label><input class="form-control" name="doctor_code" required></div>
+        <div class="col-12">
+          <div class="form-text mb-0">The doctor code is assigned on save: centre code, the doctor’s initials, then the next number from 00001.</div>
+        </div>
         <div class="col-md-3"><label class="form-label">Title</label><input class="form-control" name="title"></div>
         <div class="col-md-4"><label class="form-label">First name</label><input class="form-control" name="first_name" required></div>
         <div class="col-md-5"><label class="form-label">Last name</label><input class="form-control" name="last_name" required></div>
         <div class="col-md-6"><label class="form-label">Facility</label><input class="form-control" name="facility_name"></div>
-        <div class="col-md-6"><label class="form-label">Phone</label><input class="form-control" name="phone"></div>
+        <div class="col-md-6"><label class="form-label">Phone</label><input class="form-control" name="phone" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{0,11}" placeholder="08031234567"><div class="form-text">Up to 11 digits.</div></div>
         <div class="col-md-6"><label class="form-label">Email</label><input class="form-control" type="email" name="email"></div>
         {% include "catalog/_doctor_profile_fields.html" with appear_id="create-appear-on-reports" selected=None %}
         <div class="col-md-3">
@@ -84,12 +86,12 @@
               {% for centre in centres %}<option value="{{ centre.pk }}" {% if selected.centre_id == centre.pk %}selected{% endif %}>{{ centre.code }} — {{ centre.name }}</option>{% endfor %}
             </select>
           </div>
-          <div class="col-md-6"><label class="form-label">Doctor code</label><input class="form-control" name="doctor_code" value="{{ selected.doctor_code }}" required></div>
+          <div class="col-md-6"><label class="form-label">Doctor code</label><input class="form-control" value="{{ selected.doctor_code }}" readonly></div>
           <div class="col-md-3"><label class="form-label">Title</label><input class="form-control" name="title" value="{{ selected.title }}"></div>
           <div class="col-md-4"><label class="form-label">First name</label><input class="form-control" name="first_name" value="{{ selected.first_name }}" required></div>
           <div class="col-md-5"><label class="form-label">Last name</label><input class="form-control" name="last_name" value="{{ selected.last_name }}" required></div>
           <div class="col-md-6"><label class="form-label">Facility</label><input class="form-control" name="facility_name" value="{{ selected.facility_name }}"></div>
-          <div class="col-md-6"><label class="form-label">Phone</label><input class="form-control" name="phone" value="{{ selected.phone }}"></div>
+          <div class="col-md-6"><label class="form-label">Phone</label><input class="form-control" name="phone" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{0,11}" value="{{ selected.phone }}" placeholder="08031234567"><div class="form-text">Up to 11 digits.</div></div>
           <div class="col-md-6"><label class="form-label">Email</label><input class="form-control" type="email" name="email" value="{{ selected.email }}"></div>
           {% include "catalog/_doctor_profile_fields.html" with appear_id="edit-appear-on-reports" %}
           <div class="col-md-3">

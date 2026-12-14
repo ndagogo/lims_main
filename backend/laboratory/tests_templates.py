@@ -125,3 +125,36 @@ class TemplateRequirementsTests(TestCase):
         self.assertEqual(result.configuration_snapshot['parameters'][
             next(i for i, p in enumerate(result.configuration_snapshot['parameters']) if p['code'] == 'HGB')
         ]['unit'], 'g/dL')
+
+    def test_plain_copy_omits_template_header_and_footer(self):
+        from laboratory.reports import build_result_pdf
+
+        result = LabResult.objects.create(sample=self.sample, status='AUTHENTICATED', entered_by=self.user)
+        result.configuration_snapshot = {
+            'format': {
+                'centre_name': 'CENTRE-HEADER-MARK',
+                'footer_text': 'CENTRE-FOOTER-MARK',
+                'show_logo': False,
+                'show_authenticator_signature': False,
+            },
+            'template': {
+                'report_header': 'TPL-HEADER-MARK',
+                'report_footer': 'TPL-FOOTER-MARK',
+                'report_title': 'CBC',
+            },
+            'parameters': [],
+        }
+        result.save(update_fields=['configuration_snapshot', 'updated_at'])
+        import io
+        from pypdf import PdfReader
+
+        def text_of(payload):
+            reader = PdfReader(io.BytesIO(payload))
+            return '\n'.join(page.extract_text() or '' for page in reader.pages)
+
+        plain = text_of(build_result_pdf(result, letterhead=False))
+        headed = text_of(build_result_pdf(result, letterhead=True))
+        self.assertIn('Ada Okeke', plain)
+        for mark in ('CENTRE-HEADER-MARK', 'CENTRE-FOOTER-MARK', 'TPL-HEADER-MARK', 'TPL-FOOTER-MARK'):
+            self.assertNotIn(mark, plain)
+            self.assertIn(mark, headed)

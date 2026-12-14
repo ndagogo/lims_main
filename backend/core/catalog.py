@@ -805,25 +805,34 @@ def handle_doctors_post(request):
     return redirect('catalog-doctors')
 
 
+def _limited_digits(raw, *, label, limit):
+    import re
+    cleaned = re.sub(r'[\s\-()]', '', raw or '')
+    if not cleaned:
+        return ''
+    if not cleaned.isdigit() or len(cleaned) > limit:
+        raise ValidationError(f'{label} must be at most {limit} digits.')
+    return cleaned
+
+
 def _save_doctor(request, doctor):
     from django.contrib.auth import get_user_model
+    from referrals.codes import allocate_doctor_code
     centre = get_object_or_404(Centre, pk=request.POST.get('centre'))
     if doctor and doctor.is_default_placeholder and doctor.centre_id != centre.pk:
         raise ValidationError('DEFAULT DOCTOR stays on its home centre.')
-    doctor_code = _text(request.POST, 'doctor_code').upper()
     first_name = _text(request.POST, 'first_name')
     last_name = _text(request.POST, 'last_name')
-    if not doctor_code or not first_name or not last_name:
-        raise ValidationError('Doctor code, first name, and last name are required.')
+    if not first_name or not last_name:
+        raise ValidationError('First name and last name are required.')
     commission_type = _text(request.POST, 'commission_type') or 'PERCENT'
     if commission_type not in dict(ReferralDoctor._meta.get_field('commission_type').choices):
         raise ValidationError('Choose a valid commission type.')
     commission_value = _decimal(request.POST, 'commission_value')
     if commission_value < 0:
         raise ValidationError('Commission value cannot be negative.')
-    account_number = _text(request.POST, 'account_number').replace(' ', '')
-    if account_number and not account_number.isdigit():
-        raise ValidationError('Account number should contain digits only.')
+    account_number = _limited_digits(_text(request.POST, 'account_number'), label='Account number', limit=10)
+    phone = _limited_digits(_text(request.POST, 'phone'), label='Phone', limit=11)
     onboarded_by = None
     onboarded_id = _text(request.POST, 'onboarded_by')
     if onboarded_id:
@@ -836,6 +845,7 @@ def _save_doctor(request, doctor):
         appear_on_reports = True
     else:
         appear_on_reports = doctor.appear_on_reports
+    doctor_code = doctor.doctor_code if doctor is not None else allocate_doctor_code(centre, first_name, last_name)
     fields = {
         'centre': centre,
         'doctor_code': doctor_code,
@@ -843,7 +853,7 @@ def _save_doctor(request, doctor):
         'first_name': first_name,
         'last_name': last_name,
         'facility_name': _text(request.POST, 'facility_name'),
-        'phone': _text(request.POST, 'phone'),
+        'phone': phone,
         'email': _text(request.POST, 'email'),
         'commission_type': commission_type,
         'commission_value': commission_value,
@@ -1234,6 +1244,7 @@ def _save_centre(request, centre):
             else True
         ),
         'allow_same_user_result_lifecycle': _checked(request.POST, 'allow_same_user_result_lifecycle'),
+        'require_patient_form': _checked(request.POST, 'require_patient_form'),
         'is_active': _checked(request.POST, 'is_active') if centre or request.POST.get('is_active_submitted') else True,
     }
     with transaction.atomic():
@@ -1281,6 +1292,7 @@ def _save_centre(request, centre):
                 'has_logo': bool(centre.logo),
                 'phones': len(phone_rows),
                 'receipt_phones': sum(1 for row in phone_rows if row.get('show_on_receipt')),
+                'require_patient_form': centre.require_patient_form,
             },
             centre=centre,
         )

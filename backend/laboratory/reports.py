@@ -163,7 +163,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
     y -= 14
 
     tpl = snap.get('template') if isinstance(snap.get('template'), dict) else {}
-    if tpl.get('report_header'):
+    if letterhead and tpl.get('report_header'):
         pdf.setFont(f'{font}-Oblique' if font == 'Helvetica' else font, max(8, size - 1))
         for chunk in _wrap(tpl['report_header'], 95):
             if y < margin + 72:
@@ -310,6 +310,17 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
                 y = height - margin
             pdf.drawString(margin, y, chunk)
             y -= 13
+
+    report_footer = (tpl.get('report_footer') or '').strip()
+    if letterhead and report_footer:
+        y -= 10
+        pdf.setFont(font, max(8, size - 1))
+        for chunk in _wrap(report_footer, 95):
+            if y < margin + 72:
+                pdf.showPage()
+                y = height - margin
+            pdf.drawString(margin, y, chunk)
+            y -= 12
 
     if auth and result.status in ('AUTHENTICATED', 'RELEASED', 'AMENDED') and fmt.get('show_authenticator_signature', True):
         if y < margin + 120:

@@ -9,7 +9,7 @@ from django.conf import settings
 from django.utils import timezone
 
 
-def build_radiology_report_pdf(report, *, watermark_text=None):
+def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
     """Finished radiology result PDF (centre letterhead + frozen body + signature).
 
     watermark_text:
@@ -58,15 +58,19 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
     from core.report_stationery import image_file
 
     identity = _identity_rows(report, snap)
-    header_lines = _letterhead_lines(fmt, centre)
-    header_image = image_file(fmt, 'header_file')
-    footer_image = image_file(fmt, 'footer_file')
-    logo_extra = 6 * mm if (fmt.get('show_logo') and fmt.get('logo_path') and not header_image) else 0
-    if header_image:
+    header_lines = _letterhead_lines(fmt, centre) if letterhead else []
+    header_image = image_file(fmt, 'header_file') if letterhead else ''
+    footer_image = image_file(fmt, 'footer_file') if letterhead else ''
+    logo_extra = 6 * mm if (letterhead and fmt.get('show_logo') and fmt.get('logo_path') and not header_image) else 0
+    if not letterhead:
+        top_reserve = 0
+        bottom_extra = 0
+    elif header_image:
         top_reserve = 32 * mm
+        bottom_extra = 16 * mm if footer_image else 0
     else:
         top_reserve = 12 * mm + logo_extra + (4 * mm * len(header_lines))
-    bottom_extra = 16 * mm if footer_image else 0
+        bottom_extra = 16 * mm if footer_image else 0
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -138,7 +142,7 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
     story.append(Spacer(1, 14))
 
     header_note = (snap.get('template') or {}).get('report_header') or ''
-    if header_note.strip() and header_note.strip() not in (snap.get('findings') or report.findings or ''):
+    if letterhead and header_note.strip() and header_note.strip() not in (snap.get('findings') or report.findings or ''):
         story.append(Paragraph(_markup(header_note), body_style))
         story.append(Spacer(1, 8))
 
@@ -212,14 +216,18 @@ def build_radiology_report_pdf(report, *, watermark_text=None):
         'accent': accent, 'ink': ink, 'mute': mute, 'header_lines': header_lines,
         'title': _study_title(report, fmt), 'margin': margin, 'visit_id': visit.visit_id,
         'header_image': header_image, 'footer_image': footer_image,
+        'letterhead': letterhead,
     }
 
     def _paint(pdf, document):
         _paint_page(pdf, document, ctx)
 
     doc.build(story, onFirstPage=_paint, onLaterPages=_paint)
+    raw = buffer.getvalue()
+    if not letterhead:
+        return raw
     from core.report_stationery import apply_pdf_stationery
-    return apply_pdf_stationery(buffer.getvalue(), fmt)
+    return apply_pdf_stationery(raw, fmt)
 
 
 def _identity_rows(report, snap):
@@ -487,6 +495,10 @@ def _paint_page(pdf, doc, ctx):
         pdf.drawCentredString(0, 0, watermark[:80])
         pdf.restoreState()
         pdf.saveState()
+
+    if not ctx.get('letterhead', True):
+        pdf.restoreState()
+        return
 
     if (fmt.get('layout_style') or '') == 'MODERN':
         pdf.setFillColor(ctx['accent'])

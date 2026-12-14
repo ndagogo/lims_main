@@ -827,6 +827,7 @@ def referring_doctor_remap(request):
                 else f'{current.title} {current.first_name} {current.last_name}'.strip()
             ),
             'has_request_form': visit_has_request_form(visit),
+            'require_patient_form': visit.centre.require_patient_form,
             'doctors': rows,
         }
 
@@ -998,6 +999,16 @@ def accounts_reports(request):
 
 
 @login_required
+def accounts_report_view(request):
+    """On-screen copy of the filtered accountant report, opened in its own window."""
+    require_workspace(request.user, 'accounts')
+    if not is_accountant(request.user):
+        messages.error(request, 'Only an accountant can open financial reports.')
+        return redirect('accounts-workspace')
+    return render(request, 'billing/accountant_report_view.html', build_accountant_context(request))
+
+
+@login_required
 def accounts_export(request):
     require_workspace(request.user, 'accounts')
     return export_accountant_report(request)
@@ -1129,10 +1140,13 @@ def _lab_flash(request, handler, redirect_name, *, stage_param='stage'):
         if batch and stage in ('receive', 'process'):
             params['batch'] = batch
         if stage == 'entry':
-            for key in ('esel', 'evid', 'esid', 'egroup', 'etest', 'efrom', 'eto', 'eloc', 'echannel', 'elist', 'etemplate'):
+            for key in ('esel', 'evid', 'esid', 'egroup', 'etest', 'efrom', 'eto', 'eloc', 'echannel', 'elist', 'etemplate', 'evisit'):
                 value = (request.POST.get(key) or '').strip()
                 if value:
                     params[key] = value
+            if (request.POST.get('action') or '') == 'reject_entry':
+                params.pop('esel', None)
+                return redirect(f"{reverse(redirect_name)}?{urlencode(params)}")
             if request.POST.get('sample') and 'esel' not in params:
                 params['esel'] = request.POST.get('sample')
             multi = [v for v in request.POST.getlist('sample_ids') if v] or [v for v in request.POST.getlist('emulti') if v]

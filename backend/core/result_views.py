@@ -251,8 +251,13 @@ def radiology_report_preview(request, pk):
         blockers = check_visit_release(report.exam.order.visit, check_workflow=False)
         if blockers:
             return HttpResponse(PREVIEW_BLOCKED_MESSAGE, status=403, content_type='text/plain; charset=utf-8')
+    from core.dispatch_desk import letterhead_for_copy
     from radiology.reports import build_radiology_report_pdf
-    payload = build_radiology_report_pdf(report)
+    if 'letterhead' in request.GET:
+        letterhead = request.GET.get('letterhead', '1') != '0'
+    else:
+        letterhead = letterhead_for_copy('RADIOLOGY', report.pk)
+    payload = build_radiology_report_pdf(report, letterhead=letterhead)
     visit_id = report.exam.order.visit.visit_id
     label = {
         'FINAL': 'unverified',

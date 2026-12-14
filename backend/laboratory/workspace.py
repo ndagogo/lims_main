@@ -337,6 +337,8 @@ def handle_laboratory_post(request):
         return _finish(*call_action(SampleViewSet, 'enter_result', user, post.get('sample'), payload), 'Draft result saved.')
     if action == 'enter_results':
         return _enter_results_multi(request, [v for v in post.getlist('sample_ids') if v])
+    if action == 'reject_entry':
+        return _reject_entry_results(request, [v for v in post.getlist('sample_ids') if v])
     if action == 'submit_review':
         return _finish(*call_action(LabResultViewSet, 'submit_review', user, post.get('result'), {'note': post.get('note', '')}), 'Result submitted for review.')
     if action == 'review':
@@ -1429,9 +1431,166 @@ def _entry_panel_for_sample(sample, *, preferred_template=None):
     }
 
 
+def _entry_chip(queryset, chip):
+    from django.db.models import Q
+
+    if chip == 'stat':
+        return queryset.filter(order__stat__name__icontains='stat')
+    if chip == 'retest':
+        return queryset.filter(recollection_of__isnull=False)
+    if chip == 'outsourced':
+        return queryset.filter(Q(order__test__default_outsource=True) | Q(order__test__is_outsourceable=True))
+    return queryset
+
+
+def _entry_pending_patients(queryset):
+    """One row per visit, latest activity first."""
+    rows = []
+    seen = {}
+    for sample in queryset:
+        visit = sample.order.visit
+        patient = visit.patient
+        row = seen.get(visit.pk)
+        if row is None:
+            name = ' '.join(
+                part for part in (patient.title, patient.first_name, patient.last_name) if part
+            ).strip()
+            row = {
+                'visit_pk': str(visit.pk),
+                'visit_id': visit.visit_id,
+                'visit_date': visit.created_at,
+                'uhid': patient.uhid or '',
+                'name': name,
+                'mobile': f'{patient.phone_country_code} {patient.phone_number}'.strip(),
+                'sample_ids': [],
+            }
+            seen[visit.pk] = row
+            rows.append(row)
+        if sample.sample_id not in row['sample_ids']:
+            row['sample_ids'].append(sample.sample_id)
+    for row in rows:
+        ids = row['sample_ids']
+        row['sample_label'] = ids[0] if len(ids) == 1 else f'{ids[0]} +{len(ids) - 1}'
+    return rows
+
+
+def _return_order_to_department_receive(order, user, note):
+    """Move the order workflow back to the step that Department Receiving accepts from."""
+    from workflows.models import OrderWorkflowEvent, OrderWorkflowInstance, WorkflowTransition
+
+    instance = OrderWorkflowInstance.objects.filter(lab_order=order).select_related(
+        'current_step', 'workflow',
+    ).first()
+    if instance is None:
+        return
+    transition = (
+        WorkflowTransition.objects.filter(workflow=instance.workflow, action='receive')
+        .select_related('from_step')
+        .order_by('from_step__sort_order')
+        .first()
+    )
+    if transition is None:
+        return
+    target = transition.from_step
+    if instance.current_step_id != target.pk or instance.completed:
+        OrderWorkflowEvent.objects.create(
+            instance=instance,
+            from_step=instance.current_step,
+            to_step=target,
+            action='return_department',
+            actor=user if getattr(user, 'is_authenticated', False) else None,
+            note=(note or '')[:500],
+        )
+        instance.current_step = target
+    instance.completed = False
+    instance.completed_at = None
+    instance.save(update_fields=['current_step', 'completed', 'completed_at', 'updated_at'])
+
+
+def _reject_entry_results(request, sample_ids):
+    """Send selected result-entry tests back to Department Receiving."""
+    from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
+    from django.db import transaction
+    from django.utils import timezone
+
+    from laboratory.api import require, set_status
+    from laboratory.models import Sample
+
+    ids = []
+    seen = set()
+    for value in sample_ids or []:
+        value = str(value).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ids.append(value)
+    if not ids:
+        return False, 'Select at least one test to reject.'
+    reason = (request.POST.get('reject_reason') or '').strip()
+    if not reason:
+        return False, 'Enter a reason for result rejection.'
+    ok = 0
+    errors = []
+    for sample_id in ids:
+        sample = (
+            Sample.objects.select_related('order', 'centre')
+            .filter(pk=sample_id)
+            .first()
+        )
+        if sample is None:
+            errors.append('A selected test could not be found.')
+            continue
+        try:
+            require(request.user, sample.centre, 'can_edit')
+        except (PermissionDenied, ValidationError) as exc:
+            errors.append(str(exc))
+            continue
+        if sample.status not in ('PROCESSING', 'RESULT_ENTERED'):
+            errors.append(f'{sample.sample_id} is not waiting for result entry.')
+            continue
+        try:
+            result = sample.result
+        except ObjectDoesNotExist:
+            result = None
+        if result is not None and result.status != 'DRAFT':
+            errors.append(f'{sample.sample_id} has already left result entry.')
+            continue
+        membership = sample.batch_memberships.select_related('batch').order_by('-created_at').first()
+        if membership is None:
+            errors.append(f'{sample.sample_id} is not on a department batch.')
+            continue
+        try:
+            with transaction.atomic():
+                if result is not None:
+                    result.reviews.all().delete()
+                    result.values.all().delete()
+                    result.delete()
+                now = timezone.now()
+                for record in sample.processing_records.filter(completed_at__isnull=True):
+                    record.completed_at = now
+                    record.notes = (f'{record.notes}\nReturned to department receiving.').strip()
+                    record.save(update_fields=['completed_at', 'notes', 'updated_at'])
+                _return_order_to_department_receive(sample.order, request.user, reason)
+                set_status(sample, request, 'BATCHED', 'RESULT_ENTRY_REJECTED', reason)
+                membership.receive_disposition = 'PENDING'
+                membership.remarks = reason[:255]
+                membership.save(update_fields=['receive_disposition', 'remarks', 'updated_at'])
+                batch = membership.batch
+                if batch.status not in ('DISPATCHED', 'RECEIVED'):
+                    batch.status = 'RECEIVED'
+                    batch.save(update_fields=['status', 'updated_at'])
+            ok += 1
+        except Exception as exc:
+            errors.append(f'{sample.sample_id}: {exc}')
+    if ok and not errors:
+        return True, f'{ok} test(s) returned to Department Receiving.'
+    if ok and errors:
+        return False, f'Returned {ok} test(s). Others were not returned: {errors[0]}'
+    return False, errors[0] if errors else 'Could not reject the selected tests.'
+
+
 def _build_entry_context(request, samples, centre_rows):
     """Result-entry workbench: filtered worklist plus multi-select parameter panels."""
-    from django.db.models import Q
     from django.utils.dateparse import parse_date
     from urllib.parse import urlencode
 
@@ -1441,82 +1600,107 @@ def _build_entry_context(request, samples, centre_rows):
     from referrals.models import ReferralAttribution
 
     filters = _entry_filters(request)
+    filters['evisit'] = (request.GET.get('evisit') or '').strip()
     # Accept at Department Receiving starts processing and opens Result Entry —
-    # no separate Complete processing gate.
-    queue = samples.filter(status__in=['PROCESSING', 'RESULT_ENTERED'])
-    if filters['evid']:
-        queue = queue.filter(order__visit__visit_id__icontains=filters['evid'])
-    if filters['esid']:
-        queue = queue.filter(sample_id__icontains=filters['esid'])
+    # no separate Complete processing gate. The desk shows one patient's tests.
+    ready = samples.filter(status__in=['PROCESSING', 'RESULT_ENTERED']).select_related(
+        'order__visit__patient', 'order__visit__centre', 'order__visit__client',
+        'order__test__service_group', 'order__stat', 'centre',
+    )
     if filters['egroup'].isdigit():
-        queue = queue.filter(order__test__service_group_id=int(filters['egroup']))
-    if filters['etest']:
-        queue = queue.filter(order__test__name__icontains=filters['etest'])
+        ready = ready.filter(order__test__service_group_id=int(filters['egroup']))
     start = parse_date(filters['efrom'])
     end = parse_date(filters['eto'])
     if start:
-        queue = queue.filter(collected_at__date__gte=start)
+        ready = ready.filter(collected_at__date__gte=start)
     if end:
-        queue = queue.filter(collected_at__date__lte=end)
+        ready = ready.filter(collected_at__date__lte=end)
     if filters['eloc']:
-        queue = queue.filter(centre_id=filters['eloc'])
+        ready = ready.filter(centre_id=filters['eloc'])
     if filters['echannel']:
-        queue = queue.filter(order__visit__referral_source=filters['echannel'])
-    chip = filters['elist']
-    if chip == 'stat':
-        queue = queue.filter(order__stat__name__icontains='stat')
-    elif chip == 'retest':
-        queue = queue.filter(recollection_of__isnull=False)
-    elif chip == 'outsourced':
-        queue = queue.filter(Q(order__test__default_outsource=True) | Q(order__test__is_outsourceable=True))
-    queue = queue.order_by('-updated_at')
-    page = paginate(request, queue, 'spage')
-    for sample in page.object_list:
-        sample.tat_label = _tat_label(sample)
-        sample.result_row = _result_of(sample)
+        ready = ready.filter(order__visit__referral_source=filters['echannel'])
+    ready = _entry_chip(ready, filters['elist'])
+    pending_patients = _entry_pending_patients(ready.order_by('-updated_at', 'sample_id'))
+
+    visit = None
+    if filters['evisit']:
+        from uuid import UUID
+        try:
+            UUID(str(filters['evisit']))
+            evisit_ok = True
+        except (TypeError, ValueError, AttributeError):
+            evisit_ok = False
+        held = ready.filter(order__visit_id=filters['evisit']).order_by('-updated_at').first() if evisit_ok else None
+        if held is not None:
+            visit_text = (held.order.visit.visit_id or '').lower()
+            evid = filters['evid'].lower()
+            evid_ok = not evid or evid in visit_text
+            esid_ok = (
+                not filters['esid']
+                or ready.filter(order__visit_id=filters['evisit'], sample_id__icontains=filters['esid']).exists()
+            )
+            etest_ok = (
+                not filters['etest']
+                or ready.filter(
+                    order__visit_id=filters['evisit'], order__test__name__icontains=filters['etest'],
+                ).exists()
+            )
+            if evid_ok and esid_ok and etest_ok:
+                visit = held.order.visit
+    if visit is None:
+        narrowed = ready
+        if filters['evid']:
+            narrowed = narrowed.filter(order__visit__visit_id__icontains=filters['evid'])
+        if filters['esid']:
+            narrowed = narrowed.filter(sample_id__icontains=filters['esid'])
+        if filters['etest']:
+            narrowed = narrowed.filter(order__test__name__icontains=filters['etest'])
+        picked = narrowed.order_by('-updated_at').first() or ready.order_by('-updated_at').first()
+        visit = picked.order.visit if picked is not None else None
+
+    visit_samples = []
+    if visit is not None:
+        filters['evisit'] = str(visit.pk)
+        visit_qs = ready.filter(order__visit=visit)
+        if filters['esid'] and visit_qs.filter(sample_id__icontains=filters['esid']).exists():
+            visit_qs = visit_qs.filter(sample_id__icontains=filters['esid'])
+        if filters['etest'] and visit_qs.filter(order__test__name__icontains=filters['etest']).exists():
+            visit_qs = visit_qs.filter(order__test__name__icontains=filters['etest'])
+        visit_samples = list(visit_qs.order_by('order__test__name', 'sample_id'))
 
     selected_ids = list(filters['emulti'])
-    selected_rows = []
-    if selected_ids:
-        from django.core.exceptions import ValidationError
-        for sid in selected_ids:
-            try:
-                row = queue.filter(pk=sid).first()
-            except (ValidationError, ValueError):
-                row = None
-            if row is not None:
-                selected_rows.append(row)
-    if not selected_rows and page.object_list:
-        selected_rows = [page.object_list[0]]
-        selected_ids = [str(selected_rows[0].pk)]
-        filters['esel'] = selected_ids[0]
-        filters['emulti'] = selected_ids
+    visit_ids = {str(sample.pk) for sample in visit_samples}
+    selected_ids = [sid for sid in selected_ids if sid in visit_ids]
+    selected_rows = [sample for sample in visit_samples if str(sample.pk) in set(selected_ids)]
+    selected_ids = [str(sample.pk) for sample in selected_rows]
+    filters['emulti'] = selected_ids
+    filters['esel'] = selected_ids[0] if selected_ids else ''
+    for sample in visit_samples:
+        sample.tat_label = _tat_label(sample)
+        sample.result_row = _result_of(sample)
+        sample.is_entry_selected = str(sample.pk) in set(selected_ids)
 
-    # Keep multi-select on one visit (same patient) like the enterprise desk.
-    if selected_rows:
-        visit_id = selected_rows[0].order.visit_id
-        selected_rows = [row for row in selected_rows if row.order.visit_id == visit_id]
-        selected_ids = [str(row.pk) for row in selected_rows]
-        filters['emulti'] = selected_ids
-        filters['esel'] = selected_ids[0]
-        # Prefer showing other ready tests from the same visit in the worklist.
-        visit_peers = list(
-            queue.filter(order__visit_id=visit_id).order_by('order__test__name', 'sample_id')[:40]
-        )
-        if visit_peers:
-            for sample in visit_peers:
-                sample.tat_label = _tat_label(sample)
-                sample.result_row = _result_of(sample)
-            # Merge peers into the visible page list without breaking pagination object.
-            page_ids = {str(s.pk) for s in page.object_list}
-            for peer in visit_peers:
-                if str(peer.pk) not in page_ids:
-                    page.object_list.append(peer)
-                    page_ids.add(str(peer.pk))
-
-    selected_set = set(selected_ids)
-    for sample in page.object_list:
-        sample.is_entry_selected = str(sample.pk) in selected_set
+    entry_patient = None
+    if visit is not None:
+        patient = visit.patient
+        doctor = ''
+        attribution = ReferralAttribution.objects.select_related('doctor').filter(visit=visit).first()
+        if attribution and attribution.doctor_id:
+            doctor = str(attribution.doctor)
+        entry_patient = {
+            'uhid': patient.uhid,
+            'name': f'{patient.first_name} {patient.last_name}'.strip(),
+            'sex': patient.get_sex_display() if patient.sex else '',
+            'age': _age_label(patient),
+            'mobile': f'{patient.phone_country_code} {patient.phone_number}'.strip(),
+            'visit_id': visit.visit_id,
+            'visit_date': visit.created_at,
+            'client': (visit.client.name if visit.client_id else visit.client_name) or '',
+            'channel': visit.get_referral_source_display(),
+            'centre': visit.centre.name,
+            'doctor': doctor,
+            'client_phone': (visit.client.phone if visit.client_id else '') or '',
+        }
 
     work = None
     if selected_rows:
@@ -1530,12 +1714,6 @@ def _build_entry_context(request, samples, centre_rows):
         for index, sample in enumerate(selected_rows):
             pref = preferred if index == 0 else None
             panels.append(_entry_panel_for_sample(sample, preferred_template=pref))
-        visit = focus.order.visit
-        patient = visit.patient
-        doctor = ''
-        attribution = ReferralAttribution.objects.select_related('doctor').filter(visit=visit).first()
-        if attribution and attribution.doctor_id:
-            doctor = str(attribution.doctor)
         work = {
             'sample': focus,
             'panels': panels,
@@ -1544,29 +1722,15 @@ def _build_entry_context(request, samples, centre_rows):
             'fields': panels[0]['fields'] if panels else [],
             'templates': panels[0]['templates'] if panels else [],
             'analyzers': list(Analyzer.objects.filter(centre=focus.centre, is_active=True).order_by('name')),
-            'patient': {
-                'uhid': patient.uhid,
-                'name': f'{patient.first_name} {patient.last_name}'.strip(),
-                'sex': patient.get_sex_display() if patient.sex else '',
-                'age': _age_label(patient),
-                'mobile': f'{patient.phone_country_code} {patient.phone_number}'.strip(),
-                'visit_id': visit.visit_id,
-                'visit_date': visit.created_at,
-                'client': (visit.client.name if visit.client_id else visit.client_name) or '',
-                'channel': visit.get_referral_source_display(),
-                'centre': visit.centre.name,
-                'doctor': doctor,
-                'client_phone': (visit.client.phone if visit.client_id else '') or '',
-            },
+            'patient': entry_patient,
             'narrative': panels[0]['narrative'] if panels else '',
             'remarks': panels[0]['remarks'] if panels else '',
             'instrument_name': panels[0]['instrument_name'] if panels else '',
         }
 
-    base_filter = {
+    pick_base = {
         'stage': 'entry',
         'elist': filters['elist'],
-        'evid': filters['evid'],
         'esid': filters['esid'],
         'egroup': filters['egroup'],
         'etest': filters['etest'],
@@ -1575,9 +1739,20 @@ def _build_entry_context(request, samples, centre_rows):
         'eloc': filters['eloc'],
         'echannel': filters['echannel'],
     }
-    base_filter = {k: v for k, v in base_filter.items() if v}
+    pick_base = {k: v for k, v in pick_base.items() if v}
+    for row in pending_patients:
+        row['href'] = '?' + urlencode({**pick_base, 'evisit': row['visit_pk']})
+        row['is_current'] = bool(visit and row['visit_pk'] == str(visit.pk))
+
+    base_filter = dict(pick_base)
+    if filters.get('evisit'):
+        base_filter['evisit'] = filters['evisit']
+    if filters['evid']:
+        base_filter['evid'] = filters['evid']
     return {
-        'entry_samples': page,
+        'entry_samples': visit_samples,
+        'entry_pending': pending_patients,
+        'entry_patient': entry_patient,
         'entry_filters': filters,
         'entry_work': work,
         'entry_groups': ServiceGroup.objects.order_by('name'),

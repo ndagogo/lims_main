@@ -209,8 +209,12 @@ def patient_result_pdf(request, result_id):
     if patient is None:
         return redirect('portal-patient-login')
     result = _released_lab_result(patient, result_id)
+    from core.dispatch_desk import letterhead_for_copy
     from laboratory.reports import build_result_pdf
-    letterhead = request.GET.get('letterhead', '1') != '0'
+    if 'letterhead' in request.GET:
+        letterhead = request.GET.get('letterhead', '1') != '0'
+    else:
+        letterhead = letterhead_for_copy('LABORATORY', result.pk)
     payload = build_result_pdf(result, letterhead=letterhead)
     response = HttpResponse(payload, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{result.sample.sample_id}.pdf"'
@@ -239,8 +243,13 @@ def patient_imaging_pdf(request, report_id):
     if patient is None:
         return redirect('portal-patient-login')
     report = _released_imaging(patient, report_id)
+    from core.dispatch_desk import letterhead_for_copy
     from radiology.reports import build_radiology_report_pdf
-    payload = build_radiology_report_pdf(report)
+    if 'letterhead' in request.GET:
+        letterhead = request.GET.get('letterhead', '1') != '0'
+    else:
+        letterhead = letterhead_for_copy('RADIOLOGY', report.pk)
+    payload = build_radiology_report_pdf(report, letterhead=letterhead)
     response = HttpResponse(payload, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="imaging-{report.pk}.pdf"'
     return response

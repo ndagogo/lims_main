@@ -14,7 +14,7 @@ from core.result_views import (
 from core.views import (
     dashboard, patient_registration, patient_timeline, visit_audit_trail, patient_phone_lookup, patient_demographics,
     referring_doctor_remap,
-    accounts_workspace, accounts_reports, accounts_export, accounts_refunds, accounts_bill_edit,
+    accounts_workspace, accounts_reports, accounts_report_view, accounts_export, accounts_refunds, accounts_bill_edit,
     payment_receipt, invoice_reprint, laboratory_workspace, laboratory_tat, batch_report, sample_timeline,
     phlebotomy_workspace, radiology_workspace, radiology_performance, radiology_templates, radiology_template_builder, healthz,
     login_page, logout_page, password_change, account_profile, account_signature, download_patient_document, download_settlement_proof,
@@ -164,6 +164,7 @@ urlpatterns=[
     path('referrals/withdrawals/<uuid:pk>/proof/', download_settlement_proof, name='settlement-proof-download'),
     path('accounts/', accounts_workspace, name='accounts-workspace'),
     path('accounts/reports/', accounts_reports, name='accounts-reports'),
+    path('accounts/reports/view/', accounts_report_view, name='accounts-report-view'),
     path('accounts/export/', accounts_export, name='accounts-export'),
     path('accounts/refunds/', accounts_refunds, name='accounts-refunds'),
     path('accounts/bill-edit/', accounts_bill_edit, name='accounts-bill-edit'),

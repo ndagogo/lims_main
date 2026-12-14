@@ -127,3 +127,73 @@ class ResultEntryMultiSelectTests(TestCase):
         self.assertEqual(result.status, 'DRAFT')
         self.assertEqual(ResultValue.objects.get(result=result, parameter=param).value, '4.8')
         self.assertTrue(sample.processing_records.filter(completed_at__isnull=True).exists())
+
+    def test_entry_lists_only_the_latest_patient_until_one_is_chosen(self):
+        other = Patient.objects.create(first_name='Older', last_name='Patient', phone_number='08011110000')
+        other_visit = Visit.objects.create(patient=other, centre=self.centre, registered_by=self.user)
+        older_test = Test.objects.create(
+            code='OLD', name='Older Only Test', department='PATHOLOGY', department_code='3',
+            service_group=self.samples[0].order.test.service_group, specimen='Serum',
+        )
+        older_order = LabOrder.objects.create(visit=other_visit, test=older_test, price='1000')
+        Sample.objects.create(
+            order=older_order, centre=self.centre, status='PROCESSING',
+            collected_by=self.user, specimen_type='Serum',
+        )
+        for sample in self.samples:
+            sample.save(update_fields=['updated_at'])
+        latest = self.screen.get('/laboratory/?stage=entry')
+        self.assertEqual(latest.status_code, 200)
+        self.assertContains(latest, 'Pending for Result Entry')
+        self.assertContains(latest, 'Open patients ready for result entry')
+        self.assertContains(latest, 'Result Rejection')
+        self.assertContains(latest, 'FSH')
+        self.assertContains(latest, self.visit.visit_id)
+        self.assertContains(latest, other_visit.visit_id)
+        self.assertNotContains(latest, 'Older Only Test')
+
+        chosen = self.screen.get(f'/laboratory/?stage=entry&evisit={other_visit.pk}')
+        self.assertContains(chosen, 'Older Only Test')
+        self.assertContains(chosen, 'Tests for')
+        self.assertNotContains(chosen, 'FSH')
+
+    def test_result_rejection_returns_tests_to_department_receiving(self):
+        from laboratory.models import BatchSample, SampleBatch
+
+        sample = self.samples[0]
+        param = self.params[0]
+        batch = SampleBatch.objects.create(centre=self.centre, status='RECEIVED', created_by=self.user)
+        BatchSample.objects.create(
+            batch=batch, sample=sample, receive_disposition='ACCEPTED', added_by=self.user,
+        )
+        SampleProcessing.objects.create(
+            sample=sample, action='PROCESSING_STARTED', notes='Started on department accept',
+            performed_by=self.user,
+        )
+        result = LabResult.objects.create(sample=sample, status='DRAFT', entered_by=self.user, narrative='draft')
+        ResultValue.objects.create(result=result, parameter=param, value='8.2', flag='NORMAL')
+        sample.status = 'RESULT_ENTERED'
+        sample.save(update_fields=['status', 'updated_at'])
+
+        response = self.screen.post('/laboratory/', {
+            'action': 'reject_entry',
+            'stage': 'entry',
+            'evisit': str(self.visit.pk),
+            'sample_ids': [str(sample.pk)],
+            'reject_reason': 'Wrong sample labelled',
+        })
+        self.assertEqual(response.status_code, 302)
+        sample.refresh_from_db()
+        self.assertEqual(sample.status, 'BATCHED')
+        self.assertFalse(LabResult.objects.filter(sample=sample).exists())
+        self.assertFalse(sample.processing_records.filter(completed_at__isnull=True).exists())
+        line = BatchSample.objects.get(batch=batch, sample=sample)
+        self.assertEqual(line.receive_disposition, 'PENDING')
+        self.assertIn('Wrong sample', line.remarks)
+
+        entry = self.screen.get(f'/laboratory/?stage=entry&evisit={self.visit.pk}')
+        self.assertNotContains(entry, sample.sample_id)
+        self.assertContains(entry, self.samples[1].sample_id)
+
+        department = self.screen.get(f'/laboratory/?stage=process&batch={batch.pk}')
+        self.assertContains(department, f'name="accept" value="{sample.sample_id}"')

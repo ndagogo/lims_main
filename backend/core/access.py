@@ -216,6 +216,7 @@ LAB_ACTION_STAGES = {
     'complete_processing': 'process',
     'enter_result': 'entry',
     'enter_results': 'entry',
+    'reject_entry': 'entry',
     'submit_review': 'entry',
     'review': 'review',
     'first_review': 'review',

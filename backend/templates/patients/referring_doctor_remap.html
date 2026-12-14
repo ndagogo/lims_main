@@ -107,9 +107,13 @@
     const institutionSelect = box.querySelector('.institution-select');
     const status = box.querySelector('.request-form-status');
     if (status) {
-      status.innerHTML = data.has_request_form
-        ? '<span class="badge text-bg-success">Request form on file</span>'
-        : '<span class="badge text-bg-warning">Request form missing</span>';
+      if (data.has_request_form) {
+        status.innerHTML = '<span class="badge text-bg-success">Request form on file</span>';
+      } else if (data.require_patient_form === false) {
+        status.innerHTML = '<span class="badge text-bg-secondary">Form upload not required at this centre</span>';
+      } else {
+        status.innerHTML = '<span class="badge text-bg-warning">Request form missing</span>';
+      }
     }
     data.doctors.forEach((row) => {
       const option = document.createElement('option');
@@ -133,7 +137,7 @@
     syncInstitutions();
     const form = box.querySelector('.remap-form');
     form.addEventListener('submit', (event) => {
-      if (!data.has_request_form) {
+      if (data.require_patient_form !== false && !data.has_request_form) {
         event.preventDefault();
         window.alert(requestFormMsg);
         return;

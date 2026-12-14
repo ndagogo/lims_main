@@ -37,6 +37,14 @@ class BillingRoadmapTests(TestCase):
         codes = [b.code for b in blockers]
         self.assertIn('missing_document', codes)
 
+    def test_release_skips_form_when_centre_turns_upload_off(self):
+        self.centre.require_patient_form = False
+        self.centre.save(update_fields=['require_patient_form'])
+        blockers = check_visit_release(self.visit, check_workflow=False)
+        codes = [b.code for b in blockers]
+        self.assertNotIn('missing_document', codes)
+        self.assertIn('unpaid_invoice', codes)
+
     def test_release_blocked_when_invoice_not_fully_paid(self):
         from patients.models import PatientDocument
         from django.core.files.base import ContentFile

@@ -36,7 +36,7 @@
     </div>
     <div class="col-md-3">
       <label class="form-label">Registration centre</label>
-      <select name="centre" class="form-select centre-select" required><option value="">Choose centre</option>{% for centre in centres %}<option value="{{ centre.pk }}">{{ centre.code }} — {{ centre.name }}</option>{% endfor %}</select>
+      <select name="centre" class="form-select centre-select" required><option value="">Choose centre</option>{% for centre in centres %}<option value="{{ centre.pk }}" data-require-form="{% if centre.require_patient_form %}1{% else %}0{% endif %}">{{ centre.code }} — {{ centre.name }}</option>{% endfor %}</select>
     </div>
 
     <div class="col-md-2"><label class="form-label">Title</label><select name="title" id="field-title" class="form-select">{% for value, label in titles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
@@ -87,7 +87,7 @@
     <div class="col-md-4"><label class="form-label">Passport number</label><input name="passport_number" id="field-passport" class="form-control" maxlength="40"></div>
     {% include "patients/_visit_fields.html" %}
     {% include "patients/_tests.html" with prefix="new" %}
-    <div class="col-md-4"><label class="form-label">Clinical history or registration form</label><input name="document" type="file" accept=".pdf,.jpg,.jpeg,.png" class="form-control"><div class="form-text">PDF, JPEG, or PNG, maximum 10 MB.</div></div>
+    <div class="col-md-4"><label class="form-label">Clinical history or registration form</label><input name="document" type="file" accept=".pdf,.jpg,.jpeg,.png" class="form-control"><div class="form-text" id="patient-form-hint">PDF, JPEG, or PNG, maximum 10 MB. Choose a centre to see whether a scanned form is required.</div></div>
     <div class="col-md-4"><label class="form-label">Document type</label><select name="document_type" class="form-select"><option value="REGISTRATION">Registration form</option><option value="REFERRAL">Referral form</option><option value="OTHER">Other</option></select></div>
     <div class="col-12"><button class="btn btn-primary" type="submit" id="reg-submit">Save (Processed)</button></div>
   </form>
@@ -463,10 +463,27 @@ async function lookupPhone(phone) {
 }
 
 const form = document.getElementById('registration-form');
+function syncPatientFormHint() {
+  const hint = document.getElementById('patient-form-hint');
+  const select = form.querySelector('.centre-select');
+  if (!hint || !select) return;
+  const option = select.options[select.selectedIndex];
+  if (!option || !option.value) {
+    hint.textContent = 'PDF, JPEG, or PNG, maximum 10 MB. Choose a centre to see whether a scanned form is required.';
+    return;
+  }
+  if (option.dataset.requireForm === '0') {
+    hint.textContent = 'Optional for this centre. You can register without a scan. PDF, JPEG, or PNG, maximum 10 MB.';
+  } else {
+    hint.textContent = 'Required for this centre before results can be released. PDF, JPEG, or PNG, maximum 10 MB.';
+  }
+}
 form.addEventListener('change', (event) => {
   if (event.target.classList.contains('age-input')) applyEstimatedAgeToDob(form);
+  if (event.target.classList.contains('centre-select')) syncPatientFormHint();
   syncRegistration(form);
 });
+syncPatientFormHint();
 form.addEventListener('input', (event) => {
   if (event.target.classList.contains('phone-10')) {
     event.target.value = digitsOnly(event.target.value).slice(0, 10);

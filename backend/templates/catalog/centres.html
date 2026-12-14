@@ -96,6 +96,13 @@
           </div>
           <div class="form-text">For small centres where one lab manager holds all privileges. Leave off to keep separation of duties.</div>
         </div>
+        <div class="col-12">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="require_patient_form" id="create-require-patient-form" checked>
+            <label class="form-check-label" for="create-require-patient-form">Patient form upload required</label>
+          </div>
+          <div class="form-text">Enabled: a scanned registration or referral form must be on the visit before results are released and before a referring doctor is remapped. Disabled: this centre can skip the upload when it has no scanner.</div>
+        </div>
         <div class="col-md-3 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="is_active" id="create-centre-active" checked><label class="form-check-label" for="create-centre-active">Active</label></div></div>
         <div class="col-12"><button class="btn btn-primary" type="submit">Create centre</button></div>
       </form>
@@ -180,6 +187,13 @@
               <label class="form-check-label" for="edit-same-user-lifecycle">Allow same-user result lifecycle (entry → review → authenticate → release)</label>
             </div>
             <div class="form-text">For small centres where one lab manager holds all privileges. Leave off to keep separation of duties.</div>
+          </div>
+          <div class="col-12">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="require_patient_form" id="edit-require-patient-form" {% if selected.require_patient_form %}checked{% endif %}>
+              <label class="form-check-label" for="edit-require-patient-form">Patient form upload required</label>
+            </div>
+            <div class="form-text">Enabled: staff must file a scanned registration or referral form before result release and referring-doctor remap. Disabled: this centre can skip that upload.</div>
           </div>
           <div class="col-md-3 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="is_active" id="edit-centre-active" {% if selected.is_active %}checked{% endif %}><label class="form-check-label" for="edit-centre-active">Active</label></div></div>
           <div class="col-12"><button class="btn btn-outline-dark btn-sm" type="submit">Save centre</button></div>

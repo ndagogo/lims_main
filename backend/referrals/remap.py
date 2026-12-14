@@ -135,7 +135,8 @@ def remap_referring_doctor(user, visit, post):
     except ReferralAttribution.DoesNotExist as exc:
         raise ValidationError('This visit has no referring-doctor attribution.') from exc
 
-    if not visit_has_request_form(visit):
+    from core.patient_forms import visit_patient_form_ok
+    if not visit_patient_form_ok(visit):
         raise ValidationError(REQUEST_FORM_MESSAGE)
 
     from referrals.services import doctors_for_centre

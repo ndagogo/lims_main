@@ -108,6 +108,13 @@ class Centre(TimeStampedModel):
             'that require separation of duties.'
         ),
     )
+    require_patient_form = models.BooleanField(
+        default=True,
+        help_text=(
+            'When enabled, a scanned registration or referral form must be on the visit before '
+            'result release, dispatch, and referring-doctor remap. Turn off for a centre with no scanner.'
+        ),
+    )
     is_active = models.BooleanField(default=True)
     class Meta:
         ordering = ['name']

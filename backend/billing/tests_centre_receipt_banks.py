@@ -215,3 +215,39 @@ class CentreReceiptAndBankTests(TestCase):
         self.assertLess(preview_html.find('08031234567'), preview_html.find('<strong>Referred by</strong>'))
         self.assertIn('Dr Chinedu Eze', preview_html)
         self.assertContains(preview, 'Referral doctor')
+
+    def test_centre_patient_form_upload_toggle(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        self.client.force_login(self.user)
+        page = self.client.get(f'/catalog/centres/?centre={self.centre.pk}')
+        self.assertContains(page, 'name="require_patient_form"')
+        self.assertContains(page, 'Patient form upload required')
+        self.assertTrue(self.centre.require_patient_form)
+        saved = self.client.post('/catalog/centres/', {
+            'action': 'update',
+            'centre': str(self.centre.pk),
+            'code': self.centre.code,
+            'name': self.centre.name,
+            'timezone': 'Africa/Lagos',
+            'is_active': 'on',
+            'show_centre_name_submitted': '1',
+            'show_centre_name_on_receipt': 'on',
+        })
+        self.assertEqual(saved.status_code, 302)
+        self.centre.refresh_from_db()
+        self.assertFalse(self.centre.require_patient_form)
+        restored = self.client.post('/catalog/centres/', {
+            'action': 'update',
+            'centre': str(self.centre.pk),
+            'code': self.centre.code,
+            'name': self.centre.name,
+            'timezone': 'Africa/Lagos',
+            'is_active': 'on',
+            'show_centre_name_submitted': '1',
+            'show_centre_name_on_receipt': 'on',
+            'require_patient_form': 'on',
+        })
+        self.assertEqual(restored.status_code, 302)
+        self.centre.refresh_from_db()
+        self.assertTrue(self.centre.require_patient_form)

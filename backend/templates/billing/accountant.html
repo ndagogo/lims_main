@@ -5,7 +5,7 @@
   <div>
     <div class="muted small">ACCOUNTANT DESK</div>
     <h1 class="h3 mb-1">Financial reports</h1>
-    <p class="muted mb-0">Collections, invoices, discounts, and visits by day, week, month, or year. Export any dataset as CSV, Excel, or PDF.</p>
+    <p class="muted mb-0">Collections, invoices, discounts, and visits by day, week, month, or year. View the full report on screen, or export a dataset as CSV, Excel, or PDF.</p>
   </div>
   <a class="btn btn-outline-secondary btn-sm" href="{% url 'accounts-workspace' %}">Back to cashier paypoint</a>
 </div>
@@ -66,6 +66,9 @@
       <div class="form-text">Use bank name for all accounts at that bank, or pick one account to reconcile precisely.</div>
     </div>
     <div class="col-md-2"><button class="btn btn-primary w-100" type="submit">Refresh report</button></div>
+    <div class="col-md-2">
+      <button class="btn btn-outline-dark w-100" type="submit" formaction="{% url 'accounts-report-view' %}" formtarget="_blank">View report</button>
+    </div>
   </div>
   <div class="muted small mt-2">Showing <strong>{{ period_label }}</strong> ({{ start_date }} → {{ end_date }}) · <strong>{{ filter_label }}</strong></div>
 </form>
@@ -297,20 +300,21 @@
   <h2 class="h5">Payment detail</h2>
   <div class="table-responsive">
     <table class="table align-middle">
-      <thead><tr><th>Receipt</th><th>Patient</th><th>Centre</th><th>Method</th><th>Bank</th><th>Amount</th><th>When</th></tr></thead>
+      <thead><tr><th>Receipt</th><th>Patient</th><th>Centre</th><th>Referral</th><th>Method</th><th>Bank</th><th>Amount</th><th>When</th></tr></thead>
       <tbody>
         {% for row in payment_rows %}
           <tr>
-            <td>{{ row.receipt }}</td>
+            <td class="small">{{ row.receipt }}</td>
             <td>{{ row.patient }}<div class="small muted">{{ row.invoice }}</div></td>
             <td>{{ row.centre }}</td>
+            <td>{{ row.referral }}</td>
             <td>{{ row.method }}</td>
             <td class="small">{{ row.bank|default:"—" }}</td>
-            <td>₦{{ row.amount|floatformat:2 }}</td>
-            <td class="small">{{ row.created_at }}</td>
+            <td class="text-end">₦{{ row.amount|floatformat:2 }}</td>
+            <td class="small text-nowrap">{{ row.created_at }}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="7" class="muted text-center py-3">No payments match this filter.</td></tr>
+          <tr><td colspan="8" class="muted text-center py-3">No payments match this filter.</td></tr>
         {% endfor %}
       </tbody>
     </table>

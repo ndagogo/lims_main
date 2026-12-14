@@ -20,7 +20,7 @@
 </div>
 <div class="col-md-4"><label class="form-label">Bank</label><input class="form-control" name="bank_name" value="{{ selected.bank_name|default:'' }}"></div>
 <div class="col-md-4"><label class="form-label">Account name</label><input class="form-control" name="account_name" value="{{ selected.account_name|default:'' }}"></div>
-<div class="col-md-4"><label class="form-label">Account number</label><input class="form-control" name="account_number" value="{{ selected.account_number|default:'' }}" inputmode="numeric"></div>
+<div class="col-md-4"><label class="form-label">Account number</label><input class="form-control" name="account_number" value="{{ selected.account_number|default:'' }}" inputmode="numeric" maxlength="10" pattern="[0-9]{0,10}" placeholder="0123456789"><div class="form-text">Up to 10 digits.</div></div>
 <div class="col-12">
   <input type="hidden" name="appear_on_reports_submitted" value="1">
   <div class="form-check">

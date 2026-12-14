@@ -50,7 +50,8 @@ class CentreAdmin(admin.ModelAdmin):
     list_display=('code','name','is_active','phone'); search_fields=('code','name'); list_filter=('is_active',)
     fields = (
         'code', 'name', 'address', 'phone', 'email', 'logo', 'timezone',
-        'receipt_footer', 'show_centre_name_on_receipt', 'is_active',
+        'receipt_footer', 'show_centre_name_on_receipt', 'require_patient_form',
+        'allow_same_user_result_lifecycle', 'is_active',
     )
     inlines = [CentrePhoneInline, CentreBankInline]
 @admin.register(CentrePhone)

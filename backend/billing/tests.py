@@ -144,6 +144,10 @@ class PhaseTwoAccountsTests(TestCase):
         self.assertContains(ready,'APPROVED')
         self.assertContains(ready,'Collect payment')
         self.assertContains(ready,'Ada Okafor')
+        self.assertContains(ready,'Registered')
+        from django.utils import timezone
+        from django.utils.formats import date_format
+        self.assertContains(ready, date_format(timezone.localtime(self.visit.created_at), 'd M Y, H:i'))
         self.assertNotContains(ready,'No invoices ready to collect')
         collect=desk.get('/accounts/',{'due':str(self.invoice.pk)})
         self.assertContains(collect,'Record payment')
@@ -168,20 +172,67 @@ class PhaseTwoAccountsTests(TestCase):
         reports=screen.get('/accounts/reports/',{'period':'monthly'})
         self.assertEqual(reports.status_code,200)
         self.assertContains(reports,'Financial reports')
+        self.assertContains(reports,'View report')
+        self.assertContains(reports,'formtarget="_blank"')
+        viewed = screen.get('/accounts/reports/view/', {'period': 'monthly'})
+        self.assertEqual(viewed.status_code, 200)
+        self.assertContains(viewed, 'Financial report')
+        self.assertContains(viewed, 'Ada Okafor')
+        self.assertContains(viewed, 'SELF')
+        self.assertContains(viewed, 'Referral')
+        self.assertNotIn('attachment', viewed.get('Content-Disposition', ''))
         self.assertContains(reports,'Collections')
         self.assertContains(reports,'Export')
         self.assertContains(reports,'Discount history')
         self.assertContains(reports,'Staff courtesy')
         self.assertContains(reports,'Ada Okafor')
+        self.assertContains(reports, 'Referral')
+        self.assertContains(reports, 'SELF')
         csv_resp=screen.get('/accounts/export/',{'period':'monthly','format':'csv','dataset':'payments'})
         self.assertEqual(csv_resp.status_code,200)
         self.assertIn('text/csv',csv_resp['Content-Type'])
+        csv_body = csv_resp.content.decode()
+        self.assertIn('Referral', csv_body)
+        self.assertIn('SELF', csv_body)
+        from io import BytesIO
+        from pypdf import PdfReader
+        payments_pdf = screen.get('/accounts/export/', {'period': 'monthly', 'format': 'pdf', 'dataset': 'payments'})
+        self.assertEqual(payments_pdf.status_code, 200)
+        pdf_text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(payments_pdf.content)).pages)
+        self.assertIn('SELF', pdf_text)
+        self.assertIn('Ada', pdf_text)
+        self.assertIn('Okafor', pdf_text)
+        self.assertNotRegex(pdf_text, r'INV-\d+Ada')
+        self.assertNotRegex(pdf_text, r'RCP-\d+[A-Za-z]')
         xlsx_resp=screen.get('/accounts/export/',{'period':'monthly','format':'xlsx','dataset':'summary'})
         self.assertEqual(xlsx_resp.status_code,200)
         self.assertIn('spreadsheetml',xlsx_resp['Content-Type'])
         pdf_resp=screen.get('/accounts/export/',{'period':'monthly','format':'pdf','dataset':'summary'})
         self.assertEqual(pdf_resp.status_code,200)
         self.assertEqual(pdf_resp['Content-Type'],'application/pdf')
+
+    def test_payment_report_shows_referring_doctor_name(self):
+        from referrals.models import ReferralAttribution, ReferralDoctor
+
+        self.visit.referral_source = 'DOCTOR'
+        self.visit.save(update_fields=['referral_source'])
+        doctor = ReferralDoctor.objects.create(
+            centre=self.centre, doctor_code='NWS-DR9001', title='Dr', first_name='Ife', last_name='Balogun',
+            commission_type='PERCENT', commission_value=Decimal('5'),
+        )
+        ReferralAttribution.objects.create(visit=self.visit, doctor=doctor, recorded_by=self.user)
+        InvoiceItem.objects.create(invoice=self.invoice, test=self.test, unit_price=Decimal('5500.00'))
+        Payment.objects.create(
+            invoice=self.invoice, amount=Decimal('5500.00'), method='CASH', received_by=self.user, status='CONFIRMED',
+        )
+        self.invoice.status = 'PAID'
+        self.invoice.save(update_fields=['status'])
+        screen = Client()
+        screen.force_login(self.user)
+        exported = screen.get('/accounts/export/', {'period': 'monthly', 'format': 'csv', 'dataset': 'payments'})
+        body = exported.content.decode()
+        self.assertIn('Dr Ife Balogun', body)
+        self.assertNotIn(',SELF,', body)
 
     def test_accounts_can_reprint_invoice_and_others_cannot(self):
         from core.models import AuditEvent

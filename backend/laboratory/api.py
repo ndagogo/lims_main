@@ -1028,8 +1028,12 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         elif result.status not in ('AUTHENTICATED', 'RELEASED', 'AMENDED'):
             raise ValidationError('Only an authenticated result can be printed.')
         from django.http import HttpResponse
+        from core.dispatch_desk import letterhead_for_copy
         from .reports import build_result_pdf
-        letterhead = request.query_params.get('letterhead', '1') != '0'
+        if 'letterhead' in request.query_params:
+            letterhead = request.query_params.get('letterhead', '1') != '0'
+        else:
+            letterhead = letterhead_for_copy('LABORATORY', result.pk)
         payload=build_result_pdf(result, letterhead=letterhead, preview=preview and result.status == 'REVIEWED')
         response=HttpResponse(payload, content_type='application/pdf')
         suffix = '-preview' if preview and result.status == 'REVIEWED' else ''

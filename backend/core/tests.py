@@ -631,12 +631,12 @@ class StaffWorkspaceTests(TestCase):
         test.refresh_from_db()
         self.assertFalse(test.is_active)
         created_doctor = screen.post('/catalog/doctors/', {
-            'action': 'create', 'centre': str(self.centre.pk), 'doctor_code': 'NWS-CAT1',
+            'action': 'create', 'centre': str(self.centre.pk),
             'title': 'Dr', 'first_name': 'Ada', 'last_name': 'Okoro', 'commission_type': 'PERCENT',
             'commission_value': '10', 'is_active': 'on', 'is_active_submitted': '1',
         })
         self.assertEqual(created_doctor.status_code, 302)
-        doctor = ReferralDoctor.objects.get(doctor_code='NWS-CAT1')
+        doctor = ReferralDoctor.objects.get(doctor_code='NWSAO00001')
         self.assertEqual(doctor.centre_id, self.centre.pk)
         self.assertEqual(doctor.commission_value, Decimal('10'))
         superuser = User.objects.create_superuser(username='catalog.super', email='catalog.super@example.test', password='A-long-unique-password-2026!')

@@ -178,7 +178,10 @@ def _ready_radiology(user, centre_ids):
             'blockers': blockers,
             'when': report.released_at or report.approved_at,
             # Unpaid / incomplete bills must not offer a report preview — same as missing forms.
-            'preview_url': reverse('radiology-report-preview', args=[report.pk]) if ready else '',
+            'preview_url': (
+                reverse('radiology-report-preview', args=[report.pk]) + '?letterhead=1'
+                if ready else ''
+            ),
             'preview_blocked': not ready,
             'preview_blocked_message': PREVIEW_BLOCKED_MESSAGE if not ready else '',
             'object': report,
@@ -462,6 +465,14 @@ def _resolve_organisation_client(post, kind):
         'kind': client.kind,
         'client_type_code': client.client_type_code,
     }
+
+
+def letterhead_for_copy(service, object_id):
+    """True unless the latest dispatch of this result chose plain paper."""
+    style = ResultLedger.objects.filter(
+        kind='DISPATCH', service=service, object_id=str(object_id),
+    ).order_by('-created_at').values_list('print_style', flat=True).first()
+    return style != 'plain'
 
 
 def _stamp_collector(service, object_id, note, upload=None, extra_reason='', summary='', print_style=''):
@@ -817,7 +828,7 @@ def build_dispatch_context(request):
     preview_blocked_message = ''
     rules = [
         'A finished laboratory or radiology result stays here so it can be dispatched again. Each send is kept in history.',
-        'Results can only be dispatched after the scanned referral/registration form is attached and the bill is fully paid.',
+        'Where the centre requires a scanned form, results can only be dispatched after that form is attached and the bill is fully paid.',
         'Choose Self or Third-party. Family/Guardian third-party collection needs identification, an uploaded ID copy, address, phone, and an authorisation note. HMO and Corporate need a selected account.',
         'Select one or more ready results for the same visit before dispatching. Every selection is audited.',
         'Sharing with external health providers requires consent. Access and retrieval links are logged.',

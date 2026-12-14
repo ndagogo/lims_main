@@ -733,8 +733,13 @@ class RadiologyReportViewSet(viewsets.ModelViewSet):
         require_centre(request.user, report.centre)
         if report.status not in ('FINAL', 'APPROVED', 'RELEASED', 'AMENDED'):
             raise ValidationError('Sign the report before opening the finished PDF.')
+        from core.dispatch_desk import letterhead_for_copy
         from radiology.reports import build_radiology_report_pdf
-        payload = build_radiology_report_pdf(report)
+        if 'letterhead' in request.query_params:
+            letterhead = request.query_params.get('letterhead', '1') != '0'
+        else:
+            letterhead = letterhead_for_copy('RADIOLOGY', report.pk)
+        payload = build_radiology_report_pdf(report, letterhead=letterhead)
         visit_id = report.exam.order.visit.visit_id
         label = {
             'FINAL': 'unverified',
