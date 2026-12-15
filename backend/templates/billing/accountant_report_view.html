@@ -52,13 +52,13 @@
     </div>
 
     <section class="facts">
-      <div class="fact"><span>Gross charges</span><strong>₦{{ kpis.gross_charges|floatformat:2 }}</strong></div>
-      <div class="fact"><span>Collections</span><strong>₦{{ kpis.collections|floatformat:2 }}</strong></div>
-      <div class="fact"><span>Refunds</span><strong>₦{{ kpis.refunds|floatformat:2 }}</strong></div>
-      <div class="fact"><span>Net receipts</span><strong>₦{{ kpis.net_receipts|floatformat:2 }}</strong></div>
-      <div class="fact"><span>Invoice value</span><strong>₦{{ kpis.invoice_billed|floatformat:2 }}</strong></div>
-      <div class="fact"><span>Discounts applied</span><strong>₦{{ kpis.discount_applied|floatformat:2 }}</strong></div>
-      <div class="fact"><span>Outstanding</span><strong>₦{{ kpis.outstanding|floatformat:2 }}</strong></div>
+      <div class="fact"><span>Gross charges</span><strong>{{ kpis.gross_charges|naira }}</strong></div>
+      <div class="fact"><span>Collections</span><strong>{{ kpis.collections|naira }}</strong></div>
+      <div class="fact"><span>Refunds</span><strong>{{ kpis.refunds|naira }}</strong></div>
+      <div class="fact"><span>Net receipts</span><strong>{{ kpis.net_receipts|naira }}</strong></div>
+      <div class="fact"><span>Invoice value</span><strong>{{ kpis.invoice_billed|naira }}</strong></div>
+      <div class="fact"><span>Discounts applied</span><strong>{{ kpis.discount_applied|naira }}</strong></div>
+      <div class="fact"><span>Outstanding</span><strong>{{ kpis.outstanding|naira }}</strong></div>
       <div class="fact"><span>Counts</span><strong>{{ kpis.payment_count }} payments · {{ kpis.invoice_count }} invoices · {{ kpis.visit_count }} visits</strong></div>
     </section>
 
@@ -69,7 +69,7 @@
           <thead><tr><th>Mode</th><th class="num">Count</th><th class="num">Amount</th></tr></thead>
           <tbody>
             {% for row in payments_by_method %}
-              <tr><td>{{ row.method }}</td><td class="num">{{ row.count }}</td><td class="num">₦{{ row.total|floatformat:2 }}</td></tr>
+              <tr><td>{{ row.method }}</td><td class="num">{{ row.count }}</td><td class="num">{{ row.total|naira }}</td></tr>
             {% empty %}<tr><td colspan="3" class="muted">None</td></tr>{% endfor %}
           </tbody>
         </table>
@@ -80,7 +80,7 @@
           <thead><tr><th>Bank</th><th class="num">Count</th><th class="num">Amount</th></tr></thead>
           <tbody>
             {% for row in payments_by_bank %}
-              <tr><td>{{ row.bank }}{% if row.account %}<div class="muted">{{ row.account }}</div>{% endif %}</td><td class="num">{{ row.count }}</td><td class="num">₦{{ row.total|floatformat:2 }}</td></tr>
+              <tr><td>{{ row.bank }}{% if row.account %}<div class="muted">{{ row.account }}</div>{% endif %}</td><td class="num">{{ row.count }}</td><td class="num">{{ row.total|naira }}</td></tr>
             {% empty %}<tr><td colspan="3" class="muted">None</td></tr>{% endfor %}
           </tbody>
         </table>
@@ -91,7 +91,7 @@
           <thead><tr><th>Centre</th><th class="num">Count</th><th class="num">Amount</th></tr></thead>
           <tbody>
             {% for row in payments_by_centre %}
-              <tr><td>{{ row.centre }}<div class="muted">{{ row.name }}</div></td><td class="num">{{ row.count }}</td><td class="num">₦{{ row.total|floatformat:2 }}</td></tr>
+              <tr><td>{{ row.centre }}<div class="muted">{{ row.name }}</div></td><td class="num">{{ row.count }}</td><td class="num">{{ row.total|naira }}</td></tr>
             {% empty %}<tr><td colspan="3" class="muted">None</td></tr>{% endfor %}
           </tbody>
         </table>
@@ -117,7 +117,7 @@
               <td>{{ row.referral }}</td>
               <td>{{ row.method }}</td>
               <td>{{ row.bank|default:"—" }}</td>
-              <td class="num">₦{{ row.amount|floatformat:2 }}</td>
+              <td class="num">{{ row.amount|naira }}</td>
               <td>{{ row.reference|default:"—" }}</td>
               <td>{{ row.received_by|default:"—" }}</td>
               <td>{{ row.created_at }}</td>
@@ -137,9 +137,9 @@
           {% for row in invoice_rows %}
             <tr>
               <td>{{ row.invoice }}</td><td>{{ row.visit }}</td><td>{{ row.patient }}</td><td>{{ row.centre }}</td>
-              <td class="num">₦{{ row.subtotal|floatformat:2 }}</td>
-              <td class="num">₦{{ row.discount|floatformat:2 }}</td>
-              <td class="num">₦{{ row.total|floatformat:2 }}</td>
+              <td class="num">{{ row.subtotal|naira }}</td>
+              <td class="num">{{ row.discount|naira }}</td>
+              <td class="num">{{ row.total|naira }}</td>
               <td>{{ row.status }}</td><td>{{ row.created_at }}</td>
             </tr>
           {% empty %}<tr><td colspan="9" class="muted">No invoices in this period.</td></tr>{% endfor %}
@@ -155,8 +155,8 @@
           {% for row in discount_rows %}
             <tr>
               <td>{{ row.invoice }}</td><td>{{ row.patient }}</td><td>{{ row.centre }}</td><td>{{ row.type }}</td>
-              <td class="num">₦{{ row.requested|floatformat:2 }}</td>
-              <td class="num">₦{{ row.applied|floatformat:2 }}</td>
+              <td class="num">{{ row.requested|naira }}</td>
+              <td class="num">{{ row.applied|naira }}</td>
               <td>{{ row.status }}</td><td>{{ row.reason }}</td>
               <td>{{ row.requested_by|default:"—" }}</td><td>{{ row.reviewed_by|default:"—" }}</td><td>{{ row.created_at }}</td>
             </tr>

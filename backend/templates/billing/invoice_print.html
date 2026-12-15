@@ -58,9 +58,9 @@
       {% elif invoice.status == 'PAID' %}
         <div class="alert alert-success py-2">Paid in full</div>
       {% elif invoice.status == 'PART_PAID' %}
-        <div class="alert alert-warning py-2">Part paid. Balance ₦{{ invoice.balance|floatformat:2 }} is still due.</div>
+        <div class="alert alert-warning py-2">Part paid. Balance {{ invoice.balance|naira }} is still due.</div>
       {% else %}
-        <div class="alert alert-warning py-2">Unpaid. Balance ₦{{ invoice.balance|floatformat:2 }} is due.</div>
+        <div class="alert alert-warning py-2">Unpaid. Balance {{ invoice.balance|naira }} is due.</div>
       {% endif %}
       <div class="row g-3 mb-3">
         <div class="col-sm-6">
@@ -90,8 +90,8 @@
             <tr>
               <td>{{ item.description }}</td>
               {% if show_test_prices %}
-                <td class="text-end">₦{{ item.unit_price|floatformat:2 }}</td>
-                <td class="text-end">₦{{ item.line_total|floatformat:2 }}</td>
+                <td class="text-end">{{ item.unit_price|naira }}</td>
+                <td class="text-end">{{ item.line_total|naira }}</td>
               {% endif %}
             </tr>
           {% empty %}
@@ -101,13 +101,13 @@
       </table>
       <div class="row justify-content-end">
         <div class="col-sm-6">
-          <div class="d-flex justify-content-between"><span>Subtotal</span><span>₦{{ invoice.subtotal|floatformat:2 }}</span></div>
+          <div class="d-flex justify-content-between"><span>Subtotal</span><span>{{ invoice.subtotal|naira }}</span></div>
           {% if invoice.discount_amount %}
-            <div class="d-flex justify-content-between"><span>Discount</span><span>₦{{ invoice.discount_amount|floatformat:2 }}</span></div>
+            <div class="d-flex justify-content-between"><span>Discount</span><span>{{ invoice.discount_amount|naira }}</span></div>
           {% endif %}
-          <div class="d-flex justify-content-between fw-semibold"><span>Invoice total</span><span>₦{{ invoice.total|floatformat:2 }}</span></div>
-          <div class="d-flex justify-content-between mt-2"><span>Confirmed payments</span><span>₦{{ invoice.amount_paid|floatformat:2 }}</span></div>
-          <div class="d-flex justify-content-between fw-semibold border-top pt-2 mt-2"><span>Balance</span><span>₦{{ invoice.balance|floatformat:2 }}</span></div>
+          <div class="d-flex justify-content-between fw-semibold"><span>Invoice total</span><span>{{ invoice.total|naira }}</span></div>
+          <div class="d-flex justify-content-between mt-2"><span>Confirmed payments</span><span>{{ invoice.amount_paid|naira }}</span></div>
+          <div class="d-flex justify-content-between fw-semibold border-top pt-2 mt-2"><span>Balance</span><span>{{ invoice.balance|naira }}</span></div>
         </div>
       </div>
       {% if branding.show_footer and branding.footer_text %}

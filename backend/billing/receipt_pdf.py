@@ -10,8 +10,8 @@ from reportlab.pdfgen import canvas
 
 
 def _money(value):
-    amount = value if isinstance(value, Decimal) else Decimal(value or 0)
-    return f'NGN {amount:,.2f}'
+    from core.money import format_naira
+    return format_naira(value).replace('₦', 'NGN ', 1)
 
 
 def _draw_aligned(pdf, text, y, *, align, left, right, font, size):

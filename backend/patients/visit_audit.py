@@ -4,6 +4,7 @@ from __future__ import annotations
 from django.db.models import Q
 
 from core.audit import record_audit
+from core.money import format_naira
 from core.models import AuditEvent, ResultLedger, UserCentreAccess
 
 
@@ -308,7 +309,7 @@ def build_visit_audit_trail(user, visit):
             when=invoice.created_at,
             action='INVOICE',
             title=f'Invoice {invoice.invoice_number}',
-            summary=f'{invoice.get_status_display()} · Total ₦{invoice.total:.2f}',
+            summary=f'{invoice.get_status_display()} · Total {format_naira(invoice.total)}',
             detail={'invoice': invoice.invoice_number, 'status': invoice.status, 'total': str(invoice.total)},
             source='billing',
             object_type='Invoice',
@@ -319,7 +320,7 @@ def build_visit_audit_trail(user, visit):
             when=payment.created_at,
             action='PAYMENT',
             title=f'Payment {payment.receipt_number}',
-            summary=f'₦{payment.amount:.2f} · {payment.get_method_display()} · {payment.status}',
+            summary=f'{format_naira(payment.amount)} · {payment.get_method_display()} · {payment.status}',
             actor=_actor_name(payment.received_by),
             detail={'receipt': payment.receipt_number, 'amount': str(payment.amount), 'method': payment.method, 'status': payment.status},
             source='billing',

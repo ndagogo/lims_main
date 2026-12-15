@@ -84,19 +84,19 @@
   <h2 class="h5">Financial — revenue and collections</h2>
   <p class="muted small">Gross charges ≠ collections ≠ net receipts. Outstanding is a current open-balance snapshot.</p>
   <div class="row g-3">
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">GROSS CHARGES</div><div class="h4 mb-0">₦{{ financial.gross_charges|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">DISCOUNTS</div><div class="h4 mb-0">₦{{ financial.discounts|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">INVOICE VALUE</div><div class="h4 mb-0">₦{{ financial.invoice_value|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">COLLECTIONS</div><div class="h4 mb-0">₦{{ financial.collections|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">REFUNDS</div><div class="h4 mb-0">₦{{ financial.refunds|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">NET RECEIPTS</div><div class="h4 mb-0">₦{{ financial.net_receipts|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">OUTSTANDING RECEIVABLES</div><div class="h4 mb-0">₦{{ financial.outstanding_receivables|floatformat:2 }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">GROSS CHARGES</div><div class="h4 mb-0">{{ financial.gross_charges|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">DISCOUNTS</div><div class="h4 mb-0">{{ financial.discounts|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">INVOICE VALUE</div><div class="h4 mb-0">{{ financial.invoice_value|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">COLLECTIONS</div><div class="h4 mb-0">{{ financial.collections|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">REFUNDS</div><div class="h4 mb-0">{{ financial.refunds|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">NET RECEIPTS</div><div class="h4 mb-0">{{ financial.net_receipts|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">OUTSTANDING RECEIVABLES</div><div class="h4 mb-0">{{ financial.outstanding_receivables|naira }}</div></div></div>
     <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">PAYMENTS / INVOICES</div><div class="h4 mb-0">{{ financial.payment_count }} / {{ financial.invoice_count }}</div></div></div>
   </div>
   {% if payments_by_method %}
   <div class="card p-3 mt-3">
     <div class="fw-semibold mb-2">Collections by method</div>
-    <ul class="mb-0 small">{% for row in payments_by_method %}<li>{{ row.method }}: ₦{{ row.total|floatformat:2 }} ({{ row.count }})</li>{% endfor %}</ul>
+    <ul class="mb-0 small">{% for row in payments_by_method %}<li>{{ row.method }}: {{ row.total|naira }} ({{ row.count }})</li>{% endfor %}</ul>
   </div>
   {% endif %}
 </section>
@@ -106,11 +106,11 @@
   <p class="muted small">Balances are a live snapshot for active credit clients. Top-ups and debits follow the selected period.</p>
   <div class="row g-3">
     <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">CREDIT CLIENTS</div><div class="h4 mb-0">{{ financial.credit_client_count|default:0 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">ALLOCATED</div><div class="h4 mb-0">₦{{ financial.credit_wallet_allocated|default:0|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">WALLET BALANCE</div><div class="h4 mb-0">₦{{ financial.credit_wallet_balance|default:0|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">USED</div><div class="h4 mb-0">₦{{ financial.credit_wallet_used|default:0|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">TOP-UPS (PERIOD)</div><div class="h4 mb-0">₦{{ financial.credit_top_ups|default:0|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">DEBITS (PERIOD)</div><div class="h4 mb-0">₦{{ financial.credit_debits|default:0|floatformat:2 }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">ALLOCATED</div><div class="h4 mb-0">{{ financial.credit_wallet_allocated|default:0|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">WALLET BALANCE</div><div class="h4 mb-0">{{ financial.credit_wallet_balance|default:0|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">USED</div><div class="h4 mb-0">{{ financial.credit_wallet_used|default:0|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">TOP-UPS (PERIOD)</div><div class="h4 mb-0">{{ financial.credit_top_ups|default:0|naira }}</div></div></div>
+    <div class="col-6 col-xl-3"><div class="card p-3"><div class="kpi-label">DEBITS (PERIOD)</div><div class="h4 mb-0">{{ financial.credit_debits|default:0|naira }}</div></div></div>
   </div>
   {% if credit_wallets.clients %}
   <div class="card p-3 mt-3">
@@ -124,9 +124,9 @@
             <td>{{ row.name }} <span class="small muted">{{ row.code }}</span></td>
             <td>{{ row.centre }}</td>
             <td class="small">{{ row.tariff }}</td>
-            <td class="text-end">₦{{ row.allocated|floatformat:2 }}</td>
-            <td class="text-end">₦{{ row.balance|floatformat:2 }}</td>
-            <td class="text-end">₦{{ row.used|floatformat:2 }}</td>
+            <td class="text-end">{{ row.allocated|naira }}</td>
+            <td class="text-end">{{ row.balance|naira }}</td>
+            <td class="text-end">{{ row.used|naira }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -174,9 +174,9 @@
             <tr>
               <td>{{ row.code }} — {{ row.name }}</td>
               <td class="text-end">{{ row.invoice_count }}</td>
-              <td class="text-end">₦{{ row.gross_charges|floatformat:2 }}</td>
-              <td class="text-end">₦{{ row.discounts|floatformat:2 }}</td>
-              <td class="text-end">₦{{ row.invoice_value|floatformat:2 }}</td>
+              <td class="text-end">{{ row.gross_charges|naira }}</td>
+              <td class="text-end">{{ row.discounts|naira }}</td>
+              <td class="text-end">{{ row.invoice_value|naira }}</td>
             </tr>
             {% empty %}
             <tr><td colspan="5" class="muted">No invoices in this period.</td></tr>
@@ -204,9 +204,9 @@
   </div>
   <div class="row g-3 mb-3">
     <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">REFERRAL VISITS</div><div class="h4 mb-0">{{ referral.referral_visits }}</div></div></div>
-    <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">ACCRUALS</div><div class="h4 mb-0">₦{{ referral.accruals|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">REVERSALS</div><div class="h4 mb-0">₦{{ referral.reversals|floatformat:2 }}</div></div></div>
-    <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">PENDING PAYOUT LIABILITY</div><div class="h4 mb-0">₦{{ referral.pending_payout_liability|floatformat:2 }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">ACCRUALS</div><div class="h4 mb-0">{{ referral.accruals|naira }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">REVERSALS</div><div class="h4 mb-0">{{ referral.reversals|naira }}</div></div></div>
+    <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">PENDING PAYOUT LIABILITY</div><div class="h4 mb-0">{{ referral.pending_payout_liability|naira }}</div></div></div>
   </div>
   <div class="card p-3">
     <div class="fw-semibold mb-2">Top referring physicians</div>
@@ -218,8 +218,8 @@
           <td class="font-monospace">{{ row.doctor_code }}</td>
           <td>{{ row.name }}</td>
           <td class="text-end">{{ row.visits }}</td>
-          <td class="text-end">₦{{ row.accruals|floatformat:2 }}</td>
-          <td class="text-end">₦{{ row.net|floatformat:2 }}</td>
+          <td class="text-end">{{ row.accruals|naira }}</td>
+          <td class="text-end">{{ row.net|naira }}</td>
         </tr>
         {% empty %}
         <tr><td colspan="5" class="muted">No referral attributions in this period.</td></tr>

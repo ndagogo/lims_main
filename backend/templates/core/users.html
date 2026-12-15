@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 {% block title %}User management | {{ org_short_name }}{% endblock %}
+{% block extra_head %}
+<style>
+  .admin-sig-preview {
+    max-height: 110px; max-width: 100%; object-fit: contain;
+    background: #f8fafc; border: 1px solid #e7e2d9; border-radius: 0.65rem; padding: 0.5rem;
+  }
+</style>
+{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
   <div>
@@ -180,6 +188,33 @@
           <div class="col-8"><input class="form-control" type="password" name="password" placeholder="Temporary password" required minlength="6" autocomplete="new-password"></div>
           <div class="col-4"><button class="btn btn-outline-dark w-100" type="submit">Reset</button></div>
         </form>
+      </div>
+      <div class="card p-4 mb-4">
+        <h2 class="h6">Report signature</h2>
+        <p class="muted small">Upload this person's signature when they cannot do it themselves. JPEG or PNG, maximum 2 MB. It prints on results they authenticate. They can still replace it from their own profile.</p>
+        {% if selected.signature %}
+          <img class="admin-sig-preview mb-3" src="{{ selected.signature.url }}" alt="Current signature for {{ selected.username }}">
+        {% else %}
+          <p class="small muted">No signature on file.</p>
+        {% endif %}
+        <form method="post" enctype="multipart/form-data" class="row g-2 align-items-end">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="upload_signature">
+          <input type="hidden" name="user" value="{{ selected.pk }}">
+          <div class="col-12">
+            <label class="form-label" for="user-signature">Signature image</label>
+            <input class="form-control" id="user-signature" type="file" name="signature" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required>
+          </div>
+          <div class="col-12"><button class="btn btn-primary btn-sm" type="submit">Upload signature</button></div>
+        </form>
+        {% if selected.signature %}
+          <form method="post" class="mt-2" onsubmit="return confirm('Remove this signature?');">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="clear_signature">
+            <input type="hidden" name="user" value="{{ selected.pk }}">
+            <button class="btn btn-outline-danger btn-sm" type="submit">Remove signature</button>
+          </form>
+        {% endif %}
       </div>
       <div class="card p-4 mb-4">
         <div class="d-flex justify-content-between align-items-center mb-2">

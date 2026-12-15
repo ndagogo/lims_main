@@ -7,7 +7,7 @@
   <div class="col-md-4">
     <div class="balance-card">
       <div class="kpi-label">Ledger balance</div>
-      <div class="kpi-value">₦{{ balance }}</div>
+      <div class="kpi-value">{{ balance|naira }}</div>
     </div>
   </div>
   <div class="col-md-8">
@@ -27,7 +27,7 @@
       <tr>
         <td>{{ e.created_at|date:"d M Y" }}</td>
         <td>{{ e.entry_type }}</td>
-        <td class="text-end">₦{{ e.amount }}</td>
+        <td class="text-end">{{ e.amount|naira }}</td>
       </tr>
       {% empty %}<tr><td colspan="3" class="muted">No entries</td></tr>{% endfor %}
     </tbody>

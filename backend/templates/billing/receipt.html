@@ -159,7 +159,7 @@
     {% elif invoice.status == 'PAID' %}
       <div class="status status-ok">Paid in full</div>
     {% else %}
-      <div class="status status-warn">Part payment. Balance ₦{{ invoice.balance|floatformat:2 }} is still due.</div>
+      <div class="status status-warn">Part payment. Balance {{ invoice.balance|naira }} is still due.</div>
     {% endif %}
     <div class="party">
       <div>
@@ -188,7 +188,7 @@
         {% for item in invoice.items.all %}
           <tr>
             <td>{{ item.description }}</td>
-            {% if show_test_prices %}<td class="num">₦{{ item.line_total|floatformat:2 }}</td>{% endif %}
+            {% if show_test_prices %}<td class="num">{{ item.line_total|naira }}</td>{% endif %}
           </tr>
         {% empty %}
           <tr><td colspan="{% if show_test_prices %}2{% else %}1{% endif %}" class="muted">No tests on this receipt.</td></tr>
@@ -196,15 +196,15 @@
       </tbody>
     </table>
     <div class="totals">
-      <div class="totals-row"><span>Subtotal</span><span>₦{{ invoice.subtotal|floatformat:2 }}</span></div>
+      <div class="totals-row"><span>Subtotal</span><span>{{ invoice.subtotal|naira }}</span></div>
       {% if invoice.discount_amount %}
-        <div class="totals-row"><span>Discount</span><span>₦{{ invoice.discount_amount|floatformat:2 }}</span></div>
+        <div class="totals-row"><span>Discount</span><span>{{ invoice.discount_amount|naira }}</span></div>
       {% endif %}
-      <div class="totals-row strong"><span>Invoice total</span><span>₦{{ invoice.total|floatformat:2 }}</span></div>
-      <div class="totals-row strong"><span>Amount paid</span><span>₦{{ payment.amount|floatformat:2 }}</span></div>
+      <div class="totals-row strong"><span>Invoice total</span><span>{{ invoice.total|naira }}</span></div>
+      <div class="totals-row strong"><span>Amount paid</span><span>{{ payment.amount|naira }}</span></div>
       <div class="totals-row"><span>Method</span><span>{{ payment.get_method_display }}{% if payment.reference %} · {{ payment.reference }}{% endif %}</span></div>
-      <div class="totals-row"><span>Confirmed</span><span>₦{{ invoice.amount_paid|floatformat:2 }}</span></div>
-      <div class="totals-row strong balance"><span>Balance</span><span>₦{{ invoice.balance|floatformat:2 }}</span></div>
+      <div class="totals-row"><span>Confirmed</span><span>{{ invoice.amount_paid|naira }}</span></div>
+      <div class="totals-row strong balance"><span>Balance</span><span>{{ invoice.balance|naira }}</span></div>
     </div>
     {% if branding.show_footer and branding.footer_text %}
       <p class="footer-notes">{{ branding.footer_text }}</p>

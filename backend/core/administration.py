@@ -65,6 +65,10 @@ def handle_user_post(request):
         return _save_access(request, target)
     if action == 'remove_access':
         return _remove_access(request, target)
+    if action == 'upload_signature':
+        return _upload_signature(request, target)
+    if action == 'clear_signature':
+        return _clear_signature(request, target)
     messages.error(request, 'Choose a user management action.')
     return redirect('user-management')
 
@@ -180,6 +184,37 @@ def _unlock(request, target):
     target.save(update_fields=['failed_login_count', 'locked_until'])
     _audit(request, 'USER_UNLOCKED', target, {'username': target.username})
     messages.success(request, f'{target.username} is unlocked.')
+    return redirect(f'/users/?user={target.pk}')
+
+
+def _upload_signature(request, target):
+    """Let an administrator store the signature that prints on this person's reports."""
+    from core.uploads import validate_upload
+    signature = request.FILES.get('signature')
+    if signature is None:
+        messages.error(request, 'Choose a JPEG or PNG signature to upload.')
+        return redirect(f'/users/?user={target.pk}')
+    try:
+        validate_upload(signature, kinds=('jpeg', 'png'), max_bytes=2 * 1024 * 1024)
+    except ValidationError as exc:
+        messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
+        return redirect(f'/users/?user={target.pk}')
+    if target.signature:
+        target.signature.delete(save=False)
+    target.signature = signature
+    target.save(update_fields=['signature'])
+    _audit(request, 'USER_SIGNATURE_UPLOADED', target, {'username': target.username})
+    messages.success(request, f'Signature saved for {target.username}. It will appear on results they authenticate.')
+    return redirect(f'/users/?user={target.pk}')
+
+
+def _clear_signature(request, target):
+    if target.signature:
+        target.signature.delete(save=False)
+        target.signature = None
+        target.save(update_fields=['signature'])
+    _audit(request, 'USER_SIGNATURE_CLEARED', target, {'username': target.username})
+    messages.success(request, f'Signature removed for {target.username}.')
     return redirect(f'/users/?user={target.pk}')
 
 

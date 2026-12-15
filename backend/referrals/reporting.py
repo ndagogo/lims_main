@@ -28,7 +28,8 @@ def _commission_preset(doctor) -> str:
     if doctor.commission_type == 'PERCENT':
         text = format(value, 'f').rstrip('0').rstrip('.')
         return f'{text}%'
-    return f'₦{value} fixed'
+    from core.money import format_naira
+    return f'{format_naira(value)} fixed'
 
 
 def parse_referral_filters(request_get, user):

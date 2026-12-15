@@ -44,14 +44,14 @@
             <td>{{ invoice.visit.visit_id }}<div class="small muted">{{ invoice.invoice_number }} · {{ invoice.visit.centre.code }}</div></td>
             <td class="small text-nowrap">{{ invoice.visit.created_at|date:"d M Y, H:i" }}</td>
             <td>{% for item in invoice.items.all %}{{ item.description }}{% if not forloop.last %}, {% endif %}{% empty %}No tests{% endfor %}</td>
-            <td>₦{{ invoice.balance|floatformat:2 }}</td>
+            <td>{{ invoice.balance|naira }}</td>
             <td>
               {% if invoice.status == 'PAID' %}<span class="badge badge-soft">Paid</span>
               {% elif invoice.status == 'UNPAID' %}<span class="badge badge-danger-soft">Unpaid</span>
               {% elif invoice.status == 'PART_PAID' %}<span class="badge badge-warn">Part paid</span>
               {% elif invoice.status == 'CANCELLED' %}<span class="badge text-bg-light border">Cancelled</span>
               {% else %}<span class="badge text-bg-light border">{{ invoice.get_status_display }}</span>{% endif %}
-              {% if invoice.discount_amount %}<div class="small muted">Discount ₦{{ invoice.discount_amount|floatformat:2 }}</div>{% endif %}
+              {% if invoice.discount_amount %}<div class="small muted">Discount {{ invoice.discount_amount|naira }}</div>{% endif %}
             </td>
             <td><a class="btn btn-sm btn-primary" href="?q={{ due_query|urlencode }}&due={{ invoice.pk }}">Select</a></td>
           </tr>
@@ -67,10 +67,10 @@
 {% if selected_due %}
 <div class="card p-4 mb-4">
   <h2 class="h5">{{ selected_due.visit.patient.first_name }} {{ selected_due.visit.patient.last_name }}</h2>
-  <p class="muted">{{ selected_due.invoice_number }} · {{ selected_due.visit.visit_id }} · total ₦{{ selected_due.total|floatformat:2 }} · paid ₦{{ selected_due.amount_paid|floatformat:2 }} · balance ₦{{ selected_due.balance|floatformat:2 }}</p>
+  <p class="muted">{{ selected_due.invoice_number }} · {{ selected_due.visit.visit_id }} · total {{ selected_due.total|naira }} · paid {{ selected_due.amount_paid|naira }} · balance {{ selected_due.balance|naira }}</p>
   <ul>
     {% for item in selected_due.items.all %}
-      <li>{{ item.description }} × {{ item.quantity }} — ₦{{ item.line_total|floatformat:2 }}</li>
+      <li>{{ item.description }} × {{ item.quantity }} — {{ item.line_total|naira }}</li>
     {% endfor %}
   </ul>
 
@@ -126,7 +126,7 @@
         })();
         </script>
         {% else %}
-        <div class="alert alert-success py-2 mb-0">No outstanding balance on this invoice (net paid ₦{{ selected_due.amount_paid|floatformat:2 }}).</div>
+        <div class="alert alert-success py-2 mb-0">No outstanding balance on this invoice (net paid {{ selected_due.amount_paid|naira }}).</div>
         {% endif %}
       </div>
       <div class="col-lg-6">
@@ -163,8 +163,8 @@
       <div class="small muted mb-1">{{ discount.invoice.visit.patient.uhid }} · {{ discount.invoice.invoice_number }} · {{ discount.invoice.visit.centre.code }}</div>
       <div class="small mb-1">
         <strong>{{ discount.get_discount_type_display }}</strong> {{ discount.requested_value }}
-        · Est. ₦{{ discount.estimated_amount|floatformat:2 }}
-        · Invoice total ₦{{ discount.invoice.total|floatformat:2 }}
+        · Est. {{ discount.estimated_amount|naira }}
+        · Invoice total {{ discount.invoice.total|naira }}
         · by {{ discount.requested_by.username }}
       </div>
       <div class="mb-2"><span class="muted small">Reason:</span> {{ discount.reason }}</div>
@@ -193,7 +193,7 @@
               {% elif discount.status == 'APPROVED' %}<span class="badge badge-soft">APPROVED</span>
               {% elif discount.status == 'REJECTED' %}<span class="badge badge-danger-soft">REJECTED</span>
               {% else %}<span class="badge text-bg-light border">{{ discount.status }}</span>{% endif %}
-              {% if discount.status == 'APPROVED' and discount.applied_amount %}<div class="small muted">Applied ₦{{ discount.applied_amount|floatformat:2 }}</div>{% endif %}
+              {% if discount.status == 'APPROVED' and discount.applied_amount %}<div class="small muted">Applied {{ discount.applied_amount|naira }}</div>{% endif %}
             </td>
             <td class="small">{{ discount.created_at|date:"d M Y, H:i" }}</td>
             <td>
@@ -229,7 +229,7 @@
             <td>{{ invoice.visit.visit_id }}</td>
             <td>{{ invoice.visit.patient.first_name }} {{ invoice.visit.patient.last_name }}</td>
             <td class="small text-nowrap">{{ invoice.visit.created_at|date:"d M Y, H:i" }}</td>
-            <td>₦{{ invoice.total|floatformat:2 }}</td>
+            <td>{{ invoice.total|naira }}</td>
             <td>
               {% if invoice.status == 'PAID' %}<span class="badge badge-soft">Paid</span>
               {% elif invoice.status == 'UNPAID' %}<span class="badge badge-danger-soft">Unpaid</span>
@@ -273,7 +273,7 @@
             <td><a href="{% url 'payment-receipt' payment.pk %}">{{ payment.receipt_number }}</a></td>
             <td>{{ payment.invoice.invoice_number }}</td>
             <td>{{ payment.method }}</td>
-            <td>₦{{ payment.amount|floatformat:2 }}</td>
+            <td>{{ payment.amount|naira }}</td>
             <td>
               {% if payment.status == 'CONFIRMED' %}<span class="badge badge-soft">Confirmed</span>
               {% elif payment.status == 'REVERSED' %}<span class="badge badge-danger-soft">Reversed</span>

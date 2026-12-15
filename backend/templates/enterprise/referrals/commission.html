@@ -51,8 +51,8 @@
 
 <div class="row g-3 mb-4">
   <div class="col-md-4"><div class="kpi"><div class="kpi-label">Doctors in report</div><div class="kpi-value">{{ due.totals.doctors }}</div></div></div>
-  <div class="col-md-4"><div class="kpi"><div class="kpi-label">Period net</div><div class="kpi-value">₦{{ due.totals.period_net }}</div></div></div>
-  <div class="col-md-4"><div class="kpi"><div class="kpi-label">Outstanding due</div><div class="kpi-value">₦{{ due.totals.outstanding }}</div></div></div>
+  <div class="col-md-4"><div class="kpi"><div class="kpi-label">Period net</div><div class="kpi-value">{{ due.totals.period_net|naira }}</div></div></div>
+  <div class="col-md-4"><div class="kpi"><div class="kpi-label">Outstanding due</div><div class="kpi-value">{{ due.totals.outstanding|naira }}</div></div></div>
 </div>
 
 <div class="card p-4 mb-4">

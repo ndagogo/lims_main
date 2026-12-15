@@ -47,8 +47,8 @@
             <div class="fw-semibold">{{ row.withdrawal.doctor.doctor_code }}</div>
             <div class="small muted">{{ row.withdrawal.doctor.first_name }} {{ row.withdrawal.doctor.last_name }} · {{ row.withdrawal.doctor.centre.code }}</div>
           </td>
-          <td class="fw-semibold">₦{{ row.withdrawal.amount }}</td>
-          <td>₦{{ row.balance }}</td>
+          <td class="fw-semibold">{{ row.withdrawal.amount|naira }}</td>
+          <td>{{ row.balance|naira }}</td>
           <td><span class="badge badge-soft">{{ row.withdrawal.get_status_display }}</span></td>
           <td class="small">{% if row.withdrawal.doctor.account_number %}{{ row.withdrawal.doctor.bank_name }} · {{ row.withdrawal.doctor.account_number }}{% else %}—{% endif %}</td>
           <td style="min-width:16rem">

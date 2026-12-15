@@ -83,7 +83,8 @@ def handle_refund_post(request):
         messages = getattr(exc, 'messages', None)
         return False, ' '.join(messages) if messages else str(exc)
     mode_label = 'Cancelled and refunded' if refund.refund_mode == 'CANCEL_AND_REFUND' else 'Cancelled'
-    amount = f' ₦{refund.amount:.2f}' if refund.amount else ''
+    from core.money import format_naira
+    amount = f' {format_naira(refund.amount)}' if refund.amount else ''
     return True, f'{mode_label}: {refund.item_description}{amount}.'
 
 
@@ -132,7 +133,8 @@ def handle_bill_edit_post(request):
         except (ValidationError, PermissionDenied) as exc:
             messages = getattr(exc, 'messages', None)
             return False, ' '.join(messages) if messages else str(exc)
-        return True, f'Bill updated: {amendment.description} (Δ ₦{amendment.amount_delta:.2f}).'
+        from core.money import format_naira
+        return True, f'Bill updated: {amendment.description} (Δ {format_naira(amendment.amount_delta)}).'
     if action == 'remove_item':
         try:
             description = _remove_bill_item(request.user, request.POST.get('invoice_item'), request.POST.get('reason'))

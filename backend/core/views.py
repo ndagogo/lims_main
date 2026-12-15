@@ -37,6 +37,7 @@ from core.catalog import (
     handle_doctors_post, handle_imaging_post, handle_service_groups_post,
     handle_tests_post, platform_admin_only,
 )
+from core.money import format_naira
 from core.lab_configuration import (
     build_formats_context, build_parameters_context, handle_formats_post, handle_parameters_post,
 )
@@ -509,7 +510,7 @@ def patient_registration(request):
                 extra={'invoice_number': invoice.invoice_number},
             )
             notify_referral_received(visit, user=request.user)
-            messages.success(request, f'Visit {visit.visit_id} saved as Processed. Outstanding due {invoice.invoice_number} is ₦{invoice.total:.2f}.')
+            messages.success(request, f'Visit {visit.visit_id} saved as Processed. Outstanding due {invoice.invoice_number} is {format_naira(invoice.total)}.')
             return redirect('patient-registration')
         if action != 'register':
             messages.error(request, 'Choose a registration action.')
@@ -564,7 +565,7 @@ def patient_registration(request):
                 extra={'invoice_number': invoice.invoice_number},
             )
             notify_referral_received(visit, user=request.user)
-            messages.success(request, f'Processed. UHID {patient.uhid}, visit {visit.visit_id}. Outstanding due {invoice.invoice_number} is ₦{invoice.total:.2f}.')
+            messages.success(request, f'Processed. UHID {patient.uhid}, visit {visit.visit_id}. Outstanding due {invoice.invoice_number} is {format_naira(invoice.total)}.')
         except ValidationError as exc:
             messages.error(request, ' '.join(exc.messages))
         except ValueError as exc:

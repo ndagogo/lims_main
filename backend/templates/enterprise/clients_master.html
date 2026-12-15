@@ -44,7 +44,7 @@
               </td>
               <td class="small">{{ client.client_type.name|default:client.client_type_code|default:client.kind }}</td>
               <td class="small">{{ client.tariff.name|default:"—" }}</td>
-              <td class="small">{% if client.client_type_code == 'CREDIT' %}₦{{ client.credit_wallet_balance }}{% else %}—{% endif %}</td>
+              <td class="small">{% if client.client_type_code == 'CREDIT' %}{{ client.credit_wallet_balance|naira }}{% else %}—{% endif %}</td>
             </tr>
             {% empty %}
             <tr><td colspan="4" class="text-center muted py-4">No clients match.</td></tr>
@@ -189,7 +189,7 @@
     {% if selected and selected.client_type_code == 'CREDIT' %}
     <div class="card p-4 mb-4">
       <h2 class="h5">Credit wallet</h2>
-      <p class="muted">Balance <strong>₦{{ selected.credit_wallet_balance }}</strong> · Used <strong>₦{{ selected.credit_wallet_used }}</strong> · Allocated limit <strong>₦{{ selected.credit_limit }}</strong></p>
+      <p class="muted">Balance <strong>{{ selected.credit_wallet_balance|naira }}</strong> · Used <strong>{{ selected.credit_wallet_used|naira }}</strong> · Allocated limit <strong>{{ selected.credit_limit|naira }}</strong></p>
       <form method="post" class="row g-2 align-items-end">
         {% csrf_token %}
         <input type="hidden" name="action" value="top_up">
@@ -207,8 +207,8 @@
             <tr>
               <td class="small">{{ row.created_at|date:"d M Y H:i" }}</td>
               <td>{{ row.get_entry_type_display }}</td>
-              <td>₦{{ row.amount }}</td>
-              <td>₦{{ row.balance_after }}</td>
+              <td>{{ row.amount|naira }}</td>
+              <td>{{ row.balance_after|naira }}</td>
               <td class="small">{% if row.created_by %}{{ row.created_by.display_name|default:row.created_by.username }}{% else %}—{% endif %}</td>
               <td class="small">{{ row.note|default:row.reference }}</td>
             </tr>

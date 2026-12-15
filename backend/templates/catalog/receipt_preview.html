@@ -208,17 +208,17 @@
                   {% for item in sample.items %}
                   <tr>
                     <td>{{ item.description }}</td>
-                    <td class="num">₦{{ item.amount }}</td>
+                    <td class="num">{{ item.amount|naira }}</td>
                   </tr>
                   {% endfor %}
                 </tbody>
               </table>
               <div class="mt-2">
-                <div class="totals-row"><span>Subtotal</span><span>₦{{ sample.subtotal }}</span></div>
-                <div class="totals-row strong"><span>Invoice total</span><span>₦{{ sample.total }}</span></div>
-                <div class="totals-row strong"><span>Amount paid</span><span>₦{{ sample.amount_paid }}</span></div>
+                <div class="totals-row"><span>Subtotal</span><span>{{ sample.subtotal|naira }}</span></div>
+                <div class="totals-row strong"><span>Invoice total</span><span>{{ sample.total|naira }}</span></div>
+                <div class="totals-row strong"><span>Amount paid</span><span>{{ sample.amount_paid|naira }}</span></div>
                 <div class="totals-row"><span>Method</span><span>{{ sample.method }}</span></div>
-                <div class="totals-row strong"><span>Balance</span><span>₦{{ sample.balance }}</span></div>
+                <div class="totals-row strong"><span>Balance</span><span>{{ sample.balance|naira }}</span></div>
               </div>
               {% if branding.show_footer and branding.footer_text %}
                 <p class="footer-notes">{{ branding.footer_text }}</p>

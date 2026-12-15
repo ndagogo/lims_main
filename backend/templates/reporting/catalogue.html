@@ -62,7 +62,7 @@
 </div>
 
 {% if meta.hmo_credit_collections is not None %}
-<p class="small">HMO/CREDIT method collections in period: <strong>₦{{ meta.hmo_credit_collections|floatformat:2 }}</strong></p>
+<p class="small">HMO/CREDIT method collections in period: <strong>{{ meta.hmo_credit_collections|naira }}</strong></p>
 {% endif %}
 {% if meta.usage is not None %}
 <p class="small">Issue (usage): {{ meta.usage }} · Expire (wastage): {{ meta.wastage_expire }}</p>

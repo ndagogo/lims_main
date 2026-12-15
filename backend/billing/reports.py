@@ -492,7 +492,8 @@ def _pdf_cell(value, header, style, money_style):
     from reportlab.platypus import Paragraph
 
     if isinstance(value, Decimal):
-        text = f'{value:,.2f}'
+        from core.money import format_naira
+        text = format_naira(value).replace('₦', '', 1)
         return Paragraph(text, money_style if header in _PDF_MONEY_HEADERS else style)
     raw = '' if value is None else str(value)
     if header in _PDF_CODE_HEADERS and '-' in raw:

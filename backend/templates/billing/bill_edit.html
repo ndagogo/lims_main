@@ -59,10 +59,10 @@
   {% for invoice in selected_visit.invoices.all %}
     <div class="border rounded p-3 mb-3">
       <div class="fw-semibold">{{ invoice.invoice_number }} · {{ invoice.get_status_display }}</div>
-      <div class="small muted mb-3">Total ₦{{ invoice.total|floatformat:2 }} · Net paid ₦{{ invoice.amount_paid|floatformat:2 }} · Balance ₦{{ invoice.balance|floatformat:2 }}</div>
+      <div class="small muted mb-3">Total {{ invoice.total|naira }} · Net paid {{ invoice.amount_paid|naira }} · Balance {{ invoice.balance|naira }}</div>
       {% for item in invoice.active_items %}
         <div class="border-top pt-3 mt-3">
-          <div class="fw-semibold">{{ item.description }} — ₦{{ item.line_total|floatformat:2 }}</div>
+          <div class="fw-semibold">{{ item.description }} — {{ item.line_total|naira }}</div>
           {% if item.is_resulted %}
           <div class="alert alert-danger py-2 small mt-2 mb-0" role="alert">
             <i class="bi bi-lock-fill me-1"></i>This bill cannot be edited. The bill has been resulted already.
@@ -148,7 +148,7 @@
               {% if row.added_description %}<br>+ {{ row.added_description }}{% endif %}
               {% if not row.removed_description and not row.added_description %}{{ row.description }}{% endif %}
             </td>
-            <td>₦{{ row.amount_delta|floatformat:2 }}</td>
+            <td>{{ row.amount_delta|naira }}</td>
             <td>{{ row.authorised_by.username }}</td>
             <td class="small">{{ row.reason }}</td>
           </tr>

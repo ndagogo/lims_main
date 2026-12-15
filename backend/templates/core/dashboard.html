@@ -132,7 +132,7 @@
     </div>
     <div class="kpi">
       <div class="kpi-label">CONFIRMED PAYMENTS</div>
-      <div class="kpi-value">₦{{ summary.confirmed_payments_ngn }}</div>
+      <div class="kpi-value">{{ summary.confirmed_payments_ngn|naira }}</div>
       <div class="muted small">{{ summary.pending_discounts }} discount{{ summary.pending_discounts|pluralize }} waiting</div>
     </div>
     {% endif %}

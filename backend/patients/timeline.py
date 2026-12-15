@@ -3,6 +3,7 @@ from django.db.models import Q
 
 from billing.models import DiscountRequest, Invoice, Payment
 from core.models import AuditEvent, UserCentreAccess
+from core.money import format_naira
 from patients.models import PatientDocument, Visit
 
 
@@ -44,7 +45,7 @@ def build_patient_timeline(user, patient):
             'when': invoice.created_at,
             'action': 'INVOICE',
             'title': f'Invoice {invoice.invoice_number}',
-            'detail': f'Status {invoice.get_status_display()} · Total ₦{invoice.total:.2f}',
+            'detail': f'Status {invoice.get_status_display()} · Total {format_naira(invoice.total)}',
             'actor': '',
             'centre': invoice.visit.centre.code,
         })
@@ -58,7 +59,7 @@ def build_patient_timeline(user, patient):
                 'when': payment.reversed_at or payment.updated_at,
                 'action': 'PAYMENT_REVERSED',
                 'title': f'Payment {payment.receipt_number} reversed',
-                'detail': payment.reversal_reason or f'₦{payment.amount:.2f}',
+                'detail': payment.reversal_reason or format_naira(payment.amount),
                 'actor': _actor_name(payment.reversed_by),
                 'centre': payment.invoice.visit.centre.code,
             })
@@ -66,7 +67,7 @@ def build_patient_timeline(user, patient):
             'when': payment.created_at,
             'action': 'PAYMENT',
             'title': f'Payment {payment.receipt_number}',
-            'detail': f'₦{payment.amount:.2f} · {payment.get_method_display()} · {payment.status}',
+            'detail': f'{format_naira(payment.amount)} · {payment.get_method_display()} · {payment.status}',
             'actor': _actor_name(payment.received_by),
             'centre': payment.invoice.visit.centre.code,
         })

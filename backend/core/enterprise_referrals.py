@@ -17,6 +17,7 @@ from core.access import (
     can_approve_referral_settlement, can_manage_referrals, is_platform_admin,
 )
 from core.audit import record_audit
+from core.money import format_naira
 from core.paging import PAGE_SIZES, paginate
 from referrals.models import CommissionLedgerEntry, WithdrawalRequest
 from referrals.reporting import (
@@ -274,7 +275,7 @@ def _handle_payout_action(request, filters):
                 notify_payout_settled(withdrawal, user=request.user)
             except Exception:
                 pass
-            messages.success(request, f'Settled ₦{withdrawal.amount} for {withdrawal.doctor.doctor_code}.')
+            messages.success(request, f'Settled {format_naira(withdrawal.amount)} for {withdrawal.doctor.doctor_code}.')
         else:
             raise ValidationError('Choose a payout action.')
     except ValidationError as exc:
@@ -324,7 +325,7 @@ def referrals_export(request):
                 (
                     f'{doctor.commission_value}%'
                     if doctor.commission_type == 'PERCENT'
-                    else f'₦{doctor.commission_value} fixed'
+                    else f'{format_naira(doctor.commission_value)} fixed'
                 ),
                 'Yes' if doctor.is_active else 'No',
                 balances.get(str(doctor.pk), Decimal('0.00')),

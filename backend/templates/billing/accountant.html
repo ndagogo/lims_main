@@ -74,15 +74,15 @@
 </form>
 
 <div class="row g-3 mb-4">
-  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#1b314d"><i class="bi bi-receipt"></i></span><div><div class="kpi-label">GROSS CHARGES</div><div class="kpi-value">₦{{ kpis.gross_charges|floatformat:2 }}</div></div></div></div>
-  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#0f766e"><i class="bi bi-cash-stack"></i></span><div><div class="kpi-label">COLLECTIONS</div><div class="kpi-value">₦{{ kpis.collections|floatformat:2 }}</div></div></div></div>
-  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#334155"><i class="bi bi-arrow-left-right"></i></span><div><div class="kpi-label">NET RECEIPTS</div><div class="kpi-value">₦{{ kpis.net_receipts|floatformat:2 }}</div></div></div></div>
-  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#9b2c2c"><i class="bi bi-exclamation-circle"></i></span><div><div class="kpi-label">OUTSTANDING</div><div class="kpi-value">₦{{ kpis.outstanding|floatformat:2 }}</div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#1b314d"><i class="bi bi-receipt"></i></span><div><div class="kpi-label">GROSS CHARGES</div><div class="kpi-value">{{ kpis.gross_charges|naira }}</div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#0f766e"><i class="bi bi-cash-stack"></i></span><div><div class="kpi-label">COLLECTIONS</div><div class="kpi-value">{{ kpis.collections|naira }}</div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#334155"><i class="bi bi-arrow-left-right"></i></span><div><div class="kpi-label">NET RECEIPTS</div><div class="kpi-value">{{ kpis.net_receipts|naira }}</div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="kpi"><span class="kpi-icon text-white" style="background:#9b2c2c"><i class="bi bi-exclamation-circle"></i></span><div><div class="kpi-label">OUTSTANDING</div><div class="kpi-value">{{ kpis.outstanding|naira }}</div></div></div></div>
 </div>
 <div class="row g-3 mb-4">
-  <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">INVOICE VALUE</div><div class="h4 mb-0">₦{{ kpis.invoice_billed|floatformat:2 }}</div></div></div>
-  <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">REFUNDS</div><div class="h4 mb-0">₦{{ kpis.refunds|floatformat:2 }}</div></div></div>
-  <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">DISCOUNTS APPLIED</div><div class="h4 mb-0">₦{{ kpis.discount_applied|floatformat:2 }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">INVOICE VALUE</div><div class="h4 mb-0">{{ kpis.invoice_billed|naira }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">REFUNDS</div><div class="h4 mb-0">{{ kpis.refunds|naira }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">DISCOUNTS APPLIED</div><div class="h4 mb-0">{{ kpis.discount_applied|naira }}</div></div></div>
   <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">PENDING DISCOUNTS</div><div class="h4 mb-0">{{ kpis.pending_discounts }}</div></div></div>
   <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">PAYMENTS</div><div class="h4 mb-0">{{ kpis.payment_count }}</div></div></div>
   <div class="col-6 col-md-3"><div class="card p-3"><div class="kpi-label">INVOICES</div><div class="h4 mb-0">{{ kpis.invoice_count }}</div></div></div>
@@ -123,12 +123,12 @@
         </div>
         <div class="col-md-6 text-md-end">
           <div class="small">Invoice {{ discount.invoice.invoice_number }}</div>
-          <div class="small muted">Subtotal ₦{{ discount.invoice.subtotal|floatformat:2 }} · Current total ₦{{ discount.invoice.total|floatformat:2 }}</div>
+          <div class="small muted">Subtotal {{ discount.invoice.subtotal|naira }} · Current total {{ discount.invoice.total|naira }}</div>
         </div>
       </div>
       <div class="small mb-2">
         <strong>{{ discount.get_discount_type_display }}</strong> {{ discount.requested_value }}
-        · Estimated discount ₦{{ discount.estimated_amount|floatformat:2 }}
+        · Estimated discount {{ discount.estimated_amount|naira }}
         · Requested by {{ discount.requested_by.display_name|default:discount.requested_by.username }}
         · {{ discount.created_at|date:"d M Y, H:i" }}
       </div>
@@ -196,13 +196,13 @@
             </td>
             <td>
               {{ discount.invoice.invoice_number }}
-              <div class="small muted">₦{{ discount.invoice.total|floatformat:2 }}</div>
+              <div class="small muted">{{ discount.invoice.total|naira }}</div>
             </td>
             <td>
               {{ discount.get_discount_type_display }} {{ discount.requested_value }}
               <div class="small muted">
-                {% if discount.status == 'APPROVED' %}Applied ₦{{ discount.applied_amount|floatformat:2 }}
-                {% else %}Est. ₦{{ discount.estimated_amount|floatformat:2 }}{% endif %}
+                {% if discount.status == 'APPROVED' %}Applied {{ discount.applied_amount|naira }}
+                {% else %}Est. {{ discount.estimated_amount|naira }}{% endif %}
               </div>
             </td>
             <td class="small">{{ discount.reason }}</td>
@@ -233,7 +233,7 @@
     <div class="card p-4 h-100">
       <h2 class="h5">Collections by method</h2>
       {% for row in payments_by_method %}
-        <div class="status-pill"><span>{{ row.method }} <span class="muted small">({{ row.count }})</span></span><span>₦{{ row.total|floatformat:2 }}</span></div>
+        <div class="status-pill"><span>{{ row.method }} <span class="muted small">({{ row.count }})</span></span><span>{{ row.total|naira }}</span></div>
       {% empty %}<p class="muted mb-0">No confirmed payments for this filter.</p>{% endfor %}
     </div>
   </div>
@@ -246,7 +246,7 @@
             {{ row.bank }}{% if row.account %} <span class="muted small">({{ row.account }})</span>{% endif %}
             <span class="muted small">({{ row.count }})</span>
           </span>
-          <span>₦{{ row.total|floatformat:2 }}</span>
+          <span>{{ row.total|naira }}</span>
         </div>
       {% empty %}<p class="muted mb-0">No bank-tagged collections for this filter. POS/Transfer payments need a centre bank selected at payment.</p>{% endfor %}
     </div>
@@ -255,7 +255,7 @@
     <div class="card p-4 h-100">
       <h2 class="h5">Collections by centre</h2>
       {% for row in payments_by_centre %}
-        <div class="status-pill"><span>{{ row.centre }} — {{ row.name }}</span><span>₦{{ row.total|floatformat:2 }}</span></div>
+        <div class="status-pill"><span>{{ row.centre }} — {{ row.name }}</span><span>{{ row.total|naira }}</span></div>
       {% empty %}<p class="muted mb-0">No centre collections for this filter.</p>{% endfor %}
     </div>
   </div>
@@ -266,7 +266,7 @@
     <div class="card p-4 h-100">
       <h2 class="h5">Invoices by status</h2>
       {% for row in invoices_by_status %}
-        <div class="status-pill"><span>{{ row.status }} ({{ row.count }})</span><span>₦{{ row.total|floatformat:2 }}</span></div>
+        <div class="status-pill"><span>{{ row.status }} ({{ row.count }})</span><span>{{ row.total|naira }}</span></div>
       {% empty %}<p class="muted mb-0">No invoices in this period.</p>{% endfor %}
     </div>
   </div>
@@ -274,7 +274,7 @@
     <div class="card p-4 h-100">
       <h2 class="h5">Discounts by status</h2>
       {% for row in discounts_by_status %}
-        <div class="status-pill"><span>{{ row.status }} ({{ row.count }})</span><span>₦{{ row.applied|floatformat:2 }}</span></div>
+        <div class="status-pill"><span>{{ row.status }} ({{ row.count }})</span><span>{{ row.applied|naira }}</span></div>
       {% empty %}<p class="muted mb-0">No discount activity in this period.</p>{% endfor %}
     </div>
   </div>
@@ -287,7 +287,7 @@
       <thead><tr><th>Date</th><th>Payments</th><th>Amount</th></tr></thead>
       <tbody>
         {% for row in daily_collections %}
-          <tr><td>{{ row.date }}</td><td>{{ row.count }}</td><td>₦{{ row.total|floatformat:2 }}</td></tr>
+          <tr><td>{{ row.date }}</td><td>{{ row.count }}</td><td>{{ row.total|naira }}</td></tr>
         {% empty %}
           <tr><td colspan="3" class="muted text-center py-3">No daily totals yet.</td></tr>
         {% endfor %}
@@ -310,7 +310,7 @@
             <td>{{ row.referral }}</td>
             <td>{{ row.method }}</td>
             <td class="small">{{ row.bank|default:"—" }}</td>
-            <td class="text-end">₦{{ row.amount|floatformat:2 }}</td>
+            <td class="text-end">{{ row.amount|naira }}</td>
             <td class="small text-nowrap">{{ row.created_at }}</td>
           </tr>
         {% empty %}

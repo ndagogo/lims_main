@@ -15,6 +15,7 @@ from billing.pricing import top_up_credit_wallet
 from core.access import is_platform_admin
 from core.audit import record_audit
 from core.models import Centre
+from core.money import format_naira
 from core.paging import PAGE_SIZES, paginate
 from laboratory.models import Tariff
 from patients.channel_seed import ensure_centre_channels, ensure_default_client_types
@@ -329,7 +330,7 @@ def clients_master(request):
                 )
                 messages.success(
                     request,
-                    f'Top-up of ₦{amount:.2f} recorded. New balance ₦{entry.balance_after:.2f}.',
+                    f'Top-up of {format_naira(amount)} recorded. New balance {format_naira(entry.balance_after)}.',
                 )
                 return redirect(f'/enterprise/clients/?client={client.pk}')
             if action == 'deactivate':

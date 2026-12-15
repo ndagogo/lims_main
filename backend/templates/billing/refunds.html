@@ -60,13 +60,13 @@
   {% for invoice in selected_visit.invoices.all %}
     <div class="border rounded p-3 mb-3">
       <div class="fw-semibold mb-1">{{ invoice.invoice_number }} · {{ invoice.get_status_display }}</div>
-      <div class="small muted mb-2">Total ₦{{ invoice.total|floatformat:2 }} · Net paid ₦{{ invoice.amount_paid|floatformat:2 }} · Balance ₦{{ invoice.balance|floatformat:2 }}</div>
+      <div class="small muted mb-2">Total {{ invoice.total|naira }} · Net paid {{ invoice.amount_paid|naira }} · Balance {{ invoice.balance|naira }}</div>
       {% for item in invoice.active_items %}
         {% if item.is_resulted %}
         <div class="row g-2 align-items-center border-top pt-2 mt-2">
           <div class="col-md-4">
             <div class="fw-semibold">{{ item.description }}</div>
-            <div class="small muted">₦{{ item.line_total|floatformat:2 }}</div>
+            <div class="small muted">{{ item.line_total|naira }}</div>
           </div>
           <div class="col-md-8">
             <div class="alert alert-danger py-2 small mb-0" role="alert">
@@ -83,7 +83,7 @@
           <input type="hidden" name="q" value="{{ query }}">
           <div class="col-md-4">
             <div class="fw-semibold">{{ item.description }}</div>
-            <div class="small muted">₦{{ item.line_total|floatformat:2 }}</div>
+            <div class="small muted">{{ item.line_total|naira }}</div>
           </div>
           <div class="col-md-3">
             <label class="form-label small mb-0">Action</label>
@@ -138,7 +138,7 @@
             </td>
             <td>{{ row.item_description|default:'—' }}</td>
             <td>{{ row.get_refund_mode_display }}</td>
-            <td>₦{{ row.amount|floatformat:2 }}</td>
+            <td>{{ row.amount|naira }}</td>
             <td>{{ row.authorised_by.username }}</td>
             <td class="small">{{ row.reason }}</td>
           </tr>

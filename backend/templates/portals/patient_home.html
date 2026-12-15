@@ -147,7 +147,7 @@
           <h3>{{ i.invoice_number }}</h3>
           <div class="small muted">Visit {{ i.visit.visit_id }} · <span class="pp-status is-{{ i.status|lower }}">{{ i.get_status_display }}</span></div>
         </div>
-        <div class="pp-money">₦{{ i.total|floatformat:2 }}</div>
+        <div class="pp-money">{{ i.total|naira }}</div>
       </div>
       {% empty %}
       <p class="pp-empty">No invoices on this record.</p>
@@ -159,7 +159,7 @@
           <div class="small muted">Receipt · invoice {{ p.invoice.invoice_number }}</div>
         </div>
         <div class="pp-actions">
-          <div class="pp-money">₦{{ p.amount|floatformat:2 }}</div>
+          <div class="pp-money">{{ p.amount|naira }}</div>
           <a class="is-primary" href="{% url 'portal-patient-receipt-pdf' p.pk %}">Download</a>
         </div>
       </div>

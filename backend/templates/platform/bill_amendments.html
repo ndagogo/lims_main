@@ -12,7 +12,7 @@
         <td>{{ row.invoice.invoice_number }}<div class="small muted">{{ row.invoice.visit.patient.uhid }}</div></td>
         <td>{{ row.get_action_display }}</td>
         <td class="small">{{ row.description }}</td>
-        <td>₦{{ row.amount_delta|floatformat:2 }}</td>
+        <td>{{ row.amount_delta|naira }}</td>
         <td>{{ row.authorised_by.username }}</td>
       </tr>
       {% empty %}<tr><td colspan="6" class="muted text-center py-3">No amendments.</td></tr>{% endfor %}

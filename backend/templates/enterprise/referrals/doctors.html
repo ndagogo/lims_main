@@ -76,7 +76,7 @@
           </td>
           <td class="small">{{ row.doctor.facility_name|default:"—" }}</td>
           <td>{{ row.preset }}</td>
-          <td class="fw-semibold">₦{{ row.balance }}</td>
+          <td class="fw-semibold">{{ row.balance|naira }}</td>
           <td class="small">{% if row.doctor.account_number %}{{ row.doctor.bank_name }} · {{ row.doctor.account_number }}{% else %}—{% endif %}</td>
           <td>{% if row.doctor.is_active %}<span class="badge badge-soft">Active</span>{% else %}<span class="badge badge-warn">Inactive</span>{% endif %}</td>
           <td class="text-end"><a class="open-link" href="{% url 'catalog-doctors' %}?doctor={{ row.doctor.pk }}">Edit</a></td>
