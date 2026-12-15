@@ -371,7 +371,7 @@ def _awaiting_approval(user, centre_ids):
     if not user_can_approve_radiology(user):
         return []
     rows = RadiologyReport.objects.select_related(
-        'exam__order__visit', 'exam__order__modality', 'exam__order__procedure', 'author',
+        'exam__order__visit__centre', 'exam__order__modality', 'exam__order__procedure', 'author',
     ).filter(status='FINAL').order_by('-finalized_at')
     if not user.is_superuser:
         rows = rows.filter(exam__order__visit__centre_id__in=centre_ids)

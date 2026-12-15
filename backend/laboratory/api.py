@@ -430,7 +430,7 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
         instrument_name=(data.get('instrument_name') or '').strip()[:120]
         if sample.order.test.comments_required and not narrative:
             raise ValidationError({'narrative': 'This test requires a clinical comment / narrative.'})
-        catalogue = list(sample.order.test.parameters.all())
+        catalogue = list(sample.order.test.parameters.filter(is_active=True))
         from .services import apply_calculated_parameters, classify_value, format_numeric
         apply_calculated_parameters(catalogue, values)
         if not values and not narrative:

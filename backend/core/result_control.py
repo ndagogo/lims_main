@@ -104,7 +104,9 @@ def approve_radiology_report(user, report, request=None):
     if not _sees_centre(user, visit.centre):
         raise PermissionDenied('You cannot approve a result outside your centre.')
     if report.author_id == user.id and not user.is_superuser:
-        raise PermissionDenied('The reporting radiologist cannot approve their own result.')
+        centre = report.exam.order.visit.centre
+        if not centre.allow_same_user_radiology_approval:
+            raise PermissionDenied('The reporting radiologist cannot approve their own result.')
     if report.status != 'FINAL':
         raise ValidationError('Only a reported result can be approved.')
     report.status = 'APPROVED'

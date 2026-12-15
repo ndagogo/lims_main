@@ -98,6 +98,13 @@
         </div>
         <div class="col-12">
           <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="allow_same_user_radiology_approval" id="create-same-user-rad-approval">
+            <label class="form-check-label" for="create-same-user-rad-approval">Allow same user to approve radiology results</label>
+          </div>
+          <div class="form-text">YES: the radiologist who reported a result can also approve it. NO: a different radiologist must approve it. Leave off unless this centre wants the reporting radiologist to approve their own result.</div>
+        </div>
+        <div class="col-12">
+          <div class="form-check form-switch">
             <input class="form-check-input" type="checkbox" name="require_patient_form" id="create-require-patient-form" checked>
             <label class="form-check-label" for="create-require-patient-form">Patient form upload required</label>
           </div>
@@ -187,6 +194,13 @@
               <label class="form-check-label" for="edit-same-user-lifecycle">Allow same-user result lifecycle (entry → review → authenticate → release)</label>
             </div>
             <div class="form-text">For small centres where one lab manager holds all privileges. Leave off to keep separation of duties.</div>
+          </div>
+          <div class="col-12">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="allow_same_user_radiology_approval" id="edit-same-user-rad-approval" {% if selected.allow_same_user_radiology_approval %}checked{% endif %}>
+              <label class="form-check-label" for="edit-same-user-rad-approval">Allow same user to approve radiology results</label>
+            </div>
+            <div class="form-text">YES: the radiologist who reported a result can also approve it. NO: a different radiologist must approve it.</div>
           </div>
           <div class="col-12">
             <div class="form-check form-switch">

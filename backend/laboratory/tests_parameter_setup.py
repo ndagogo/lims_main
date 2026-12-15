@@ -4,8 +4,10 @@ from django.utils import timezone
 
 from core.models import Centre
 from laboratory.models import (
-    ParameterGender, ReferenceRange, ResultTemplate, ServiceGroup, Test, TestParameter, UnitOfMeasure,
+    LabOrder, LabResult, ParameterGender, ReferenceRange, ResultTemplate, ResultValue,
+    Sample, SampleCodeConfig, ServiceGroup, Tariff, Test, TestParameter, UnitOfMeasure,
 )
+from patients.models import Patient, Visit
 from laboratory.parameter_codes import allocate_parameter_code
 
 User = get_user_model()
@@ -166,3 +168,33 @@ class ParameterAndFormatSetupTests(TestCase):
         page = self.client.get('/catalog/parameters/')
         self.assertContains(page, 'contenteditable="true"')
         self.assertContains(page, 'data-cmd="bold"')
+
+    def test_used_parameter_is_removed_from_the_test_and_kept_on_the_result(self):
+        param = TestParameter.objects.create(test=self.test, code='ALT', name='ALT', unit='IU/L')
+        patient = Patient.objects.create(first_name='Kathy', last_name='Ibiam', phone_number='08020001111')
+        visit = Visit.objects.create(patient=patient, centre=self.centre, registered_by=self.admin)
+        SampleCodeConfig.objects.create(centre=self.centre, numeric_code='4')
+        tariff = Tariff.objects.create(name='Main')
+        order = LabOrder.objects.create(visit=visit, test=self.test, tariff=tariff, price='1000')
+        sample = Sample.objects.create(order=order, centre=self.centre, status='RESULTED', specimen_type='Serum')
+        result = LabResult.objects.create(sample=sample, status='RELEASED', entered_by=self.admin)
+        ResultValue.objects.create(result=result, parameter=param, value='50', flag='HIGH')
+        removed = self.client.post('/catalog/parameters/', {
+            'action': 'delete_parameter',
+            'parameter': param.pk,
+        })
+        self.assertEqual(removed.status_code, 302)
+        param.refresh_from_db()
+        self.assertFalse(param.is_active)
+        self.assertFalse(param.show_in_report)
+        value = ResultValue.objects.get(result=result, parameter=param)
+        self.assertEqual(value.value, '50')
+        page = self.client.get(f'/catalog/parameters/?test={self.test.pk}')
+        self.assertNotContains(page, '>ALT<')
+        unused = TestParameter.objects.create(test=self.test, code='AST', name='AST', unit='IU/L')
+        gone = self.client.post('/catalog/parameters/', {
+            'action': 'delete_parameter',
+            'parameter': unused.pk,
+        })
+        self.assertEqual(gone.status_code, 302)
+        self.assertFalse(TestParameter.objects.filter(pk=unused.pk).exists())

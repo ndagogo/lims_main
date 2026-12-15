@@ -1,6 +1,7 @@
 """Platform-admin setup for test parameters and result formats."""
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db.models.deletion import ProtectedError
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect
 
@@ -22,7 +23,7 @@ def build_parameters_context(request):
     selected_test = Test.objects.filter(pk=test_id).first() if test_id else None
     if selected_test and all(row.pk != selected_test.pk for row in tests):
         tests.insert(0, selected_test)
-    rows = TestParameter.objects.select_related('test', 'unit_of_measure', 'method').order_by(
+    rows = TestParameter.objects.filter(is_active=True).select_related('test', 'unit_of_measure', 'method').order_by(
         'test__name', 'display_order', 'name',
     )
     if selected_test:
@@ -79,7 +80,7 @@ def build_parameters_context(request):
         'text_sizes': TestParameter.TEXT_SIZES,
         'result_positions': TestParameter.RESULT_POSITIONS,
         'preview_code': allocate_parameter_code(selected_test) if selected_test and editing is None else '',
-        'copy_choices': TestParameter.objects.select_related('test').order_by('test__code', 'name')[:400],
+        'copy_choices': TestParameter.objects.filter(is_active=True).select_related('test').order_by('test__code', 'name')[:400],
     }
 
 
@@ -114,11 +115,7 @@ def handle_parameters_post(request):
             return _save_setup_parameter(request)
         if action == 'delete_parameter':
             param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'))
-            test_pk = param.test_id
-            code = param.code
-            param.delete()
-            messages.success(request, f'Parameter {code} was removed.')
-            return redirect(f'/catalog/parameters/?test={test_pk}')
+            return _remove_parameter(request, param)
         if action == 'delete_range':
             row = get_object_or_404(ReferenceRange, pk=request.POST.get('range'))
             param = row.parameter
@@ -131,6 +128,30 @@ def handle_parameters_post(request):
         return redirect(f'/catalog/parameters/?test={test}' if test else 'catalog-parameters')
     messages.error(request, 'Choose a parameter action.')
     return redirect('catalog-parameters')
+
+
+def _remove_parameter(request, param):
+    """Drop a parameter from the test. Keep the row when a result already used it."""
+    test_pk = param.test_id
+    code = param.code
+    param.template_fields.all().delete()
+    try:
+        param.delete()
+    except ProtectedError:
+        param.is_active = False
+        param.show_in_report = False
+        param.is_required = False
+        retired = f'{code[:28]}~{param.pk}'[:40]
+        if not TestParameter.objects.filter(test_id=test_pk, code=retired).exclude(pk=param.pk).exists():
+            param.code = retired
+        param.save(update_fields=['is_active', 'show_in_report', 'is_required', 'code', 'updated_at'])
+        messages.success(
+            request,
+            f'{code} was removed from this test. Results that already used it keep the recorded value.',
+        )
+    else:
+        messages.success(request, f'Parameter {code} was removed.')
+    return redirect(f'/catalog/parameters/?test={test_pk}')
 
 
 def _save_unit(request):

@@ -223,6 +223,8 @@ class CentreReceiptAndBankTests(TestCase):
         page = self.client.get(f'/catalog/centres/?centre={self.centre.pk}')
         self.assertContains(page, 'name="require_patient_form"')
         self.assertContains(page, 'Patient form upload required')
+        self.assertContains(page, 'name="allow_same_user_radiology_approval"')
+        self.assertContains(page, 'Allow same user to approve radiology results')
         self.assertTrue(self.centre.require_patient_form)
         saved = self.client.post('/catalog/centres/', {
             'action': 'update',
@@ -237,6 +239,7 @@ class CentreReceiptAndBankTests(TestCase):
         self.assertEqual(saved.status_code, 302)
         self.centre.refresh_from_db()
         self.assertFalse(self.centre.require_patient_form)
+        self.assertFalse(self.centre.allow_same_user_radiology_approval)
         restored = self.client.post('/catalog/centres/', {
             'action': 'update',
             'centre': str(self.centre.pk),
@@ -247,7 +250,9 @@ class CentreReceiptAndBankTests(TestCase):
             'show_centre_name_submitted': '1',
             'show_centre_name_on_receipt': 'on',
             'require_patient_form': 'on',
+            'allow_same_user_radiology_approval': 'on',
         })
         self.assertEqual(restored.status_code, 302)
         self.centre.refresh_from_db()
         self.assertTrue(self.centre.require_patient_form)
+        self.assertTrue(self.centre.allow_same_user_radiology_approval)

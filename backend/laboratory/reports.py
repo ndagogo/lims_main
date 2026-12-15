@@ -97,19 +97,21 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
                 _draw_aligned(pdf, 'CENTER', margin, width, y, chunk, font, max(8, size - 1))
                 y -= 11
         if fmt.get('centre_address'):
-            _draw_aligned(
-                pdf, fmt.get('address_align') or 'CENTER', margin, width, y,
-                fmt['centre_address'][:110], font, max(8, size - 1),
-            )
-            y -= 11
+            for chunk in _wrap(fmt['centre_address'], 88):
+                _draw_aligned(
+                    pdf, fmt.get('address_align') or 'CENTER', margin, width, y,
+                    chunk, font, max(8, size - 1),
+                )
+                y -= 13
         contact = ' · '.join(p for p in [fmt.get('centre_phone'), fmt.get('centre_email')] if p)
         if contact:
-            _draw_aligned(
-                pdf, fmt.get('contact_align') or 'CENTER', margin, width, y,
-                contact[:110], font, max(8, size - 1),
-            )
-            y -= 11
-    y -= 6
+            for chunk in _wrap(contact, 88):
+                _draw_aligned(
+                    pdf, fmt.get('contact_align') or 'CENTER', margin, width, y,
+                    chunk, font, max(8, size - 1),
+                )
+                y -= 13
+    y -= 10
 
     pdf.setFillColorRGB(0, 0, 0)
     if result.status == 'AMENDED':
@@ -136,7 +138,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
     pdf.setStrokeColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
     pdf.setLineWidth(0.7)
     pdf.line(margin, y + 4, width - margin, y + 4)
-    y -= 12
+    y -= 16
     label_size = max(8, size - 1)
     left_col = [
         ('Name', f'{patient.first_name} {patient.last_name}'.strip()),
@@ -158,9 +160,9 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
     for left, right in zip(left_col, right_col):
         _draw_labeled_field(pdf, margin, y, left[0], left[1], bold=bold, font=font, size=label_size, max_chars=52)
         _draw_labeled_field(pdf, mid, y, right[0], right[1], bold=bold, font=font, size=label_size, max_chars=48)
-        y -= 12
-    pdf.line(margin, y + 4, width - margin, y + 4)
-    y -= 14
+        y -= 16
+    pdf.line(margin, y + 6, width - margin, y + 6)
+    y -= 22
 
     tpl = snap.get('template') if isinstance(snap.get('template'), dict) else {}
     if letterhead and tpl.get('report_header'):
@@ -185,28 +187,30 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         pdf.setFont(bold, size + 1)
         pdf.drawString(margin, y, report_title.upper()[:90])
         pdf.setFillColorRGB(0, 0, 0)
-        y -= 14
-    # Column geometry: name · result · units · reference · method (far right).
+        y -= 16
+    # Column geometry: name · result · units · reference · method. Each column keeps its own width.
     usable = width - (2 * margin)
-    name_w = usable * 0.30
-    value_x = margin + name_w
-    unit_x = margin + usable * 0.46
-    range_x = margin + usable * 0.56
-    method_x = margin + usable * 0.78
-    right_edge = width - margin
-    pdf.setFont(bold, max(7, size - 2))
+    col_name = usable * 0.26
+    col_value = usable * 0.12
+    col_unit = usable * 0.12
+    col_range = usable * 0.26
+    value_x = margin + col_name
+    unit_x = value_x + col_value
+    range_x = unit_x + col_unit
+    method_x = range_x + col_range
+    col_method = (width - margin) - method_x
+    header_size = max(7, size - 2)
+    pdf.setFillColorRGB(0.945, 0.953, 0.96)
+    pdf.rect(margin, y - 5, usable, 16, fill=1, stroke=0)
     pdf.setFillColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
-    pdf.drawString(margin, y, captions[0][:28])
-    pdf.drawString(value_x, y, captions[1][:12])
-    pdf.drawString(unit_x, y, captions[2][:10])
-    pdf.drawString(range_x, y, captions[3][:28])
-    pdf.drawRightString(right_edge, y, 'METHOD')
+    pdf.setFont(bold, header_size)
+    pdf.drawString(margin + 2, y, _fit(pdf, captions[0], bold, header_size, col_name - 6))
+    pdf.drawString(value_x, y, _fit(pdf, captions[1], bold, header_size, col_value - 6))
+    pdf.drawString(unit_x, y, _fit(pdf, captions[2], bold, header_size, col_unit - 6))
+    pdf.drawString(range_x, y, _fit(pdf, captions[3], bold, header_size, col_range - 8))
+    pdf.drawString(method_x, y, _fit(pdf, 'Method', bold, header_size, col_method - 4))
     pdf.setFillColorRGB(0, 0, 0)
-    y -= 6
-    pdf.setStrokeColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
-    pdf.setLineWidth(1.1)
-    pdf.line(margin, y, width - margin, y)
-    y -= 14
+    y -= 20
     pdf.setFont(font, size)
     last_section = None
     for row_snap, row in _ordered_result_rows(result, snap):
@@ -224,7 +228,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
             pdf.setFont(bold, size)
             pdf.drawString(margin, y, subtitle.upper()[:80])
             pdf.setFillColorRGB(0, 0, 0)
-            y -= 13
+            y -= 16
             last_section = subtitle
             pdf.setFont(font, size)
         name = row_snap.get('name') or (row.parameter.name if row else '')
@@ -250,41 +254,45 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
             position = (getattr(row.parameter, 'result_position', '') or 'BENEATH').upper()
         name_font = bold if row_snap.get('parameter_in_bold') else font
         name_size = size + (1 if row_snap.get('text_size') == 'BIG' else -1 if row_snap.get('text_size') == 'SMALL' else 0)
-        pdf.setFont(name_font, max(8, name_size))
-        pdf.drawString(margin, y, name[:34])
+        name_size = max(8, name_size)
+        pdf.setFont(name_font, name_size)
+        pdf.drawString(margin + 2, y, _fit(pdf, name, name_font, name_size, col_name - 8))
         abnormal = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
-        pdf.setFont(bold if abnormal else font, size)
+        value_font = bold if abnormal else font
+        pdf.setFont(value_font, size)
         if abnormal:
             pdf.setFillColorRGB(0.71, 0.14, 0.09)
-        shown = value[:16]
+        shown = value
         if flag in ('LOW', 'CRITICAL_LOW'):
             shown = f'{shown} L'.strip()
         elif flag in ('HIGH', 'CRITICAL_HIGH'):
             shown = f'{shown} H'.strip()
-        pdf.drawString(value_x, y, shown[:18])
+        pdf.drawString(value_x, y, _fit(pdf, shown, value_font, size, col_value - 6))
         pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont(font, size)
-        pdf.drawString(unit_x, y, (unit or '')[:12])
-        pdf.drawString(range_x, y, range_text[:26])
+        pdf.drawString(unit_x, y, _fit(pdf, unit or '', font, size, col_unit - 6))
+        pdf.drawString(range_x, y, _fit(pdf, range_text, font, size, col_range - 8))
         if method and position == 'BESIDE':
-            pdf.setFillColorRGB(0.42, 0.38, 0.34)
-            pdf.setFont(font, max(7, size - 2))
-            pdf.drawRightString(right_edge, y, method[:28])
+            method_size = max(7, size - 2)
+            pdf.setFillColorRGB(0.35, 0.32, 0.29)
+            pdf.setFont(font, method_size)
+            pdf.drawString(method_x, y, _fit(pdf, method, font, method_size, col_method - 4))
             pdf.setFillColorRGB(0, 0, 0)
             pdf.setFont(font, size)
-        y -= 11
+        y -= 14
         if method and position != 'BESIDE':
-            pdf.setFillColorRGB(0.42, 0.38, 0.34)
-            pdf.setFont(font, max(7, size - 2))
-            pdf.drawRightString(right_edge, y, f'Method : {method}'[:36])
+            method_size = max(7, size - 2)
+            pdf.setFillColorRGB(0.35, 0.32, 0.29)
+            pdf.setFont(font, method_size)
+            pdf.drawString(margin + 12, y, _fit(pdf, f'Method: {method}', font, method_size, usable - 16))
             pdf.setFillColorRGB(0, 0, 0)
-            y -= 10
+            y -= 13
             pdf.setFont(font, size)
-        else:
-            y -= 2
-        pdf.setStrokeColorRGB(0.93, 0.91, 0.87)
+        y -= 8
+        pdf.setStrokeColorRGB(0.90, 0.89, 0.86)
         pdf.setLineWidth(0.4)
-        pdf.line(margin, y + 6, width - margin, y + 6)
+        pdf.line(margin, y + 4, width - margin, y + 4)
+        y -= 12
     from laboratory.interpretation import interpretation_html_for_result
     html_interpretation = interpretation_html_for_result(result)
     plain_interpretation = (tpl.get('interpretation') or '').strip()
@@ -294,10 +302,10 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
             margin=margin, width=width, height=height, y=y, font=font, size=size, bold=bold,
         )
     elif plain_interpretation:
-        y -= 10
+        y -= 16
         pdf.setFont(bold, max(8, size - 1))
         pdf.drawString(margin, y, 'Interpretation')
-        y -= 12
+        y -= 16
         pdf.setFont(font, max(8, size - 1))
         for chunk in _wrap(plain_interpretation, 95):
             if y < margin + 72:
@@ -490,6 +498,17 @@ def _draw_labeled_field(pdf, x, y, label, value, *, bold, font, size, max_chars=
     remaining = max(8, max_chars - len(label_text))
     pdf.setFont(font, size)
     pdf.drawString(x + label_w, y, value_text[:remaining])
+
+
+def _fit(pdf, text, font_name, font_size, max_width):
+    """Keep text inside its column instead of running into the next one."""
+    shown = (text or '').replace('\n', ' ').strip()
+    if max_width <= 0 or pdf.stringWidth(shown, font_name, font_size) <= max_width:
+        return shown
+    ellipsis = '…'
+    while shown and pdf.stringWidth(shown + ellipsis, font_name, font_size) > max_width:
+        shown = shown[:-1]
+    return f'{shown}{ellipsis}' if shown else ''
 
 
 def _bold_font(font):

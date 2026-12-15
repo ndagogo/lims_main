@@ -1290,6 +1290,7 @@ def _save_centre(request, centre):
             else True
         ),
         'allow_same_user_result_lifecycle': _checked(request.POST, 'allow_same_user_result_lifecycle'),
+        'allow_same_user_radiology_approval': _checked(request.POST, 'allow_same_user_radiology_approval'),
         'require_patient_form': _checked(request.POST, 'require_patient_form'),
         'is_active': _checked(request.POST, 'is_active') if centre or request.POST.get('is_active_submitted') else True,
     }
@@ -1339,6 +1340,7 @@ def _save_centre(request, centre):
                 'phones': len(phone_rows),
                 'receipt_phones': sum(1 for row in phone_rows if row.get('show_on_receipt')),
                 'require_patient_form': centre.require_patient_form,
+                'allow_same_user_radiology_approval': centre.allow_same_user_radiology_approval,
             },
             centre=centre,
         )

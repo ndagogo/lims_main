@@ -547,6 +547,10 @@ class TestParameter(TimeStampedModel):
     )
     display_order = models.PositiveSmallIntegerField(default=0)
     is_required = models.BooleanField(default=True)
+    is_active = models.BooleanField(
+        default=True,
+        help_text='Turned off when the parameter is removed from the test but past results still reference it.',
+    )
     require_comment_if_abnormal = models.BooleanField(default=False)
     critical_comment_required = models.BooleanField(
         default=False,

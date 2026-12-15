@@ -777,7 +777,7 @@ def build_qc_runs_context(request):
     return {
         'directory': paginate(request, rows, 'page'),
         'materials': QcMaterial.objects.filter(is_active=True).select_related('test', 'centre').order_by('name'),
-        'parameters': TestParameter.objects.select_related('test').order_by('test__code', 'display_order'),
+        'parameters': TestParameter.objects.filter(is_active=True).select_related('test').order_by('test__code', 'display_order'),
         'page_sizes': PAGE_SIZES,
     }
 
@@ -823,7 +823,7 @@ def build_result_template_builder_context(request, pk):
         pk=pk,
     )
     used_ids = set(template.fields.values_list('parameter_id', flat=True))
-    available = template.test.parameters.exclude(pk__in=used_ids).order_by('display_order', 'name')
+    available = template.test.parameters.filter(is_active=True).exclude(pk__in=used_ids).order_by('display_order', 'name')
     fields = template.fields.select_related('parameter').order_by('display_order', 'parameter__name')
     next_order = (fields.order_by('-display_order').values_list('display_order', flat=True).first() or 0) + 10
     centres = Centre.objects.filter(is_active=True).order_by('name')
@@ -866,7 +866,7 @@ def handle_result_templates_post(request):
             messages.error(request, str(exc) if not isinstance(exc, IntegrityError) else 'That template name/version already exists for this test.')
             return redirect('platform-result-templates')
         # Seed fields from all current test parameters (CBC-style starter).
-        for idx, param in enumerate(test.parameters.order_by('display_order', 'name')):
+        for idx, param in enumerate(test.parameters.filter(is_active=True).order_by('display_order', 'name')):
             ResultTemplateField.objects.create(template=row, parameter=param, display_order=idx * 10)
         _audit(request, 'RESULT_TEMPLATE_CREATED', row, {'test': test.code, 'name': name})
         messages.success(request, f'Result template {name} v{row.version} created. Configure fields next.')
@@ -941,7 +941,7 @@ def handle_result_template_builder_post(request, pk):
         existing = set(template.fields.values_list('parameter_id', flat=True))
         order = template.fields.count() * 10
         added = 0
-        for param in template.test.parameters.order_by('display_order', 'name'):
+        for param in template.test.parameters.filter(is_active=True).order_by('display_order', 'name'):
             if param.pk in existing:
                 continue
             order += 10
@@ -1043,7 +1043,7 @@ def build_analyzer_mappings_context(request):
         'directory': paginate(request, rows, 'page'),
         'analyzers': Analyzer.objects.filter(is_active=True).select_related('centre').order_by('name'),
         'tests': Test.objects.filter(is_active=True).order_by('code'),
-        'parameters': TestParameter.objects.select_related('test').order_by('test__code', 'code'),
+        'parameters': TestParameter.objects.filter(is_active=True).select_related('test').order_by('test__code', 'code'),
         'page_sizes': PAGE_SIZES,
     }
 

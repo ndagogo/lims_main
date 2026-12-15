@@ -39,6 +39,30 @@ class ResultApprovalTests(TestCase):
         )
         self.web = Client()
 
+    def test_same_radiologist_approves_only_when_the_centre_allows_it(self):
+        self.reporter.user_permissions.add(
+            Permission.objects.get(codename='approve_result', content_type__app_label='radiology'),
+        )
+        self.web.force_login(self.reporter)
+        blocked = self.web.get('/radiology/')
+        self.assertContains(blocked, 'Approve reported results')
+        self.assertContains(blocked, 'Preview finished report')
+        self.assertNotContains(blocked, 'Approve Result')
+        denied = self.web.post('/radiology/', {'action': 'approve', 'report': self.report.pk}, follow=True)
+        self.assertContains(denied, 'cannot approve their own result')
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.status, 'FINAL')
+
+        self.centre.allow_same_user_radiology_approval = True
+        self.centre.save(update_fields=['allow_same_user_radiology_approval'])
+        allowed = self.web.get('/radiology/')
+        self.assertContains(allowed, 'Approve Result')
+        approved = self.web.post('/radiology/', {'action': 'approve', 'report': self.report.pk})
+        self.assertEqual(approved.status_code, 302)
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.status, 'APPROVED')
+        self.assertEqual(self.report.approved_by_id, self.reporter.pk)
+
     def test_platform_admin_sees_approve_on_the_radiology_page(self):
         admin = User.objects.create_superuser(
             username='platform.admin.test', email='platform.admin.test@example.test',

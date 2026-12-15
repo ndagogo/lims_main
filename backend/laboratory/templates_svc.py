@@ -144,8 +144,8 @@ def template_parameters(template: ResultTemplate | None, test):
     if template is not None:
         fields = list(template.fields.select_related('parameter').order_by('display_order', 'parameter__name'))
         if fields:
-            return [(f.parameter, f) for f in fields]
-    return [(p, None) for p in test.parameters.all()]
+            return [(f.parameter, f) for f in fields if f.parameter.is_active]
+    return [(p, None) for p in test.parameters.filter(is_active=True)]
 
 
 def build_configuration_snapshot(result) -> dict:

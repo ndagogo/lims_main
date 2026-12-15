@@ -115,6 +115,13 @@ class Centre(TimeStampedModel):
             'result release, dispatch, and referring-doctor remap. Turn off for a centre with no scanner.'
         ),
     )
+    allow_same_user_radiology_approval = models.BooleanField(
+        default=False,
+        help_text=(
+            'YES: the radiologist who reported a result at this centre may also approve it. '
+            'NO: a different radiologist must approve it.'
+        ),
+    )
     is_active = models.BooleanField(default=True)
     class Meta:
         ordering = ['name']

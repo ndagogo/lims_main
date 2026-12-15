@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import Client, TestCase
-from django.utils import timezone
+from django.utils import formats, timezone
 from rest_framework.test import APIClient
 
 from core.models import Centre, UserCentreAccess
@@ -111,6 +111,8 @@ class RadiologyDeskTests(TestCase):
         screen.force_login(self.rad)
         mine = screen.get('/radiology/')
         self.assertContains(mine, 'Ada')
+        self.assertContains(mine, 'Date and time')
+        self.assertContains(mine, formats.date_format(timezone.localtime(self.order.created_at), 'd M Y, H:i'))
         screen.force_login(other)
         peer = screen.get('/radiology/')
         self.assertNotContains(peer, 'Ada')
