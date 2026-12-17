@@ -68,6 +68,31 @@ def publish_exam(exam):
 
 
 def publish_paid_invoice(invoice):
+    return sync_invoice_worklist(invoice)
+
+
+def _hold_unstarted_exam(exam):
+    """Take a study that has not started off the modality worklist."""
+    if exam.started_at or exam.status in ('IN_PROGRESS', 'ACQUIRED', 'CANCELLED'):
+        return
+    if exam.order.status in ('IN_PROGRESS', 'COMPLETED', 'CANCELLED'):
+        return
+    if exam.mwl_status and exam.mwl_status != 'COMPLETED':
+        exam.mwl_status = ''
+        exam.save(update_fields=['mwl_status', 'updated_at'])
+
+
+def _sync_exam_payment(exam):
+    from billing.visibility import imaging_payment_complete
+
+    if imaging_payment_complete(order_id=exam.order_id):
+        return publish_exam(exam)
+    _hold_unstarted_exam(exam)
+    return False
+
+
+def sync_invoice_worklist(invoice):
+    """Publish studies the registering centre has cleared, and hold the rest until they start."""
     from radiology.models import RadiologyExam
 
     order_ids = list(
@@ -77,12 +102,23 @@ def publish_paid_invoice(invoice):
         return 0
     count = 0
     exams = RadiologyExam.objects.filter(order_id__in=order_ids).select_related(
-        'order__modality', 'order__visit', 'order__procedure',
+        'order__modality', 'order__visit', 'order__visit__centre', 'order__procedure',
     )
     for exam in exams:
-        if publish_exam(exam):
+        if _sync_exam_payment(exam):
             count += 1
     return count
+
+
+def sync_centre_imaging_payment(centre):
+    """Re-apply the modality worklist after this centre's part-paid switch changes."""
+    from radiology.models import RadiologyExam
+
+    exams = RadiologyExam.objects.filter(order__visit__centre=centre).select_related(
+        'order__modality', 'order__visit', 'order__visit__centre', 'order__procedure',
+    ).exclude(order__status='CANCELLED')
+    for exam in exams:
+        _sync_exam_payment(exam)
 
 
 def republish_modality(modality):
@@ -106,7 +142,7 @@ def withdraw_exam(exam):
 
 
 def scheduled_exams(station_ae, patient_id='', accession=''):
-    from billing.visibility import settled
+    from billing.visibility import imaging_exam_started_q, settled
     from radiology.models import RadiologyExam
 
     station = clean_ae(station_ae)
@@ -121,7 +157,7 @@ def scheduled_exams(station_ae, patient_id='', accession=''):
     ).select_related(
         'order__visit__patient', 'order__modality', 'order__procedure',
     )
-    qs = settled(qs, 'imaging_order_id', outer='order_id')
+    qs = settled(qs, 'imaging_order_id', outer='order_id', started_q=imaging_exam_started_q())
     if patient_id:
         qs = qs.filter(order__visit__patient__uhid__iexact=patient_id.strip())
     rows = list(qs.order_by('order__scheduled_at', 'created_at'))

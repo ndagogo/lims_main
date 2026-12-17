@@ -62,9 +62,8 @@ class Invoice(TimeStampedModel):
         )
         from referrals.services import sync_commission
         sync_commission(self)
-        if self.status == 'PAID' and not previously_paid:
-            from radiology.worklist import publish_paid_invoice
-            publish_paid_invoice(self)
+        from radiology.worklist import sync_invoice_worklist
+        sync_invoice_worklist(self)
 
 class InvoiceItem(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

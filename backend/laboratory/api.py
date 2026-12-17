@@ -10,7 +10,6 @@ from core.access import LAB_MANAGER_ROLES, require_any_role, require_workspace
 from core.models import UserCentreAccess, AuditEvent
 from core.permissions import HasCentreAccess
 from patients.models import PatientDocument
-from billing.models import InvoiceItem
 from .models import (Test,Tariff,TestPrice,LabOrder,Sample,SampleActivity,SampleBarcodePrint,SampleBatch,BatchSample,SampleProcessing,TestParameter,ResultTemplate,LabResult,ResultValue,ResultReview)
 from .serializers import (TestSerializer,TariffSerializer,TestPriceSerializer,LabOrderSerializer,SampleSerializer,SampleActivitySerializer,SampleBatchSerializer,SampleProcessingSerializer,TestParameterSerializer,ResultTemplateSerializer,LabResultSerializer,ResultReviewSerializer)
 from .workflow_gate import enforce_workflow
@@ -124,9 +123,13 @@ def _queue_result_ready(result, user):
     )
 
 def assert_paid(order):
-    # Collection is permitted only after a linked invoice is paid and has this order as a line item.
-    if not InvoiceItem.objects.filter(lab_order=order,invoice__status='PAID').exists():
-        raise ValidationError('A confirmed paid invoice containing this test order is required before collection.')
+    # Collection follows the registering centre: full payment, or part payment where that centre allows it.
+    from billing.visibility import lab_collection_allowed
+    if lab_collection_allowed(order):
+        return
+    if order.visit.centre.allow_part_paid_processing:
+        raise ValidationError('A paid or part-paid invoice containing this test order is required before collection.')
+    raise ValidationError('A confirmed paid invoice containing this test order is required before collection.')
 
 class TestViewSet(viewsets.ReadOnlyModelViewSet):
     queryset=Test.objects.filter(is_active=True); serializer_class=TestSerializer; permission_classes=[IsAuthenticated]; search_fields=['code','name']; filterset_fields=['department','service_group']

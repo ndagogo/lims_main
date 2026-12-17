@@ -550,6 +550,7 @@ def build_phlebotomy_context(request):
             'order__visit__centre', 'order__visit__client', 'collected_by',
         ),
         'lab_order_id', 'order_id',
+        retain_started=True,
     )
     # All active business centres with a sample digit can be processing destinations.
     processing_centres = list(
@@ -1968,6 +1969,7 @@ def build_laboratory_context(request):
             'processing_records', 'activities',
         ),
         'lab_order_id', 'order_id',
+        retain_started=True,
     )
     batches = SampleBatch.objects.select_related('centre', 'created_by', 'received_by').prefetch_related('items__sample')
     results = settled(
@@ -1976,6 +1978,7 @@ def build_laboratory_context(request):
             'entered_by', 'reviewed_by', 'authenticated_by',
         ).prefetch_related('sample__order__test__parameters', 'values__parameter'),
         'lab_order_id', 'sample__order_id',
+        retain_started=True,
     )
     messages = AnalyzerMessage.objects.select_related('analyzer', 'sample').filter(status__in=['PARSED', 'PENDING_REVIEW', 'MAPPED'])
     if not user.is_superuser:
@@ -2445,7 +2448,6 @@ def _build_department_receiving_context(request, batches, samples):
     from django.db.models import Count, Q
     from django.utils.dateparse import parse_date
 
-    from billing.models import InvoiceItem
     from laboratory.models import ServiceGroup
 
     query = (request.GET.get('q') or request.GET.get('sample_id') or '').strip()
@@ -2518,11 +2520,8 @@ def _build_department_receiving_context(request, batches, samples):
             ).prefetch_related('sample__processing_records').order_by('sample__sample_id')
         )
         order_ids = [item.sample.order_id for item in items]
-        unpaid_orders = set(
-            InvoiceItem.objects.filter(lab_order_id__in=order_ids)
-            .exclude(invoice__status='PAID')
-            .values_list('lab_order_id', flat=True)
-        ) if order_ids else set()
+        from billing.visibility import lab_orders_blocked_for_processing
+        unpaid_orders = lab_orders_blocked_for_processing(order_ids)
         for item in items:
             sample = item.sample
             if _is_cross_centre_sample(sample):

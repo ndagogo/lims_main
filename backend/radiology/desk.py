@@ -28,7 +28,7 @@ def radiology_consumables_for_centre(centre):
 
 
 SUPPLIES_REQUIRED_MSG = (
-    'Record the quantity of items used before ending the exam and assigning a radiologist.'
+    'Record the quantity of items used before ending the exam.'
 )
 SUPPLIES_CATALOGUE_REQUIRED_MSG = (
     'No Radiology consumables are set up for this centre. Contact an administrator to create '
@@ -129,6 +129,57 @@ def performing_radiographer_id(exam):
     return exam.started_by_id or exam.assigned_radiographer_id or exam.ended_by_id
 
 
+REPORTED_STATUSES = ('FINAL', 'APPROVED', 'RELEASED', 'AMENDED')
+
+HISTORY_LABELS = {
+    'CREATED': 'Study created',
+    'ASSIGN_RADIOGRAPHER': 'Radiographer assigned',
+    'ASSIGN_RADIOLOGIST': 'Radiologist assigned',
+    'AUTHORIZE_SUBSTITUTE': 'Substitute authorised',
+    'START_EXAM': 'Exam started',
+    'END_EXAM': 'Exam ended',
+    'UPLOAD_PACS': 'Uploaded to PACS',
+    'ACCEPT_STUDY': 'Accepted for reporting',
+    'REJECT_STUDY': 'Rejected by radiologist',
+    'RETURNED_FOR_REASSIGNMENT': 'Returned for reassignment',
+    'RETRIEVED_FOR_REASSIGNMENT': 'Retrieved by admin',
+    'REPORT_DRAFT': 'Report draft saved',
+    'REPORT_SIGNED': 'Report signed',
+    'REPORT_AMENDMENT': 'Report amended',
+    'REPORT_ADDENDUM': 'Addendum added',
+    'PACS_RECONCILE': 'PACS reconciled',
+    'CANCELLED': 'Cancelled',
+}
+
+
+def person_name(user):
+    if not user:
+        return ''
+    return (user.get_full_name() or getattr(user, 'display_name', '') or user.get_username()).strip()
+
+
+def history_label(action):
+    return HISTORY_LABELS.get(action, (action or '').replace('_', ' ').title())
+
+
+def study_is_reported(exam):
+    """A signed, approved, or dispatched report can no longer be reassigned."""
+    from django.core.exceptions import ObjectDoesNotExist
+    try:
+        report = exam.report
+    except ObjectDoesNotExist:
+        return False
+    return report.status in REPORTED_STATUSES
+
+
+def admin_may_retrieve(user, exam):
+    """Platform administrators may take back a study that has not been reported."""
+    from core.access import is_platform_admin
+    if not is_platform_admin(user):
+        return False
+    return not study_is_reported(exam)
+
+
 def user_may_reassign(user, exam):
     """Only the radiographer who performed the exam may send it to another radiologist."""
     if not user or not getattr(user, 'is_authenticated', False):
@@ -158,6 +209,33 @@ def record_missed_acceptance(exam):
         window_minutes=window.accept_minutes,
         outcome='MISSED',
         note=f'{name} did not accept within {window.accept_minutes} minutes.',
+    )
+
+
+def record_rejected_study(exam, user, reason=''):
+    """One rejection row for this assignment, then the study can be given to someone else."""
+    if not exam.assigned_radiologist_id:
+        return None
+    assigned_at = exam.radiologist_assigned_at or timezone.now()
+    if RadiologistAcceptRecord.objects.filter(
+        exam=exam, radiologist_id=exam.assigned_radiologist_id,
+        assigned_at=assigned_at, outcome='REJECTED',
+    ).exists():
+        return None
+    window = accept_window()
+    name = person_name(user) or person_name(exam.assigned_radiologist)
+    note = f'{name} rejected the study.'
+    reason = (reason or '').strip()
+    if reason:
+        note = f'{note} {reason}'
+    return RadiologistAcceptRecord.objects.create(
+        exam=exam,
+        radiologist=exam.assigned_radiologist,
+        assigned_at=assigned_at,
+        closed_at=timezone.now(),
+        window_minutes=window.accept_minutes,
+        outcome='REJECTED',
+        note=note[:500],
     )
 
 
@@ -214,7 +292,7 @@ def _performance_filters(params):
 
     query = (params.get('q') or '').strip()
     outcome = (params.get('outcome') or '').strip().upper()
-    if outcome not in ('ACCEPTED', 'MISSED'):
+    if outcome not in ('ACCEPTED', 'MISSED', 'REJECTED'):
         outcome = ''
     radiologist_id = (params.get('radiologist') or '').strip()
     date_from = parse_date((params.get('date_from') or '').strip() or '')
@@ -234,7 +312,7 @@ def filtered_accept_records(params):
     """Accept/miss records with search and filter applied."""
     filters = _performance_filters(params)
     rows = RadiologistAcceptRecord.objects.select_related(
-        'radiologist', 'exam__order__visit', 'exam__order__procedure', 'exam__order__modality',
+        'radiologist', 'exam__order__visit__patient', 'exam__order__procedure', 'exam__order__modality',
     )
     if filters['outcome']:
         rows = rows.filter(outcome=filters['outcome'])
@@ -254,6 +332,8 @@ def filtered_accept_records(params):
             | Q(exam__order__procedure__name__icontains=query)
             | Q(exam__order__modality__name__icontains=query)
             | Q(exam__order__modality__modality_type__icontains=query)
+            | Q(exam__order__visit__patient__first_name__icontains=query)
+            | Q(exam__order__visit__patient__last_name__icontains=query)
         )
     return rows.order_by('-closed_at'), filters
 
@@ -268,10 +348,11 @@ def radiologist_performance(params=None):
         ).annotate(
             accepted=Count('id', filter=Q(outcome='ACCEPTED')),
             missed=Count('id', filter=Q(outcome='MISSED')),
-        ).order_by('-missed', 'radiologist__username')
+            rejected=Count('id', filter=Q(outcome='REJECTED')),
+        ).order_by('-rejected', '-missed', 'radiologist__username')
     )
     for row in summary:
-        row['total'] = row['accepted'] + row['missed']
+        row['total'] = row['accepted'] + row['missed'] + row['rejected']
         name = f"{row['radiologist__first_name']} {row['radiologist__last_name']}".strip()
         row['display_name'] = name or row['radiologist__username'] or 'Unknown'
     # Build a unique radiologist list without DISTINCT ON (SQLite-safe).
@@ -292,6 +373,7 @@ def radiologist_performance(params=None):
         'totals': {
             'accepted': activity.filter(outcome='ACCEPTED').count(),
             'missed': activity.filter(outcome='MISSED').count(),
+            'rejected': activity.filter(outcome='REJECTED').count(),
             'total': activity.count(),
         },
     }
@@ -306,18 +388,27 @@ def performance_export_rows(activity):
         name = (person.get_full_name() if person else '') or (person.username if person else 'Unknown')
         study = ''
         visit_id = ''
+        patient = ''
         try:
             order = row.exam.order
             visit_id = order.visit.visit_id
+            patient = f'{order.visit.patient.first_name} {order.visit.patient.last_name}'.strip()
             study = order.procedure.name if order.procedure_id else order.modality.name
         except Exception:
             pass
+        if row.outcome == 'ACCEPTED':
+            outcome = 'Accepted'
+        elif row.outcome == 'REJECTED':
+            outcome = 'Rejected'
+        else:
+            outcome = 'Not accepted in time'
         rows.append([
             timezone.localtime(row.closed_at).strftime('%Y-%m-%d %H:%M') if row.closed_at else '',
             name,
             visit_id,
+            patient,
             study,
-            'Accepted' if row.outcome == 'ACCEPTED' else 'Not accepted in time',
+            outcome,
             row.window_minutes,
         ])
     return rows

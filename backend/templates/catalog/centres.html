@@ -105,6 +105,13 @@
         </div>
         <div class="col-12">
           <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="allow_part_paid_processing" id="create-part-paid">
+            <label class="form-check-label" for="create-part-paid">Allow processing of part-paid bills</label>
+          </div>
+          <div class="form-text">Off: phlebotomy, radiology, and the laboratory see a bill only after it is paid in full. On: a part-paid bill registered at this centre can be collected and worked. Result release and dispatch still wait for the balance. Cashiers cannot change this per patient.</div>
+        </div>
+        <div class="col-12">
+          <div class="form-check form-switch">
             <input class="form-check-input" type="checkbox" name="require_patient_form" id="create-require-patient-form" checked>
             <label class="form-check-label" for="create-require-patient-form">Patient form upload required</label>
           </div>
@@ -201,6 +208,13 @@
               <label class="form-check-label" for="edit-same-user-rad-approval">Allow same user to approve radiology results</label>
             </div>
             <div class="form-text">YES: the radiologist who reported a result can also approve it. NO: a different radiologist must approve it.</div>
+          </div>
+          <div class="col-12">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="allow_part_paid_processing" id="edit-part-paid" {% if selected.allow_part_paid_processing %}checked{% endif %}>
+              <label class="form-check-label" for="edit-part-paid">Allow processing of part-paid bills</label>
+            </div>
+            <div class="form-text">Off: phlebotomy, radiology, and the laboratory see a bill only after it is paid in full. On: a part-paid bill registered at this centre can be collected and worked. Result release and dispatch still wait for the balance. Cashiers cannot change this per patient.</div>
           </div>
           <div class="col-12">
             <div class="form-check form-switch">

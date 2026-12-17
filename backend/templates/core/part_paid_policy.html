@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Part-paid processing | {{ org_short_name }}{% endblock %}
+{% block content %}
+<div class="hero-band dash-enter">
+  <div class="muted small mb-1">CENTRE PAYMENT RULE</div>
+  <h1 class="h3 mb-1">Part-paid processing</h1>
+  <p class="muted mb-0">Each centre chooses whether a part-paid bill can be collected and worked. The rule follows the centre that registered the visit. Result release and dispatch still require the bill to be paid in full. Cashiers cannot change this for a patient.</p>
+</div>
+
+{% if not centres %}
+  <div class="card p-4"><p class="mb-0 muted">No centres are assigned to your account.</p></div>
+{% endif %}
+<div class="vstack gap-3">
+  {% for centre in centres %}
+    <form method="post" class="card p-4">
+      {% csrf_token %}
+      <input type="hidden" name="centre" value="{{ centre.pk }}">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+        <div>
+          <h2 class="h5 mb-1">{{ centre.code }} — {{ centre.name }}</h2>
+          <div class="small muted">{% if centre.is_active %}Active{% else %}Inactive{% endif %}</div>
+        </div>
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" name="allow_part_paid_processing" id="part-paid-{{ centre.pk }}" {% if centre.allow_part_paid_processing %}checked{% endif %}>
+          <label class="form-check-label" for="part-paid-{{ centre.pk }}">Allow processing of part-paid bills</label>
+        </div>
+      </div>
+      <p class="small muted mt-3 mb-3">Off: phlebotomy, radiology, and the laboratory see the bill only after full payment. On: a part payment is enough to start that work. Samples already collected, and imaging exams already started, stay on the bench if this is turned off later.</p>
+      <button class="btn btn-outline-dark btn-sm" type="submit">Save {{ centre.code }}</button>
+    </form>
+  {% endfor %}
+</div>
+{% endblock %}

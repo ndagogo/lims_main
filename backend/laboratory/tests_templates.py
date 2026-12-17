@@ -158,3 +158,40 @@ class TemplateRequirementsTests(TestCase):
         for mark in ('CENTRE-HEADER-MARK', 'CENTRE-FOOTER-MARK', 'TPL-HEADER-MARK', 'TPL-FOOTER-MARK'):
             self.assertNotIn(mark, plain)
             self.assertIn(mark, headed)
+
+    def test_reference_interval_caption_is_not_cut_off(self):
+        from laboratory.reports import build_result_pdf
+
+        result = LabResult.objects.create(sample=self.sample, status='RELEASED', entered_by=self.user)
+        result.configuration_snapshot = {
+            'format': {'show_authenticator_signature': False, 'margin_mm': 16, 'body_font_size': 10},
+            'template': {
+                'report_title': 'LIVER FUNCTION TEST',
+                'column_caption_1': 'TEST DESCRIPTION',
+                'column_caption_2': 'RESULT',
+                'column_caption_3': 'UNITS',
+                'column_caption_4': 'Biological Reference Interval',
+            },
+            'parameters': [{
+                'name': 'Sodium',
+                'value': '137',
+                'unit': 'mmol/L',
+                'matched_display': '135 - 145 mmol/L',
+                'method_name': 'VCsn Technology and Microscopy',
+                'result_position': 'BENEATH',
+                'show_reference_range': True,
+                'include_in_report': True,
+            }],
+        }
+        result.save(update_fields=['configuration_snapshot', 'updated_at'])
+        import io
+        from pypdf import PdfReader
+        text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(io.BytesIO(build_result_pdf(result, letterhead=False))).pages
+        )
+        self.assertIn('Biological Reference Interval', text)
+        self.assertIn('Method', text)
+        self.assertIn('VCsn Technology and', text)
+        self.assertIn('Microscopy', text)
+        self.assertNotIn('…', text)

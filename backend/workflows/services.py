@@ -167,7 +167,10 @@ def _invoice_paid(visit):
     invoices = list(visit.invoices.exclude(status='CANCELLED'))
     if not invoices:
         return False
-    return all(inv.status == 'PAID' for inv in invoices)
+    accepted = {'PAID'}
+    if visit.centre.allow_part_paid_processing:
+        accepted.add('PART_PAID')
+    return all(inv.status in accepted for inv in invoices)
 
 
 def _has_document(visit, doc_type):

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
@@ -14,6 +16,44 @@ from radiology.models import (
 from radiology.templates_svc import clone_template_version, publish_template
 
 User = get_user_model()
+
+
+def _signature_is_above_name(pdf_bytes, name):
+    """The signature image bottom sits above the authenticating name."""
+    import re
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    raw = PdfReader(BytesIO(pdf_bytes)).pages[0].get_contents().get_data().decode('latin-1', 'replace')
+    name_at = raw.find(f'({name})')
+    image_at = raw.rfind(' Do', 0, name_at)
+    if name_at < 0 or image_at < 0:
+        return False
+
+    def image_bottom(block):
+        placed = re.findall(r'1 0 0 1 ([-\d.]+) ([-\d.]+) cm', block)
+        scaled = re.findall(r'[-\d.]+ 0 0 [-\d.]+ ([-\d.]+) ([-\d.]+) cm', block)
+        if scaled and float(scaled[-1][1]):
+            return float(scaled[-1][1])
+        if placed:
+            return float(placed[-1][1])
+        return None
+
+    def text_baseline(block):
+        placed = re.findall(r'1 0 0 1 ([-\d.]+) ([-\d.]+) cm', block)
+        local = re.findall(r'1 0 0 1 ([-\d.]+) ([-\d.]+) Tm', block)
+        if local and (float(local[-1][1]) > 20 or not placed):
+            return float(local[-1][1])
+        if placed and local:
+            return float(placed[-1][1]) + float(local[-1][1])
+        if placed:
+            return float(placed[-1][1])
+        return None
+
+    image_y = image_bottom(raw[max(0, image_at - 220):image_at])
+    name_y = text_baseline(raw[max(0, name_at - 280):name_at])
+    return image_y is not None and name_y is not None and image_y > name_y
 
 
 class RadiologyWorkflowTests(TestCase):
@@ -38,6 +78,13 @@ class RadiologyWorkflowTests(TestCase):
             order=self.order, assigned_radiographer=self.radiographer,
             assigned_radiologist=self.user, status='ASSIGNED',
         )
+        from inventory.models import ConsumableDepartment, ReagentSku
+        from inventory.services import receive_stock
+        self.sku = ReagentSku.objects.create(
+            centre=self.centre, department=ConsumableDepartment.RADIOLOGY,
+            sku_code='FILM-A4', name='Film', unit='sheet', reorder_level=Decimal('1'),
+        )
+        receive_stock(sku=self.sku, quantity=10, user=self.radiographer)
         self.client = APIClient()
 
     def test_radiographer_must_start_and_end_exam_before_report(self):
@@ -49,7 +96,7 @@ class RadiologyWorkflowTests(TestCase):
         self.assertTrue(RadiologyExamActivity.objects.filter(exam=self.exam, action='START_EXAM').exists())
         end = self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', {
             'acquisition_notes': 'Images acquired',
-            'supplies': [{'name': 'Film', 'quantity': 2}],
+            'supplies': [{'name': 'Film', 'quantity': 2, 'sku': str(self.sku.pk)}],
         }, format='json')
         self.assertEqual(end.status_code, 200)
         self.exam.refresh_from_db()
@@ -260,10 +307,11 @@ class RadiologyWorkflowTests(TestCase):
         self.user.job_title = 'Consultant Radiologist'
         self.user.signature_title = 'Consultant Radiologist'
         self.user.qualifications = 'MBBS, FWACS'
-        self.user.signature.save('sig.png', ContentFile(
-            b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde'
-            b'\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82'
-        ), save=True)
+        from io import BytesIO
+        from PIL import Image as PilImage
+        raw = BytesIO()
+        PilImage.new('RGB', (120, 40), (20, 20, 20)).save(raw, 'PNG')
+        self.user.signature.save('sig.png', ContentFile(raw.getvalue()), save=True)
         self.exam.status = 'ACQUIRED'
         self.exam.save(update_fields=['status'])
         report = RadiologyReport.objects.create(
@@ -279,6 +327,9 @@ class RadiologyWorkflowTests(TestCase):
         self.assertEqual(snap['authenticator']['title'], 'Consultant Radiologist')
         self.assertEqual(snap['authenticator']['qualifications'], 'MBBS, FWACS')
         self.assertTrue(snap['authenticator']['has_signature'])
+        from radiology.reports import build_radiology_report_pdf
+        placed = build_radiology_report_pdf(report, letterhead=False)
+        self.assertTrue(_signature_is_above_name(placed, snap['authenticator']['name']))
         preview_pdf = self.client.get(f'/api/radiology-reports/{report.pk}/pdf/')
         self.assertEqual(preview_pdf.status_code, 200)
         self.assertEqual(preview_pdf['Content-Type'], 'application/pdf')
@@ -298,6 +349,65 @@ class RadiologyWorkflowTests(TestCase):
         self.assertEqual(clean.status_code, 200)
         self.assertNotIn(b'UNVERIFIED', clean.content)
         self.assertNotIn(b'APPROVED', clean.content)
+
+    def test_continuation_page_is_plain_paper(self):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        from core.report_format import get_report_format
+        from radiology.reports import build_radiology_report_pdf
+
+        fmt = get_report_format(self.centre)
+        fmt.title_radiology = 'NOWAS Imaging Report'
+        fmt.header_text = 'Faith House Junction'
+        fmt.header_clearance_mm = 28
+        fmt.footer_clearance_mm = 18
+        fmt.save()
+        self.exam.status = 'ACQUIRED'
+        self.exam.save(update_fields=['status'])
+        report = RadiologyReport.objects.create(
+            exam=self.exam, author=self.user,
+            findings='The liver is normal in size and density. ' * 80,
+            impression='Normal study',
+        )
+        pdf = build_radiology_report_pdf(report, letterhead=True)
+        reader = PdfReader(BytesIO(pdf))
+        self.assertGreaterEqual(len(reader.pages), 2)
+        first = reader.pages[0].extract_text() or ''
+        later = '\n'.join((page.extract_text() or '') for page in reader.pages[1:])
+        self.assertIn('NOWAS', first)
+        self.assertIn('NOWAS Imaging Report', first)
+        self.assertNotIn('NOWAS Imaging Report', later)
+        self.assertNotIn('Faith House Junction', later)
+
+    def test_free_text_body_starts_on_the_first_page(self):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        from radiology.reports import build_radiology_report_pdf
+
+        body = (
+            '<div>CLINICAL INDICATION</div><div>Anterior neck swelling.</div>'
+            '<div>TECHNIQUE</div><div>Linear transducer.</div>'
+            '<div>FINDINGS</div><div>' + ('The lobe is homogeneous. ' * 90) + '</div>'
+            '<div>IMPRESSION</div><div>Sonographically normal thyroid gland.</div>'
+        )
+        self.exam.status = 'ACQUIRED'
+        self.exam.save(update_fields=['status'])
+        report = RadiologyReport.objects.create(
+            exam=self.exam, author=self.user, finalized_by=self.user,
+            findings=body, impression='Normal study',
+            extra_values={'report_sections': [{'key': 'findings', 'label': 'Findings', 'html': body}]},
+        )
+        reader = PdfReader(BytesIO(build_radiology_report_pdf(report, letterhead=False)))
+        first = reader.pages[0].extract_text() or ''
+        self.assertIn('Anterior neck swelling', first)
+        for page in reader.pages:
+            text = page.extract_text() or ''
+            if 'Authenticated by' in text or 'Reported by' in text:
+                self.assertIn('thyroid', text.lower())
 
     def test_rich_template_can_be_signed_without_a_separate_impression(self):
         self.exam.status = 'ACQUIRED'

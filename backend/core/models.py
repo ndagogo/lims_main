@@ -122,6 +122,14 @@ class Centre(TimeStampedModel):
             'NO: a different radiologist must approve it.'
         ),
     )
+    allow_part_paid_processing = models.BooleanField(
+        default=False,
+        help_text=(
+            'When on, phlebotomy, radiology, and the laboratory can start work on a part-paid bill '
+            'registered at this centre. Result release and dispatch still require full payment. '
+            'Leave off to keep those benches closed until the bill is paid in full.'
+        ),
+    )
     is_active = models.BooleanField(default=True)
     class Meta:
         ordering = ['name']
@@ -242,6 +250,14 @@ class CentreReportFormat(TimeStampedModel):
     font_family = models.CharField(max_length=20, choices=FONTS, default='Helvetica')
     body_font_size = models.PositiveSmallIntegerField(default=10)
     margin_mm = models.PositiveSmallIntegerField(default=18)
+    header_clearance_mm = models.PositiveSmallIntegerField(
+        default=0,
+        help_text='Space kept under the letter heading on page 1, in millimetres. 0 fits the heading automatically. Later pages are plain.',
+    )
+    footer_clearance_mm = models.PositiveSmallIntegerField(
+        default=0,
+        help_text='Space kept above the letter footer on page 1, in millimetres. 0 fits the footer automatically. Later pages are plain.',
+    )
     show_authenticator_signature = models.BooleanField(default=True)
     signature_label = models.CharField(max_length=80, default='Authenticated by')
     header_file = models.FileField(

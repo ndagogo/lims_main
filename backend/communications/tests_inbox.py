@@ -43,6 +43,10 @@ class InAppNoticeTests(TestCase):
 
     def test_assigned_study_reaches_only_that_radiologist(self):
         record_study_assigned(self.exam, self.radiologist)
+        self.assertFalse(AppNotification.objects.filter(user=self.radiologist).exists())
+        self.exam.pacs_uploaded_at = self.exam.updated_at
+        self.exam.save(update_fields=['pacs_uploaded_at'])
+        record_study_assigned(self.exam, self.radiologist)
         record_study_assigned(self.exam, self.radiologist)
         self.assertEqual(AppNotification.objects.filter(user=self.radiologist).count(), 1)
         self.assertFalse(AppNotification.objects.filter(user=self.other).exists())

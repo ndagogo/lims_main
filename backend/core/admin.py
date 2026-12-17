@@ -51,7 +51,8 @@ class CentreAdmin(admin.ModelAdmin):
     fields = (
         'code', 'name', 'address', 'phone', 'email', 'logo', 'timezone',
         'receipt_footer', 'show_centre_name_on_receipt', 'require_patient_form',
-        'allow_same_user_result_lifecycle', 'allow_same_user_radiology_approval', 'is_active',
+        'allow_same_user_result_lifecycle', 'allow_same_user_radiology_approval',
+        'allow_part_paid_processing', 'is_active',
     )
     inlines = [CentrePhoneInline, CentreBankInline]
 @admin.register(CentrePhone)

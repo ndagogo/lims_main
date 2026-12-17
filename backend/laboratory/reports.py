@@ -112,6 +112,20 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
                 )
                 y -= 13
     y -= 10
+    header_clearance = _clearance_pt(fmt, 'header_clearance_mm')
+    if header_clearance:
+        body_start = height - margin - header_clearance
+        # With a letter heading, only move the body down. Without one, the
+        # saved space above is left blank for the centre's own paper.
+        if not letterhead or y > body_start:
+            y = min(y, body_start)
+    footer_clearance = _clearance_pt(fmt, 'footer_clearance_mm')
+    if footer_clearance:
+        body_floor = margin + footer_clearance
+    elif letterhead:
+        body_floor = margin + 72
+    else:
+        body_floor = margin + 18
 
     pdf.setFillColorRGB(0, 0, 0)
     if result.status == 'AMENDED':
@@ -168,7 +182,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
     if letterhead and tpl.get('report_header'):
         pdf.setFont(f'{font}-Oblique' if font == 'Helvetica' else font, max(8, size - 1))
         for chunk in _wrap(tpl['report_header'], 95):
-            if y < margin + 72:
+            if y < body_floor:
                 pdf.showPage()
                 y = height - margin
             pdf.drawString(margin, y, chunk)
@@ -188,29 +202,38 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         pdf.drawString(margin, y, report_title.upper()[:90])
         pdf.setFillColorRGB(0, 0, 0)
         y -= 16
-    # Column geometry: name · result · units · reference · method. Each column keeps its own width.
+    # Five columns on every result: description, result, units, reference, method.
+    # The reference caption wraps onto a second line so it is not cut off.
     usable = width - (2 * margin)
-    col_name = usable * 0.26
-    col_value = usable * 0.12
-    col_unit = usable * 0.12
-    col_range = usable * 0.26
+    col_name = usable * 0.22
+    col_value = usable * 0.11
+    col_unit = usable * 0.13
+    col_range = usable * 0.30
+    col_method = usable - col_name - col_value - col_unit - col_range
     value_x = margin + col_name
     unit_x = value_x + col_value
     range_x = unit_x + col_unit
     method_x = range_x + col_range
-    col_method = (width - margin) - method_x
     header_size = max(7, size - 2)
+    header_bits = [
+        (margin + 2, _wrap_header(pdf, captions[0], bold, header_size, col_name - 6)),
+        (value_x, _wrap_header(pdf, captions[1], bold, header_size, col_value - 4)),
+        (unit_x, _wrap_header(pdf, captions[2], bold, header_size, col_unit - 4)),
+        (range_x, _wrap_header(pdf, captions[3], bold, header_size, col_range - 6)),
+        (method_x, _wrap_header(pdf, 'Method', bold, header_size, col_method - 4)),
+    ]
+    line_count = max((len(lines) for _x, lines in header_bits), default=1)
+    line_gap = header_size + 2
+    bar_h = 8 + (line_gap * line_count)
     pdf.setFillColorRGB(0.945, 0.953, 0.96)
-    pdf.rect(margin, y - 5, usable, 16, fill=1, stroke=0)
+    pdf.rect(margin, y - (bar_h - header_size), usable, bar_h, fill=1, stroke=0)
     pdf.setFillColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
     pdf.setFont(bold, header_size)
-    pdf.drawString(margin + 2, y, _fit(pdf, captions[0], bold, header_size, col_name - 6))
-    pdf.drawString(value_x, y, _fit(pdf, captions[1], bold, header_size, col_value - 6))
-    pdf.drawString(unit_x, y, _fit(pdf, captions[2], bold, header_size, col_unit - 6))
-    pdf.drawString(range_x, y, _fit(pdf, captions[3], bold, header_size, col_range - 8))
-    pdf.drawString(method_x, y, _fit(pdf, 'Method', bold, header_size, col_method - 4))
+    for x, lines in header_bits:
+        for index, line in enumerate(lines):
+            pdf.drawString(x, y - (index * line_gap), line)
     pdf.setFillColorRGB(0, 0, 0)
-    y -= 20
+    y -= bar_h + 4
     pdf.setFont(font, size)
     last_section = None
     for row_snap, row in _ordered_result_rows(result, snap):
@@ -218,7 +241,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
             continue
         if row is not None and row.show_on_report is False:
             continue
-        if y < margin + 72:
+        if y < body_floor:
             pdf.showPage()
             y = height - margin
             pdf.setFont(font, size)
@@ -246,12 +269,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
             range_text = plain_range_text(
                 (row.reference_display if row else '') or row_snap.get('matched_display') or ''
             )
-        method = (row_snap.get('method_name') or '').strip()
-        if not method and row is not None:
-            method = (getattr(row.parameter, 'method_name', '') or '').strip()
-        position = (row_snap.get('result_position') or 'BENEATH').upper()
-        if not position and row is not None:
-            position = (getattr(row.parameter, 'result_position', '') or 'BENEATH').upper()
+        method, _position = _row_method(row_snap, row)
         name_font = bold if row_snap.get('parameter_in_bold') else font
         name_size = size + (1 if row_snap.get('text_size') == 'BIG' else -1 if row_snap.get('text_size') == 'SMALL' else 0)
         name_size = max(8, name_size)
@@ -271,23 +289,20 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont(font, size)
         pdf.drawString(unit_x, y, _fit(pdf, unit or '', font, size, col_unit - 6))
-        pdf.drawString(range_x, y, _fit(pdf, range_text, font, size, col_range - 8))
-        if method and position == 'BESIDE':
-            method_size = max(7, size - 2)
+        pdf.drawString(range_x, y, _fit(pdf, range_text, font, size, col_range - 6))
+        method_size = max(7, size - 2)
+        method_lines = _wrap_header(pdf, method, font, method_size, col_method - 4) if method else []
+        if method_lines:
             pdf.setFillColorRGB(0.35, 0.32, 0.29)
             pdf.setFont(font, method_size)
-            pdf.drawString(method_x, y, _fit(pdf, method, font, method_size, col_method - 4))
+            for index, line in enumerate(method_lines[:3]):
+                pdf.drawString(method_x, y - (index * (method_size + 2)), line)
             pdf.setFillColorRGB(0, 0, 0)
             pdf.setFont(font, size)
-        y -= 14
-        if method and position != 'BESIDE':
-            method_size = max(7, size - 2)
-            pdf.setFillColorRGB(0.35, 0.32, 0.29)
-            pdf.setFont(font, method_size)
-            pdf.drawString(margin + 12, y, _fit(pdf, f'Method: {method}', font, method_size, usable - 16))
-            pdf.setFillColorRGB(0, 0, 0)
-            y -= 13
-            pdf.setFont(font, size)
+        row_drop = 14
+        if len(method_lines) > 1:
+            row_drop = max(row_drop, 4 + (len(method_lines[:3]) * (method_size + 2)))
+        y -= row_drop
         y -= 8
         pdf.setStrokeColorRGB(0.90, 0.89, 0.86)
         pdf.setLineWidth(0.4)
@@ -300,6 +315,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         y = _draw_html_interpretation(
             pdf, html_interpretation,
             margin=margin, width=width, height=height, y=y, font=font, size=size, bold=bold,
+            floor=body_floor,
         )
     elif plain_interpretation:
         y -= 16
@@ -308,7 +324,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         y -= 16
         pdf.setFont(font, max(8, size - 1))
         for chunk in _wrap(plain_interpretation, 95):
-            if y < margin + 72:
+            if y < body_floor:
                 pdf.showPage()
                 y = height - margin
             pdf.drawString(margin, y, chunk)
@@ -320,7 +336,7 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         y -= 12
         pdf.setFont(f'{font}-Oblique' if font == 'Helvetica' else font, size)
         for chunk in _wrap(result.narrative, 90):
-            if y < margin + 72:
+            if y < body_floor:
                 pdf.showPage()
                 y = height - margin
             pdf.drawString(margin, y, chunk)
@@ -331,14 +347,14 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         y -= 10
         pdf.setFont(font, max(8, size - 1))
         for chunk in _wrap(report_footer, 95):
-            if y < margin + 72:
+            if y < body_floor:
                 pdf.showPage()
                 y = height - margin
             pdf.drawString(margin, y, chunk)
             y -= 12
 
     if auth and result.status in ('AUTHENTICATED', 'RELEASED', 'AMENDED') and fmt.get('show_authenticator_signature', True):
-        if y < margin + 120:
+        if y < body_floor + 48:
             pdf.showPage()
             y = height - margin
         y -= 18
@@ -500,6 +516,41 @@ def _draw_labeled_field(pdf, x, y, label, value, *, bold, font, size, max_chars=
     pdf.drawString(x + label_w, y, value_text[:remaining])
 
 
+def _row_method(row_snap, row):
+    method = (row_snap.get('method_name') or '').strip()
+    if not method and row is not None:
+        method = (getattr(row.parameter, 'method_name', '') or '').strip()
+    position = (row_snap.get('result_position') or '').upper()
+    if not position and row is not None:
+        position = (getattr(row.parameter, 'result_position', '') or '').upper()
+    return method, position or 'BENEATH'
+
+
+def _wrap_header(pdf, text, font_name, font_size, max_width):
+    """Wrap a column caption onto whole words. Never cut it with an ellipsis."""
+    words = [word for word in (text or '').split() if word]
+    if not words:
+        return []
+    lines = []
+    current = ''
+    for word in words:
+        if pdf.stringWidth(word, font_name, font_size) > max_width:
+            if current:
+                lines.append(current)
+            lines.append(_fit(pdf, word, font_name, font_size, max_width))
+            current = ''
+            continue
+        trial = f'{current} {word}'.strip()
+        if not current or pdf.stringWidth(trial, font_name, font_size) <= max_width:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+
 def _fit(pdf, text, font_name, font_size, max_width):
     """Keep text inside its column instead of running into the next one."""
     shown = (text or '').replace('\n', ' ').strip()
@@ -526,7 +577,17 @@ def _hex_rgb(value):
     return tuple(int(raw[i:i + 2], 16) / 255 for i in (0, 2, 4))
 
 
-def _draw_html_interpretation(pdf, html, *, margin, width, height, y, font, size, bold):
+def _clearance_pt(fmt, key):
+    try:
+        millimetres = int((fmt or {}).get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+    if millimetres <= 0:
+        return 0
+    return min(millimetres, 70) * 2.834
+
+
+def _draw_html_interpretation(pdf, html, *, margin, width, height, y, font, size, bold, floor=None):
     """Print a centre's rich-text interpretation under the result rows."""
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Paragraph
@@ -535,8 +596,9 @@ def _draw_html_interpretation(pdf, html, *, margin, width, height, y, font, size
     markup = to_reportlab_markup(html)
     if not markup:
         return y
+    limit = floor if floor is not None else margin + 72
     y -= 10
-    if y < margin + 72:
+    if y < limit:
         pdf.showPage()
         y = height - margin
     pdf.setFillColorRGB(0, 0, 0)
@@ -557,7 +619,7 @@ def _draw_html_interpretation(pdf, html, *, margin, width, height, y, font, size
             continue
         para = Paragraph(text, style)
         _used, block_h = para.wrap(avail, 2000)
-        if y - block_h < margin + 48:
+        if y - block_h < (floor if floor is not None else margin + 48):
             pdf.showPage()
             y = height - margin
         para.drawOn(pdf, margin, y - block_h)

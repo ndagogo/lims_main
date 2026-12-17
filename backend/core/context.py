@@ -2,7 +2,7 @@
 from .access import (
     WORKSPACE_NAV, allowed_workspaces, can_access_platform_controls,
     can_change_referring_doctor, can_edit_bill, can_manage_referrals,
-    can_modify_patient_data, can_refund_payment, is_accountant, is_platform_admin,
+    can_modify_patient_data, can_refund_payment, can_set_part_paid_policy, is_accountant, is_platform_admin,
 )
 from .result_control import user_can_open_dispatch
 from portals.support import user_can_handle_support, user_can_manage_support_types
@@ -86,6 +86,7 @@ def workspace_access(request):
         'can_refund_payment': authenticated and can_refund_payment(user),
         'can_edit_bill': authenticated and can_edit_bill(user),
         'can_access_platform_controls': authenticated and can_access_platform_controls(user),
+        'can_set_part_paid_policy': authenticated and can_set_part_paid_policy(user),
         'can_dispatch_results': can_dispatch,
         'can_patient_support': can_support,
         'can_manage_support_types': authenticated and user_can_manage_support_types(user),

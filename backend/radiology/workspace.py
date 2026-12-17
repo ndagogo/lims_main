@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 
-from billing.visibility import imaging_payment_complete, settled
+from billing.visibility import imaging_order_started_q, imaging_payment_complete, settled
 from core.access import RADIOLOGIST_ROLES, can_access_platform_controls
 from core.result_control import user_can_approve_radiology, user_can_open_dispatch, user_can_open_modify
 from core.models import UserCentreAccess
@@ -36,7 +36,7 @@ def handle_radiology_post(request):
     if action == 'create':
         return False, 'Imaging studies are added at registration. They appear here after the paypoint completes payment.'
     gated = (
-        'assign', 'assign_radiologist', 'authorize_substitute', 'start', 'end', 'upload_pacs', 'accept', 'draft',
+        'assign', 'assign_radiologist', 'retrieve_radiologist', 'authorize_substitute', 'start', 'end', 'upload_pacs', 'accept', 'reject', 'draft',
         'update_draft', 'finalize', 'release', 'override', 'addendum', 'reconcile_pacs',
     )
     if action in gated and not imaging_payment_complete(
@@ -51,6 +51,8 @@ def handle_radiology_post(request):
         return _finish(*call_action(ImagingOrderViewSet, 'assign_radiologist', user, post.get('order'), {
             'radiologist': post.get('radiologist'),
         }), 'Radiologist assigned for reporting.')
+    if action == 'retrieve_radiologist':
+        return _finish(*call_action(ImagingOrderViewSet, 'retrieve_radiologist', user, post.get('order'), {}), 'Study retrieved. Assign it to another radiologist.')
     if action == 'authorize_substitute':
         return _finish(*call_action(ImagingOrderViewSet, 'authorize_substitute', user, post.get('order'), {
             'substitute': post.get('substitute'), 'reason': post.get('reason', ''),
@@ -58,8 +60,6 @@ def handle_radiology_post(request):
     if action == 'start':
         return _finish(*call_action(RadiologyExamViewSet, 'start', user, post.get('exam'), {}), 'Exam started. Recorded in examination history.')
     if action == 'end':
-        if not post.get('radiologist'):
-            return False, 'Select the radiologist who will report this study.'
         names = post.getlist('item_name')
         qtys = post.getlist('quantity')
         skus = post.getlist('item_sku')
@@ -72,16 +72,19 @@ def handle_radiology_post(request):
         return _finish(*call_action(RadiologyExamViewSet, 'end', user, post.get('exam'), {
             'acquisition_notes': post.get('acquisition_notes', ''),
             'supplies': supplies,
-            'radiologist': post.get('radiologist'),
-        }), 'Exam ended. Duration and items were recorded, and the study was assigned to a radiologist.')
+        }), 'Exam ended. Upload the study to PACS, then assign a radiologist.')
     if action == 'upload_pacs':
-        return _finish(*call_action(RadiologyExamViewSet, 'upload_pacs', user, post.get('exam'), {}), 'Study uploaded to the PACS server. It is now on the radiologist worklist.')
+        return _finish(*call_action(RadiologyExamViewSet, 'upload_pacs', user, post.get('exam'), {}), 'Study uploaded to the PACS server. Assign a radiologist to send it for reporting.')
     if action == 'accept':
         return _finish(*call_action(RadiologyExamViewSet, 'accept', user, post.get('exam'), {}), 'Study accepted for reporting.')
+    if action == 'reject':
+        return _finish(*call_action(RadiologyExamViewSet, 'reject', user, post.get('exam'), {
+            'reason': post.get('reason', ''),
+        }), 'Study rejected and returned so it can be assigned to another radiologist.')
     if action == 'reconcile_pacs':
         return _finish(*call_action(RadiologyExamViewSet, 'reconcile_pacs', user, post.get('exam'), {}), 'PACS reconcile requested.')
     if action in ('draft', 'update_draft'):
-        from radiology.report_sections import apply_sections_to_report_payload, normalize_sections
+        from radiology.report_sections import apply_sections_to_report_payload, sections_from_posted
 
         payload = {
             'indication': post.get('indication', ''),
@@ -92,7 +95,7 @@ def handle_radiology_post(request):
                 payload[name] = post.get(name, '')
         if post.get('template'):
             payload['template'] = post.get('template')
-        sections = normalize_sections(post.get('report_sections') or post.get('sections'))
+        sections = sections_from_posted(post.get('report_sections') or post.get('sections'))
         if sections:
             payload = apply_sections_to_report_payload(payload, sections)
         if action == 'update_draft':
@@ -130,7 +133,7 @@ def build_radiology_context(request):
     from radiology.desk import (
         SUPPLY_PRESETS, accept_window, exam_duration_label, exam_minutes, is_radiographer, is_reporting_radiologist,
         performing_radiographer_id, radiographer_active_exam, radiology_consumables_for_centre,
-        release_expired_assignments, user_may_reassign,
+        admin_may_retrieve, history_label, release_expired_assignments, user_may_reassign,
     )
 
     user = request.user
@@ -144,6 +147,7 @@ def build_radiology_context(request):
             'exam__assigned_radiographer', 'exam__assigned_radiologist', 'exam__report',
         ).prefetch_related('exam__activities', 'exam__supplies', 'visit__documents'),
         'imaging_order_id',
+        started_q=imaging_order_started_q(),
     ).order_by('-created_at')
     if not user.is_superuser:
         orders = orders.filter(visit__centre_id__in=centre_ids)
@@ -228,6 +232,18 @@ def build_radiology_context(request):
     visit_query = (request.GET.get('visit') or request.GET.get('patient_bill_id') or '').strip()
     if visit_query:
         orders = orders.filter(visit__visit_id__icontains=visit_query)
+    patient_query = (request.GET.get('patient') or '').strip()
+    if patient_query:
+        from django.db.models import Value
+        from django.db.models.functions import Concat
+        orders = orders.annotate(
+            _patient_name=Concat('visit__patient__first_name', Value(' '), 'visit__patient__last_name'),
+        ).filter(
+            Q(visit__patient__first_name__icontains=patient_query)
+            | Q(visit__patient__last_name__icontains=patient_query)
+            | Q(visit__patient__other_names__icontains=patient_query)
+            | Q(_patient_name__icontains=patient_query)
+        )
     exam_stats = {
         'PENDING': orders.filter(
             Q(exam__report__isnull=True) | Q(exam__report__status='DRAFT'),
@@ -270,6 +286,9 @@ def build_radiology_context(request):
             exam = None
         if exam is not None:
             exam.recent_activities = list(exam.activities.select_related('performed_by')[:8])
+            for row in exam.recent_activities:
+                row.history_label = history_label(row.action)
+            exam.admin_can_reassign = admin_may_retrieve(user, exam)
             exam.duration_minutes = exam_minutes(exam, now)
             exam.duration_label = exam_duration_label(exam, now)
             exam.supply_rows = list(exam.supplies.all())
@@ -299,6 +318,7 @@ def build_radiology_context(request):
             'exam__order__modality', 'author', 'template',
         ),
         'imaging_order_id', 'exam__order_id',
+        retain_started=True,
     ).order_by('-updated_at')
     if not user.is_superuser:
         reports = reports.filter(exam__order__visit__centre_id__in=centre_ids)
@@ -355,10 +375,12 @@ def build_radiology_context(request):
         'date_from': date_from.isoformat() if date_from else '',
         'date_to': date_to.isoformat() if date_to else '',
         'visit_query': visit_query,
+        'patient_query': patient_query,
         'status_filter': status_filter,
         'list_query': _list_query(
             modality, when, 'report' if radiologist else 'acquire', date_from, date_to, visit_query, status_filter,
             scope=scope if (radiographer and not radiologist) else '',
+            patient_query=patient_query,
         ),
         'awaiting_approval': _awaiting_approval(user, centre_ids),
         'can_approve_result': user_can_approve_radiology(user),
@@ -406,7 +428,7 @@ def _exam_export_row(order):
     ]
 
 
-def _list_query(modality, when, desk, date_from, date_to, visit_query, status_filter, scope=''):
+def _list_query(modality, when, desk, date_from, date_to, visit_query, status_filter, scope='', patient_query=''):
     from urllib.parse import urlencode
     values = {
         'modality': modality,
@@ -415,6 +437,7 @@ def _list_query(modality, when, desk, date_from, date_to, visit_query, status_fi
         'date_from': date_from.isoformat() if date_from else '',
         'date_to': date_to.isoformat() if date_to else '',
         'visit': visit_query,
+        'patient': patient_query,
         'status': status_filter,
         'scope': scope if scope and scope != 'active' else '',
     }

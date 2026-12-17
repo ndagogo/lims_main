@@ -9,7 +9,7 @@ def platform_control_sections():
             'items': [
                 ('Client / business name', '/platform/organization/', 'bi-building-check', 'Legal name, brand, and document number prefix for this deployment'),
                 ('Catalog & pricing', '/catalog/', 'bi-journal-bookmark', 'Tariffs, tests, service groups, imaging, centres, clients'),
-                ('Centres & result formatting', '/catalog/centres/', 'bi-building', 'Sites, logos, sample digits, print layout, and patient form upload'),
+                ('Centres & result formatting', '/catalog/centres/', 'bi-building', 'Sites, logos, sample digits, print layout, patient form upload, and part-paid processing'),
                 ('Referral doctors', '/catalog/doctors/', 'bi-person-badge', 'Doctors, institutions, commission setup'),
                 ('Organisation clients', '/enterprise/clients/', 'bi-briefcase', 'HMO and corporate accounts'),
             ],

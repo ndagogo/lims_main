@@ -64,6 +64,8 @@ def format_snapshot(centre) -> dict:
         'font_family': fmt.font_family,
         'body_font_size': fmt.body_font_size,
         'margin_mm': fmt.margin_mm,
+        'header_clearance_mm': fmt.header_clearance_mm,
+        'footer_clearance_mm': fmt.footer_clearance_mm,
         'primary_color': fmt.primary_color,
         'accent_color': fmt.accent_color,
         'show_authenticator_signature': fmt.show_authenticator_signature,

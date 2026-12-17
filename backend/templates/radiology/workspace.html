@@ -40,8 +40,8 @@
   {% endif %}
   {% if show_radiographer_history %}
   <div class="rad-filters mb-3">
-    <a class="rad-pill {% if scope != 'history' %}is-on{% endif %}" href="?scope=active&modality={{ modality_filter }}&when={{ when }}&desk={{ desk }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query }}&status={{ status_filter }}">Active worklist</a>
-    <a class="rad-pill {% if scope == 'history' %}is-on{% endif %}" href="?scope=history&modality={{ modality_filter }}&when={{ when }}&desk={{ desk }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query }}&status={{ status_filter }}">My history</a>
+    <a class="rad-pill {% if scope != 'history' %}is-on{% endif %}" href="?scope=active&modality={{ modality_filter }}&when={{ when }}&desk={{ desk }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query|urlencode }}&patient={{ patient_query|urlencode }}&status={{ status_filter }}">Active worklist</a>
+    <a class="rad-pill {% if scope == 'history' %}is-on{% endif %}" href="?scope=history&modality={{ modality_filter }}&when={{ when }}&desk={{ desk }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query|urlencode }}&patient={{ patient_query|urlencode }}&status={{ status_filter }}">My history</a>
   </div>
   {% endif %}
   <form method="get" class="row g-2 align-items-end mb-3">
@@ -55,6 +55,10 @@
     <div class="col-md-2">
       <label class="form-label" for="date-to">To</label>
       <input class="form-control form-control-sm" id="date-to" type="date" name="date_to" value="{{ date_to }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label" for="patient-name">Patient name</label>
+      <input class="form-control form-control-sm" id="patient-name" name="patient" value="{{ patient_query }}" placeholder="Patient name">
     </div>
     <div class="col-md-2">
       <label class="form-label" for="visit-id">Visit ID</label>
@@ -86,9 +90,9 @@
     <a class="btn btn-outline-dark btn-sm" href="{% url 'radiology-stats-export' %}?fmt=xlsx&{{ list_query }}">Download Excel</a>
   </div>
   <div class="rad-filters mb-3">
-    <a class="rad-pill {% if modality_filter == 'ALL' %}is-on{% endif %}" href="?modality=ALL&when={{ when }}&desk={{ desk }}&scope={{ scope }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query }}&status={{ status_filter }}">All · {{ modality_counts.ALL }}</a>
+    <a class="rad-pill {% if modality_filter == 'ALL' %}is-on{% endif %}" href="?modality=ALL&when={{ when }}&desk={{ desk }}&scope={{ scope }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query|urlencode }}&patient={{ patient_query|urlencode }}&status={{ status_filter }}">All · {{ modality_counts.ALL }}</a>
     {% for pill in modality_pills %}
-    <a class="rad-pill {% if modality_filter == pill.code %}is-on{% endif %}" href="?modality={{ pill.code }}&when={{ when }}&desk={{ desk }}&scope={{ scope }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query }}&status={{ status_filter }}">{{ pill.label }} · {{ pill.count }}</a>
+    <a class="rad-pill {% if modality_filter == pill.code %}is-on{% endif %}" href="?modality={{ pill.code }}&when={{ when }}&desk={{ desk }}&scope={{ scope }}&date_from={{ date_from }}&date_to={{ date_to }}&visit={{ visit_query|urlencode }}&patient={{ patient_query|urlencode }}&status={{ status_filter }}">{{ pill.label }} · {{ pill.count }}</a>
     {% endfor %}
   </div>
   {% if reporting_active and selected %}
@@ -117,7 +121,7 @@
               {% endfor %}
             </select>
           </div>
-          <div class="col-md-7 small muted pb-1">Choose a published template to seed the sections below. Reorder or change section types to match how you want this report to read.</div>
+          <div class="col-md-7 small muted pb-1" id="report-mode-hint">Use Bold for headings such as Clinical Information, Comparison, Findings, and Technique, then type or paste the report. The printed copy uses those headings.</div>
         </div>
       </div>
     </div>
@@ -143,7 +147,7 @@
       <input type="hidden" name="report_sections" id="report-sections-field" value="">
       <div id="report-sections" class="rte-stack" aria-label="Report sections"></div>
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
-        <div class="small muted">Only the reporting radiologist can sign. Use each section dropdown to choose its type, add or remove sections, and move them up/down to set your preferred report sequence.</div>
+        <div class="small muted" id="report-save-hint">Only the reporting radiologist can sign. Bold a heading, then write that part of the report beneath it.</div>
         <div class="d-flex gap-2">
           <button class="btn btn-outline-dark" type="button" id="rte-add-section">+ Add section</button>
           <button class="btn btn-outline-dark" type="submit">Save draft</button>
@@ -241,6 +245,9 @@
                   {% elif is_radiologist and order.exam.pacs_uploaded_at and not order.exam.accepted_at and not order.exam.awaiting_reassignment %}
                     {% if not order.exam.assigned_radiologist_id or order.exam.assigned_radiologist_id == request.user.pk or request.user.is_superuser %}
                     <form method="post">{% csrf_token %}<input type="hidden" name="action" value="accept"><input type="hidden" name="exam" value="{{ order.exam.pk }}"><button class="btn btn-sm btn-rad-accept rad-row-btn" type="submit">Accept</button></form>
+                    {% if order.exam.assigned_radiologist_id == request.user.pk or request.user.is_superuser and order.exam.assigned_radiologist_id %}
+                    <form method="post" onsubmit="return confirm('Reject this study and send it back for reassignment?');">{% csrf_token %}<input type="hidden" name="action" value="reject"><input type="hidden" name="exam" value="{{ order.exam.pk }}"><button class="btn btn-sm btn-outline-danger rad-row-btn" type="submit">Reject</button></form>
+                    {% endif %}
                     {% else %}
                     <span class="rad-empty">—</span>
                     {% endif %}
@@ -283,7 +290,7 @@
           <input type="hidden" name="action" value="end">
           <input type="hidden" name="exam" value="{{ selected.exam.pk }}">
           <label class="form-label">Items used <span class="text-danger">*</span></label>
-          <p class="small muted mb-2">Required before assigning a radiologist. Enter quantity for at least one inventory consumable (cannot exceed on-hand stock).</p>
+          <p class="small muted mb-2">Enter quantity for at least one inventory consumable (cannot exceed on-hand stock). The radiologist is chosen after Upload to PACS.</p>
           {% if consumables %}
           <table class="table table-sm" id="items-used-table">
             <thead><tr><th>Item</th><th>On hand</th><th>Qty used</th></tr></thead>
@@ -307,11 +314,6 @@
           {% else %}
           <div class="alert alert-warning py-2 small">No Radiology consumables are set up for this centre. Contact an administrator to create them in Consumables / inventory before ending the exam.</div>
           {% endif %}
-          <label class="form-label">Assign radiologist <span class="text-danger">*</span></label>
-          <select name="radiologist" class="form-select form-select-sm mb-3" required {% if not consumables %}disabled{% endif %}>
-            <option value="">Radiologist</option>
-            {% for person in radiologists %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}
-          </select>
           <button class="btn btn-primary" type="submit" {% if not consumables %}disabled{% endif %}>End exam</button>
         </form>
         {% if consumables %}
@@ -328,7 +330,7 @@
             });
             if (used < 1) {
               event.preventDefault();
-              alert('Record the quantity of items used before ending the exam and assigning a radiologist.');
+              alert('Record the quantity of items used before ending the exam.');
             }
           });
         })();
@@ -336,40 +338,40 @@
         {% endif %}
         {% endif %}
 
-        {% if is_radiographer and selected.exam.status == 'ACQUIRED' and not selected.exam.pacs_uploaded_at %}
-          {% if selected.exam.assigned_radiologist %}
-            <p class="small">Assigned to {{ selected.exam.assigned_radiologist.get_full_name|default:selected.exam.assigned_radiologist.username }}. The accept timer starts when this study is uploaded.</p>
-          {% else %}
-            <form method="post" class="row g-2 mb-3">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="assign_radiologist">
-              <input type="hidden" name="order" value="{{ selected.pk }}">
-              <div class="col-12">
-                <label class="form-label">Assign radiologist</label>
-                <select name="radiologist" class="form-select form-select-sm" required>
-                  <option value="">Radiologist</option>
-                  {% for person in radiologists %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}
-                </select>
-              </div>
-              <div class="col-12"><button class="btn btn-sm btn-outline-dark" type="submit">Assign</button></div>
-            </form>
-          {% endif %}
+        {% if is_radiographer and selected.exam.status == 'ACQUIRED' and not selected.exam.pacs_uploaded_at and selected.exam.assigned_radiologist %}
+          <p class="small">Assigned to {{ selected.exam.assigned_radiologist.get_full_name|default:selected.exam.assigned_radiologist.username }}. The accept timer starts when this study is uploaded.</p>
         {% endif %}
 
-        {% if is_radiographer and selected.exam.viewer_can_reassign %}
+        {% if is_radiographer and not selected.exam.admin_can_reassign and selected.exam.pacs_uploaded_at and not selected.exam.accepted_at and not selected.exam.assigned_radiologist_id and not selected.exam.viewer_can_reassign %}
+          <form method="post" class="row g-2 mb-3">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="assign_radiologist">
+            <input type="hidden" name="order" value="{{ selected.pk }}">
+            <div class="col-12">
+              <label class="form-label">Assign To Radiologist</label>
+              <select name="radiologist" class="form-select form-select-sm" required>
+                <option value="">Radiologist</option>
+                {% for person in radiologists %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="col-12"><button class="btn btn-sm btn-outline-dark" type="submit">Assign To Radiologist</button></div>
+          </form>
+        {% endif %}
+
+        {% if is_radiographer and not selected.exam.admin_can_reassign and selected.exam.pacs_uploaded_at and selected.exam.viewer_can_reassign %}
           <p class="small">This study was not accepted in time. Assign it to another radiologist.</p>
           <form method="post" class="row g-2 mb-3">
             {% csrf_token %}
             <input type="hidden" name="action" value="assign_radiologist">
             <input type="hidden" name="order" value="{{ selected.pk }}">
             <div class="col-12">
-              <label class="form-label">Reassign radiologist</label>
+              <label class="form-label">Reassign To Radiologist</label>
               <select name="radiologist" class="form-select form-select-sm" required>
                 <option value="">Radiologist</option>
                 {% for person in radiologists %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}
               </select>
             </div>
-            <div class="col-12"><button class="btn btn-sm btn-outline-dark" type="submit">Assign another radiologist</button></div>
+            <div class="col-12"><button class="btn btn-sm btn-outline-dark" type="submit">Reassign To Radiologist</button></div>
           </form>
         {% endif %}
 
@@ -380,7 +382,12 @@
             {% endif %}
             {% if not selected.exam.awaiting_reassignment %}
               {% if not selected.exam.assigned_radiologist_id or selected.exam.assigned_radiologist_id == request.user.pk or request.user.is_superuser %}
-              <form method="post" class="mb-2">{% csrf_token %}<input type="hidden" name="action" value="accept"><input type="hidden" name="exam" value="{{ selected.exam.pk }}"><button class="btn btn-rad-accept" type="submit">Accept and report</button></form>
+              <div class="d-flex flex-wrap gap-2 mb-2">
+                <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="action" value="accept"><input type="hidden" name="exam" value="{{ selected.exam.pk }}"><button class="btn btn-rad-accept" type="submit">Accept and report</button></form>
+                {% if selected.exam.assigned_radiologist_id == request.user.pk or request.user.is_superuser and selected.exam.assigned_radiologist_id %}
+                <form method="post" class="m-0" onsubmit="return confirm('Reject this study and send it back for reassignment?');">{% csrf_token %}<input type="hidden" name="action" value="reject"><input type="hidden" name="exam" value="{{ selected.exam.pk }}"><button class="btn btn-outline-danger" type="submit">Reject</button></form>
+                {% endif %}
+              </div>
               {% endif %}
             {% endif %}
           {% elif not selected.exam.report or selected.exam.report.status == 'DRAFT' %}
@@ -409,16 +416,48 @@
           {% endif %}
         {% endif %}
 
+        <div class="rad-history">
+          <div class="rad-history-label">History</div>
+          {% if selected.exam.assigned_radiologist %}
+            <div>Assigned to {{ selected.exam.assigned_radiologist.get_full_name|default:selected.exam.assigned_radiologist.username }}{% if selected.exam.radiologist_assigned_at %} · {{ selected.exam.radiologist_assigned_at|date:"d M Y, H:i" }}{% endif %}</div>
+          {% else %}
+            <div>No radiologist assigned</div>
+          {% endif %}
+          {% for row in selected.exam.recent_activities %}
+            <div>{{ row.created_at|date:"d M Y, H:i" }} · {{ row.history_label }}{% if row.note %} — {{ row.note }}{% endif %}</div>
+          {% endfor %}
+        </div>
+        {% if selected.exam.admin_can_reassign and selected.exam.pacs_uploaded_at %}
+          <div class="mt-3">
+            {% if selected.exam.assigned_radiologist %}
+              <form method="post" class="mb-2" onsubmit="return confirm('Retrieve this study from the assigned radiologist?');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="retrieve_radiologist">
+                <input type="hidden" name="order" value="{{ selected.pk }}">
+                <button class="btn btn-sm btn-outline-dark" type="submit">Retrieve study</button>
+              </form>
+            {% endif %}
+            <form method="post" class="row g-2">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="assign_radiologist">
+              <input type="hidden" name="order" value="{{ selected.pk }}">
+              <div class="col-12">
+                <label class="form-label">{% if selected.exam.assigned_radiologist_id or selected.exam.returned_at %}Reassign To Radiologist{% else %}Assign To Radiologist{% endif %}</label>
+                <select name="radiologist" class="form-select form-select-sm" required>
+                  <option value="">Radiologist</option>
+                  {% for person in radiologists %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="col-12"><button class="btn btn-sm btn-outline-dark" type="submit">{% if selected.exam.assigned_radiologist_id or selected.exam.returned_at %}Reassign To Radiologist{% else %}Assign To Radiologist{% endif %}</button></div>
+            </form>
+            <p class="small muted mt-2">Available after the study is uploaded to PACS, until the report is signed. A reported study stays with the radiologist who reported it.</p>
+          </div>
+        {% elif selected.exam.report and selected.exam.report.status != 'DRAFT' %}
+          <p class="small muted mt-2">This study has been reported. It cannot be retrieved or reassigned.</p>
+        {% endif %}
+
         {% if selected.exam.supply_rows %}
           <div class="small mt-3">Items used: {% for row in selected.exam.supply_rows %}{{ row.item_name }} ×{{ row.quantity }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>
-        {% endif %}
-        {% if selected.exam.recent_activities %}
-          <div class="rad-history">
-            <div class="rad-history-label">History</div>
-            {% for row in selected.exam.recent_activities %}
-              <div>{{ row.created_at|date:"H:i" }} {{ row.action }}</div>
-            {% endfor %}
-          </div>
         {% endif %}
       {% else %}
         <p class="muted mb-0">Select a study.</p>
@@ -457,7 +496,7 @@
   .rad-cell-procedure { min-width: 11rem; max-width: 16rem; }
   .rad-cell-status { min-width: 11.5rem; white-space: normal; }
   .rad-cell-request { min-width: 9.25rem; }
-  .rad-cell-action { min-width: 7rem; }
+  .rad-cell-action { min-width: 11rem; }
   .rad-worklist tr.is-selected { background: #f7f5f0; }
   .rad-acc { color: inherit; font-weight: 650; text-decoration: none; white-space: nowrap; }
   .rad-cell-when { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -485,7 +524,7 @@
   .rad-cell-request, .rad-cell-action { white-space: nowrap; }
   .rad-history { margin-top: .85rem; display: flex; flex-direction: column; gap: .2rem; color: #78716c; font-size: .78rem; }
   .rad-history-label { font-weight: 650; color: #57534e; margin-bottom: .15rem; }
-  .rad-action-slot { display: flex; align-items: center; justify-content: flex-start; min-height: 2rem; }
+  .rad-action-slot { display: flex; align-items: center; justify-content: flex-start; gap: 0.35rem; min-height: 2rem; }
   .rad-action-slot form { margin: 0; display: inline-flex; }
   .rad-row-btn { white-space: nowrap; }
   .rad-empty { color: #a8a29e; font-size: .82rem; }
@@ -541,6 +580,7 @@
   .rte-editor {
     min-height: 7.5rem; padding: .85rem 1rem; outline: none; line-height: 1.45;
   }
+  .rte-free .rte-editor { min-height: 18rem; }
   .rte-editor:empty:before { content: attr(data-placeholder); color: #a8a29e; pointer-events: none; }
   .rte-status {
     display: flex; justify-content: space-between; gap: .75rem; padding: .35rem .7rem;
@@ -566,6 +606,19 @@
     var types = window.__reportSectionTypes || [];
     var labelOf = {};
     types.forEach(function (row) { labelOf[row.key] = row.label; });
+    var findingsField = document.getElementById('report-findings');
+    var sectionsField = document.getElementById('report-sections-field');
+    var free = root.querySelector('.rte-free .rte-editor');
+    if (free) {
+      var freeHtml = free.innerHTML;
+      if (findingsField) findingsField.value = freeHtml;
+      if (sectionsField) sectionsField.value = JSON.stringify([{ key: 'free_text', label: 'Report', html: freeHtml }]);
+      ['indication', 'technique', 'impression', 'recommendations'].forEach(function (name) {
+        var el = document.getElementById('report-' + name);
+        if (el) el.value = '';
+      });
+      return true;
+    }
     var sections = [];
     var composed = [];
     var fieldMap = {
@@ -589,8 +642,6 @@
       var target = fieldMap[key];
       if (target && target !== 'findings' && !mapped[target]) mapped[target] = html;
     });
-    var findingsField = document.getElementById('report-findings');
-    var sectionsField = document.getElementById('report-sections-field');
     if (findingsField) findingsField.value = composed.join('\n');
     if (sectionsField) sectionsField.value = JSON.stringify(sections);
     ['indication', 'technique', 'impression', 'recommendations'].forEach(function (name) {
@@ -686,13 +737,13 @@
       var remove = block.querySelector('.rte-remove');
       var moveUp = block.querySelector('[data-move="up"]');
       var moveDown = block.querySelector('[data-move="down"]');
-      btn.addEventListener('click', function (event) {
+      if (btn && menu) btn.addEventListener('click', function (event) {
         event.stopPropagation();
         if (openMenu && openMenu !== menu) openMenu.classList.remove('is-open');
         menu.classList.toggle('is-open');
         openMenu = menu.classList.contains('is-open') ? menu : null;
       });
-      menu.addEventListener('click', function (event) {
+      if (menu) menu.addEventListener('click', function (event) {
         var pick = event.target.closest('[data-pick]');
         var addItem = event.target.closest('[data-add-item]');
         if (addItem) {
@@ -708,7 +759,7 @@
         });
         closeMenus();
       });
-      remove.addEventListener('click', function () {
+      if (remove) remove.addEventListener('click', function () {
         if (root.querySelectorAll('.rte-block').length <= 1) {
           editor.innerHTML = '';
           updateCounts(block);
@@ -753,13 +804,13 @@
       updateCounts(block);
     }
 
-    function appendSection(row) {
-      var key = (row && row.key) || 'findings';
+    function appendSection(row, free) {
+      var key = free ? 'free_text' : ((row && row.key) || 'findings');
       var html = (row && row.html) || '';
       var block = document.createElement('div');
-      block.className = 'rte-block';
+      block.className = free ? 'rte-block rte-free' : 'rte-block';
       block.dataset.key = key;
-      block.innerHTML =
+      var head = free ? '' : (
         '<div class="rte-block-head">' +
         '<div class="rte-section-wrap">' +
         '<button type="button" class="rte-section-btn">' + labelFor(key) + '</button>' +
@@ -770,7 +821,10 @@
         '<button type="button" class="rte-move" data-move="down" aria-label="Move section down">↓</button>' +
         '<button type="button" class="rte-remove" aria-label="Remove section">−</button>' +
         '</div>' +
-        '</div>' +
+        '</div>'
+      );
+      block.innerHTML =
+        head +
         toolbarHtml() +
         '<div class="rte-editor" contenteditable="true" role="textbox" data-placeholder="Start typing here..."></div>' +
         '<div class="rte-status"><span class="rte-path">p</span><span class="rte-counts">CHARS: 0 WORDS: 0</span></div>';
@@ -780,9 +834,57 @@
       return block;
     }
 
+    function sectionIsEmpty(html) {
+      var plain = String(html || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+      return !plain;
+    }
+
+    function composeSections(rows) {
+      return (rows || []).map(function (row) {
+        var html = (row && row.html) || '';
+        if (row && row.key === 'free_text') return sectionIsEmpty(html) ? '' : html;
+        if (sectionIsEmpty(html)) return '';
+        return '<p><strong>' + labelFor(row.key) + ':</strong></p>' + html;
+      }).filter(Boolean).join('');
+    }
+
+    function domSections() {
+      var rows = [];
+      root.querySelectorAll('.rte-block').forEach(function (block) {
+        var editor = block.querySelector('.rte-editor');
+        rows.push({ key: block.dataset.key || 'findings', html: editor ? editor.innerHTML : '' });
+      });
+      return rows;
+    }
+
+    function setModeHint(free) {
+      var mode = document.getElementById('report-mode-hint');
+      var save = document.getElementById('report-save-hint');
+      if (addBtn) addBtn.hidden = !!free;
+      if (mode) {
+        mode.textContent = free
+          ? 'Use Bold for headings such as Clinical Information, Comparison, Findings, and Technique, then type or paste the report. The printed copy uses those headings.'
+          : 'Choose a published template to seed the sections below. Reorder or change section types to match how you want this report to read.';
+      }
+      if (save) {
+        save.textContent = free
+          ? 'Only the reporting radiologist can sign. Bold a heading, then write that part of the report beneath it.'
+          : 'Only the reporting radiologist can sign. Use each section dropdown to choose its type, add or remove sections, and move them up or down.';
+      }
+    }
+
+    function renderFree(html) {
+      root.innerHTML = '';
+      appendSection({ html: html || '' }, true);
+      setModeHint(true);
+    }
+
     function renderSections(rows) {
       root.innerHTML = '';
-      (rows && rows.length ? rows : [{ key: 'findings', html: '' }]).forEach(appendSection);
+      (rows && rows.length ? rows : [{ key: 'findings', html: '' }]).forEach(function (row) {
+        appendSection(row, false);
+      });
+      setModeHint(false);
     }
 
     function sectionsFromTemplate(row) {
@@ -814,17 +916,13 @@
       ];
     }
 
-    renderSections(sections);
+    if (select && !select.value) renderFree(composeSections(sections));
+    else renderSections(sections);
     if (select) {
       select.addEventListener('change', function () {
         var chosen = catalog.find(function (row) { return String(row.id) === select.value; });
         if (!chosen) {
-          renderSections([
-            { key: 'clinical_information', html: '' },
-            { key: 'comparison', html: '' },
-            { key: 'technique', html: '' },
-            { key: 'findings', html: '' }
-          ]);
+          renderFree(composeSections(domSections()));
           return;
         }
         renderSections(sectionsFromTemplate(chosen));

@@ -520,6 +520,9 @@
   {% if can_change_referring_doctor %}
     <a class="{% if request.path == '/patients/referrals/remap/' %}active{% endif %}" href="{% url 'referring-doctor-remap' %}"><i class="bi bi-arrow-left-right"></i>Remap doctor</a>
   {% endif %}
+  {% if can_set_part_paid_policy %}
+    <a class="{% if request.path == '/centres/payment-policy/' %}active{% endif %}" href="{% url 'centre-payment-policy' %}"><i class="bi bi-cash-coin"></i>Part-paid processing</a>
+  {% endif %}
   {% if is_accountant or can_refund_payment or can_edit_bill %}
     <div class="mobile-section">Finance</div>
     {% if is_accountant %}
@@ -581,6 +584,9 @@
       {% endif %}
       {% if can_change_referring_doctor %}
         <a class="{% if request.path == '/patients/referrals/remap/' %}active{% endif %}" href="{% url 'referring-doctor-remap' %}">Remap doctor</a>
+      {% endif %}
+      {% if can_set_part_paid_policy %}
+        <a class="{% if request.path == '/centres/payment-policy/' %}active{% endif %}" href="{% url 'centre-payment-policy' %}">Part-paid processing</a>
       {% endif %}
       {% if can_access_platform_controls or is_platform_admin or request.user.is_superuser %}
         <div class="nav-label">Settings</div>

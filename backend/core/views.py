@@ -25,8 +25,8 @@ from billing.workspace import (
 from communications.reports import build_operations_summary, build_work_queues
 from core.access import (
     allowed_workspaces, can_access_platform_controls, can_change_referring_doctor,
-    can_edit_bill, can_modify_patient_data, can_refund_payment, is_accountant,
-    is_platform_admin, require_workspace,
+    can_edit_bill, can_modify_patient_data, can_refund_payment, can_set_part_paid_policy,
+    is_accountant, is_platform_admin, require_workspace,
 )
 from core.administration import build_role_context, build_user_context, handle_role_post, handle_user_post, superuser_only
 from core.auth_services import attempt_login
@@ -384,6 +384,43 @@ def catalog_centres(request):
     if request.method == 'POST':
         return handle_centres_post(request)
     return render(request, 'catalog/centres.html', build_centres_context(request))
+
+
+@login_required
+def centre_payment_policy(request):
+    """Centre-level part-paid bench rule. Cashiers cannot open or change it."""
+    if not can_set_part_paid_policy(request.user):
+        raise PermissionDenied('Only a platform administrator or centre administrator can set part-paid processing.')
+    user = request.user
+    if user.is_superuser or is_platform_admin(user):
+        centres = Centre.objects.order_by('name')
+    else:
+        centre_ids = user.centre_access.filter(can_view=True).values_list('centre_id', flat=True)
+        centres = Centre.objects.filter(pk__in=centre_ids).order_by('name')
+    if request.method == 'POST':
+        centre = get_object_or_404(centres, pk=request.POST.get('centre'))
+        enabled = request.POST.get('allow_part_paid_processing') in ('on', 'true', '1', 'yes')
+        if centre.allow_part_paid_processing != enabled:
+            centre.allow_part_paid_processing = enabled
+            centre.save(update_fields=['allow_part_paid_processing', 'updated_at'])
+            from radiology.worklist import sync_centre_imaging_payment
+            sync_centre_imaging_payment(centre)
+            from core.audit import record_audit
+            record_audit(
+                request=request,
+                actor=user,
+                action='CENTRE_UPDATED',
+                object_type='Centre',
+                object_id=str(centre.pk),
+                centre=centre,
+                detail={'allow_part_paid_processing': enabled},
+            )
+            state = 'on' if enabled else 'off'
+            messages.success(request, f'Part-paid processing for {centre.code} is {state}.')
+        else:
+            messages.success(request, f'{centre.code} already uses that payment rule.')
+        return redirect('centre-payment-policy')
+    return render(request, 'core/part_paid_policy.html', {'centres': centres})
 
 
 def _test_catalog():
@@ -1302,7 +1339,7 @@ def radiology_performance(request):
         if export_fmt == 'excel':
             export_fmt = 'xlsx'
         summary_rows = [
-            [row['display_name'], row['accepted'], row['missed'], row['total']]
+            [row['display_name'], row['accepted'], row['missed'], row['rejected'], row['total']]
             for row in payload['summary']
         ]
         return tables_export(
@@ -1310,12 +1347,12 @@ def radiology_performance(request):
             [
                 {
                     'title': 'Summary',
-                    'headers': ['Radiologist', 'Accepted', 'Not accepted in time', 'Assignments'],
+                    'headers': ['Radiologist', 'Accepted', 'Not accepted in time', 'Rejected', 'Assignments'],
                     'rows': summary_rows,
                 },
                 {
                     'title': 'Activity',
-                    'headers': ['When', 'Radiologist', 'Visit', 'Study', 'Outcome', 'Window (min)'],
+                    'headers': ['When', 'Radiologist', 'Visit', 'Patient', 'Study', 'Outcome', 'Window (min)'],
                     'rows': performance_export_rows(payload['activity']),
                 },
             ],

@@ -104,6 +104,9 @@ class CatalogWorkflowAndLetterheadTests(TestCase):
         self.assertTrue(snap['show_authenticator_signature'])
         page = self.client.get(f'/catalog/lab-result-templates/?centre={self.centre.pk}')
         self.assertContains(page, 'Letter heading')
+        self.assertContains(page, 'Space for the letter heading')
+        self.assertContains(page, 'Space for the letter footer')
+        self.assertContains(page, 'Page 2 onwards is plain paper.')
         self.assertContains(page, 'printed on every authenticated result')
         preview = self.client.get(f'/catalog/lab-result-templates/preview/?centre={self.centre.pk}')
         self.assertContains(preview, 'TEST DESCRIPTION')
@@ -114,6 +117,27 @@ class CatalogWorkflowAndLetterheadTests(TestCase):
         self.assertContains(plain, 'TEST DESCRIPTION')
         self.assertNotContains(plain, 'Centre letter footer line')
         self.assertContains(plain, 'Lab Manager')
+        fmt.header_clearance_mm = 45
+        fmt.footer_clearance_mm = 30
+        fmt.save()
+        spaced = self.client.get(f'/catalog/lab-result-templates/preview/?centre={self.centre.pk}')
+        self.assertContains(spaced, '45 mm')
+        self.assertContains(spaced, '30 mm')
+        self.assertContains(spaced, 'the value you saved')
+        radiology = self.client.get(f'/catalog/lab-result-templates/preview/?centre={self.centre.pk}&kind=radiology')
+        self.assertContains(radiology, 'FINDINGS')
+        self.assertContains(radiology, '45 mm')
+        self.assertContains(radiology, 'Page 2')
+        plain_spaced = self.client.get(
+            f'/catalog/lab-result-templates/preview/?centre={self.centre.pk}&plain=1',
+        )
+        self.assertContains(plain_spaced, 'Space above')
+        self.assertContains(plain_spaced, 'Space beneath')
+        self.assertContains(plain_spaced, '45 mm')
+        self.assertContains(plain_spaced, '30 mm')
+        self.assertContains(plain_spaced, 'height: 45mm')
+        self.assertContains(plain_spaced, 'height: 30mm')
+        self.assertNotContains(plain_spaced, 'Centre letter footer line')
 
     def test_workflow_guide_downloads_as_pdf(self):
         response = self.client.get('/platform/workflows/guide.pdf')

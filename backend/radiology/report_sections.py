@@ -41,6 +41,8 @@ _KEY_BY_LABEL.update({
     'follow up': 'follow_up',
     'follow-up': 'follow_up',
     'exam': 'findings',
+    'finding': 'findings',
+    'techniques': 'technique',
 })
 
 
@@ -70,6 +72,36 @@ def default_sections(*, indication='', technique='', findings='', impression='',
     if (recommendations or '').strip():
         rows.append({'key': 'follow_up', 'label': 'Follow-Up', 'html': recommendations})
     return rows
+
+
+def sections_from_posted(raw):
+    """Posted editor payload. A free-text document is split on bold headings."""
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw) if raw else []
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return normalize_sections(raw)
+    if isinstance(parsed, list):
+        free = [
+            str(item.get('html') or '')
+            for item in parsed
+            if isinstance(item, dict) and str(item.get('key') or '').strip().lower() == 'free_text'
+        ]
+        if free:
+            return sections_from_free_text('\n'.join(free))
+    return normalize_sections(raw)
+
+
+def sections_from_free_text(html):
+    """Turn a single rich-text report into the same ordered sections a template uses."""
+    html = str(html or '').strip()
+    if not html or html in ('<br>', '<p><br></p>', '<div><br></div>'):
+        return []
+    split = _split_legacy_html(html, min_matches=1)
+    if split:
+        return normalize_sections(split)
+    return [{'key': 'findings', 'label': 'Findings', 'html': html}]
 
 
 def normalize_sections(raw):
@@ -269,23 +301,59 @@ def _looks_like_sectioned_html(text):
     return hits >= 2
 
 
-def _split_legacy_html(html):
-    """Best-effort split of heading-labelled rich HTML into sections."""
-    pattern = re.compile(
-        r'(?:<p[^>]*>\s*)?<strong>\s*([^:<]{2,40})\s*:?\s*</strong>\s*(?:</p>)?',
-        re.IGNORECASE,
+def _heading_key(label):
+    label = unescape(label or '').replace('\xa0', ' ')
+    label = re.sub(r'\s+', ' ', label).strip().rstrip(':').strip().lower()
+    return _KEY_BY_LABEL.get(label)
+
+
+def _split_legacy_html(html, *, min_matches=2):
+    """Split rich HTML on known section names, including plain free-text headings."""
+    source = html or ''
+    patterns = (
+        re.compile(
+            r'<(?:strong|b)(?:\s[^>]*)?>\s*([^<]{2,80}?)\s*:?\s*</(?:strong|b)>',
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r'<span\b[^>]*font-weight\s*:\s*(?:bold|[6-9]00)[^>]*>\s*([^<]{2,80}?)\s*:?\s*</span>',
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r'<(?:p|div|h[1-6])\b[^>]*>\s*([^<]{2,80}?)\s*:?\s*</(?:p|div|h[1-6])>',
+            re.IGNORECASE,
+        ),
     )
-    matches = list(pattern.finditer(html or ''))
-    if len(matches) < 2:
+    found = []
+    for pattern in patterns:
+        for match in pattern.finditer(source):
+            key = _heading_key(match.group(1))
+            if not key:
+                continue
+            prefix = source[:match.start()]
+            if prefix and not re.search(r'(?:>|^)\s*$', prefix):
+                continue
+            found.append((match.start(), match.end(), key))
+    found.sort(key=lambda item: (item[0], -item[1]))
+    matches = []
+    last_end = -1
+    for start, end, key in found:
+        if start < last_end:
+            continue
+        matches.append((start, end, key))
+        last_end = end
+    if len(matches) < min_matches:
         return []
     rows = []
-    for index, match in enumerate(matches):
-        label = unescape(match.group(1) or '').strip().rstrip(':').strip()
-        key = _KEY_BY_LABEL.get(label.lower())
-        if not key:
-            continue
-        start = match.end()
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(html)
-        body = (html[start:end] or '').strip()
+    if matches[0][0] > 0:
+        preamble = source[:matches[0][0]].strip()
+        if re.sub(r'<[^>]+>', '', preamble).strip():
+            rows.append({'key': 'findings', 'label': 'Findings', 'html': preamble})
+    for index, (start, end, key) in enumerate(matches):
+        body_start = end
+        body_end = matches[index + 1][0] if index + 1 < len(matches) else len(source)
+        body = re.sub(
+            r'^(?:\s*</(?:p|div|h[1-6])>)+', '', source[body_start:body_end], flags=re.IGNORECASE,
+        ).strip()
         rows.append({'key': key, 'label': _LABEL_BY_KEY[key], 'html': body})
     return rows

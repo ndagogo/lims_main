@@ -21,6 +21,7 @@ from core.views import (
     user_management, role_management, catalog_hub,
     catalog_tests, catalog_parameters, catalog_formats, catalog_lab_templates, catalog_lab_template_preview,
     catalog_receipt_preview, catalog_service_groups, catalog_doctors, catalog_imaging, catalog_centres,
+    centre_payment_policy,
 )
 from core.enterprise_clients import (
     clients_master as enterprise_clients_master,
@@ -114,6 +115,7 @@ urlpatterns=[
     path('catalog/doctors/', catalog_doctors, name='catalog-doctors'),
     path('catalog/imaging/', catalog_imaging, name='catalog-imaging'),
     path('catalog/centres/', catalog_centres, name='catalog-centres'),
+    path('centres/payment-policy/', centre_payment_policy, name='centre-payment-policy'),
     path('enterprise/clients/', enterprise_clients_master, name='enterprise-clients'),
     path('enterprise/client-types/', enterprise_client_types, name='enterprise-client-types'),
     path('enterprise/patient-titles/', enterprise_patient_titles, name='enterprise-patient-titles'),

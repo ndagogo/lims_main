@@ -2,92 +2,186 @@
 {% block title %}Result template preview | {{ org_short_name }}{% endblock %}
 {% block content %}
 <style>
-  .sheet { max-width: 820px; margin: 0 auto; background: #fff; border: 1px solid #e7e2d9; padding: 28px 32px 36px; color: #1c2430; }
-  .sheet-banner { font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: #6b6256; margin-bottom: 12px; }
-  .letterhead img, .letterfoot img { width: 100%; max-height: 110px; object-fit: contain; }
+  .preview-tools { max-width: 210mm; margin: 0 auto 16px; }
+  .sheet-banner { font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: #6b6256; margin-bottom: 8px; }
+  .sheet-note { font-size: .84rem; color: #3d4550; margin-bottom: 0; }
+  .sheet {
+    width: 210mm; height: 297mm; margin: 0 auto 28px; background: #fff;
+    border: 1px solid #cfc6b8; box-shadow: 0 8px 24px rgba(28, 36, 48, .08);
+    position: relative; color: #1c2430; overflow: hidden;
+  }
+  .sheet-page2 { height: 148mm; }
+  .band { position: absolute; overflow: hidden; }
+  .letterhead img { width: 100%; max-height: 22mm; object-fit: contain; object-position: top center; }
+  .letterfoot img { width: 100%; max-height: 12mm; object-fit: contain; object-position: bottom center; }
+  .foot-band { display: flex; flex-direction: column; justify-content: flex-end; }
+  .space-mark {
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    background: repeating-linear-gradient(-45deg, #f4f0e8, #f4f0e8 6px, #e7e1d6 6px, #e7e1d6 12px);
+    color: #6b6256; font-size: 11px; letter-spacing: .03em;
+  }
   .align-LEFT { text-align: left; }
   .align-CENTER { text-align: center; }
   .align-RIGHT { text-align: right; }
-  .patient-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; font-size: .86rem; border-top: 1px solid #d9d3c8; border-bottom: 1px solid #d9d3c8; padding: 8px 0; margin: 12px 0; }
-  .result-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
-  .result-table th { text-align: left; font-size: .72rem; letter-spacing: .04em; border-bottom: 1.5px solid var(--ink, #102033); padding: 6px 4px; }
+  .patient-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 16px; border-top: 1px solid #d9d3c8; border-bottom: 1px solid #d9d3c8; padding: 6px 0; margin: 0 0 8px; }
+  .result-table { width: 100%; border-collapse: collapse; }
+  .result-table th { text-align: left; font-size: .72rem; letter-spacing: .04em; border-bottom: 1.5px solid var(--ink, #102033); padding: 4px; }
   .result-table th.method-col, .result-table td.method-col { text-align: right; }
-  .result-table td { border-bottom: 1px solid #eee8df; padding: 6px 4px; vertical-align: top; }
+  .result-table td { border-bottom: 1px solid #eee8df; padding: 4px; vertical-align: top; }
   .method { color: #6b6256; font-size: .75rem; }
-  .method-beneath { display: block; margin-top: 2px; }
-  .signature { margin-top: 28px; width: 240px; margin-left: auto; text-align: center; font-size: .84rem; }
-  .signature img { max-height: 54px; }
-  .sig-line { border-top: 1px solid #1c2430; margin-top: 8px; padding-top: 4px; }
-  .section-title { color: var(--accent, #0f766e); }
+  .signature { margin-top: 12px; width: 58mm; text-align: left; }
+  .signature .mark { height: 16mm; border-bottom: 1px solid #1c2430; margin: 2px 0 3px; }
+  .section-title { color: var(--accent, #0f766e); font-size: .82rem; letter-spacing: .04em; margin: 8px 0 4px; }
+  .findings { font-size: .9em; margin: 0 0 6px; }
 </style>
 {% if report_format %}
-<style>:root { --ink: {{ report_format.primary_color }}; --accent: {{ report_format.accent_color }}; }</style>
+<style>
+  :root { --ink: {{ report_format.primary_color }}; --accent: {{ report_format.accent_color }}; }
+  .sheet, .body-band { font-size: {{ report_format.body_font_size }}pt; }
+  .head-band { top: {{ paper.margin }}mm; left: {{ paper.margin }}mm; right: {{ paper.margin }}mm; height: {{ paper.header_band }}mm; }
+  .body-band { top: {{ paper.margin|add:paper.header_band }}mm; left: {{ paper.margin }}mm; right: {{ paper.margin }}mm; bottom: {{ paper.margin|add:paper.footer_band }}mm; }
+  .foot-band { left: {{ paper.margin }}mm; right: {{ paper.margin }}mm; bottom: {{ paper.margin }}mm; height: {{ paper.footer_band }}mm; }
+  .plain-body { top: {{ paper.margin }}mm; left: {{ paper.margin }}mm; right: {{ paper.margin }}mm; bottom: {{ paper.margin }}mm; }
+</style>
 {% endif %}
-<p class="sheet-banner">{% if plain %}Preview without header and footer — for centres that print on letter-headed paper.{% else %}Preview with the centre template.{% endif %}
-  {% if selected %}<a href="?centre={{ selected.pk }}{% if not plain %}&plain=1{% endif %}">{% if plain %}Show with header and footer{% else %}Show without header and footer{% endif %}</a>{% endif %}
-</p>
-<article class="sheet">
-  {% if not plain and report_format %}
+<div class="preview-tools">
+  <p class="sheet-banner">
+    {% if plain %}Preview without header and footer. The shaded bands are the blank spaces saved for page 1.{% else %}Preview with the letter heading and footer.{% endif %}
+  </p>
+  {% if selected %}
+  <p class="mb-2">
+    <a href="?centre={{ selected.pk }}&kind=laboratory{% if plain %}&plain=1{% endif %}">Laboratory</a>
+    ·
+    <a href="?centre={{ selected.pk }}&kind=radiology{% if plain %}&plain=1{% endif %}">Radiology</a>
+    ·
+    <a href="?centre={{ selected.pk }}&kind={{ preview_kind }}{% if not plain %}&plain=1{% endif %}">{% if plain %}Show with header and footer{% else %}Show without header and footer{% endif %}</a>
+  </p>
+  {% endif %}
+  {% if report_format and plain %}
+  <p class="sheet-note">
+    Space above: <strong>{{ paper.header_band }} mm</strong>.
+    Space beneath: <strong>{{ paper.footer_band }} mm</strong>.
+    Laboratory and radiology results leave these blank on page 1 when printed without a header and footer. The result text sits between them.
+  </p>
+  {% elif report_format %}
+  <p class="sheet-note">
+    Heading space on page 1: <strong>{{ paper.header_band }} mm</strong>{% if paper.header_auto %} (automatic){% else %} (the value you saved){% endif %}.
+    Footer space on page 1: <strong>{{ paper.footer_band }} mm</strong>{% if paper.footer_auto %} (automatic){% else %} (the value you saved){% endif %}.
+  </p>
+  {% endif %}
+</div>
+
+<article class="sheet" aria-label="Page 1">
+  {% if plain and report_format %}
+  <div class="band head-band space-mark">Space above · {{ paper.header_band }} mm</div>
+  {% elif report_format %}
+  <div class="band head-band">
     {% if report_format.header_mode == 'LETTERHEAD' and report_format.header_file and not report_format.header_is_pdf %}
       <div class="letterhead"><img src="{{ report_format.header_file.url }}" alt="Letter heading"></div>
     {% elif report_format.header_mode == 'LETTERHEAD' %}
-      <div class="align-CENTER" style="border-bottom:3px solid var(--ink, #102033);padding-bottom:8px;">
+      <div class="align-CENTER" style="border-bottom:3px solid var(--ink, #102033);padding-bottom:6px;">
         <strong>{{ selected.name }}</strong>
         <div class="small muted">Upload a letter heading to replace this line.</div>
       </div>
     {% else %}
       {% if report_format.show_logo and selected.logo %}
-        <div class="align-{{ report_format.logo_align }}"><img src="{{ selected.logo.url }}" alt="Logo" style="max-height:64px;"></div>
+        <div class="align-{{ report_format.logo_align }}"><img src="{{ selected.logo.url }}" alt="Logo" style="max-height:16mm;"></div>
       {% endif %}
       <div class="align-CENTER"><strong style="color:{{ report_format.primary_color }}">{{ selected.name }}</strong></div>
       {% if report_format.show_centre_address %}<div class="align-{{ report_format.address_align }} small">{{ selected.address }}</div>{% endif %}
       {% if report_format.show_centre_contact %}<div class="align-{{ report_format.contact_align }} small">{{ selected.phone }}{% if selected.email %} · {{ selected.email }}{% endif %}</div>{% endif %}
     {% endif %}
     {% if report_format.header_text %}<p class="small text-center mb-0">{{ report_format.header_text }}</p>{% endif %}
+  </div>
   {% endif %}
-  <div class="patient-grid">
-    <div><strong>Name:</strong> Sample Patient</div>
-    <div><strong>Age / Gender:</strong> 34 Years / Female</div>
-    <div><strong>UHID:</strong> NWS0000123</div>
-    <div><strong>Visit:</strong> NWS0000456</div>
-    <div><strong>Sample type:</strong> Blood</div>
-    <div><strong>Ref. doctor:</strong> Dr Example</div>
-    <div><strong>Sample ID:</strong> 21100023</div>
-    <div><strong>Status:</strong> Released</div>
-    <div><strong>Registered:</strong> 07 Dec 2026, 09:15</div>
-    <div><strong>Collected:</strong> 07 Dec 2026, 09:42</div>
-    <div><strong>Reported:</strong> 07 Dec 2026, 14:10</div>
-    <div><strong>Printed / Dispatched:</strong> 07 Dec 2026, 14:25</div>
-  </div>
-  <h2 class="h6 section-title">CLINICAL BIOCHEMISTRY</h2>
-  <table class="result-table">
-    <thead>
-      <tr>
-        <th>TEST DESCRIPTION</th><th>RESULT</th><th>UNITS</th><th>BIOLOGICAL REFERENCE INTERVAL</th><th class="method-col">METHOD</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in sample_rows %}
-      <tr>
-        <td>{{ row.name }}</td>
-        <td>{{ row.value }}</td>
-        <td>{{ row.unit }}</td>
-        <td>{{ row.reference }}</td>
-        <td class="method-col">{% if row.method %}<span class="method">{{ row.method }}</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p class="small mt-3 mb-0"><strong>Interpretation</strong><br>Results are within the biological reference interval.</p>
-  <div class="signature">
-    <div style="height:48px;"></div>
-    <div class="sig-line"><strong>Lab Manager</strong><br><span class="small">Authorised authenticator</span></div>
-  </div>
-  {% if not plain and report_format %}
-    {% if report_format.footer_file and not report_format.footer_is_pdf %}
-      <div class="letterfoot mt-4"><img src="{{ report_format.footer_file.url }}" alt="Letter footer"></div>
+
+  <div class="band body-band">
+    {% if preview_kind == 'radiology' %}
+    <div class="patient-grid">
+      <div><strong>Name:</strong> Sample Patient</div>
+      <div><strong>Age / Gender:</strong> 34 Years / Female</div>
+      <div><strong>Visit:</strong> DIGIMG/00000034</div>
+      <div><strong>Reported:</strong> 16 Dec 2026, 18:43</div>
+    </div>
+    <h2 class="section-title">CLINICAL INFORMATION</h2>
+    <p class="findings">Abdominal discomfort.</p>
+    <h2 class="section-title">FINDINGS</h2>
+    <p class="findings">The liver is normal in size and density. No focal parenchymal lesion seen.</p>
+    <h2 class="section-title">IMPRESSION</h2>
+    <p class="findings">Findings are essentially normal.</p>
+    <div class="signature">
+      <div class="small">{{ report_format.signature_label|default:'Authenticated by' }}</div>
+      <div class="mark"></div>
+      <strong>Radiologist</strong><br><span class="small">Signed 16 Dec 2026, 18:43</span>
+    </div>
+    {% else %}
+    <div class="patient-grid">
+      <div><strong>Name:</strong> Sample Patient</div>
+      <div><strong>Age / Gender:</strong> 34 Years / Female</div>
+      <div><strong>UHID:</strong> NWS0000123</div>
+      <div><strong>Visit:</strong> NWS0000456</div>
+      <div><strong>Sample type:</strong> Blood</div>
+      <div><strong>Ref. doctor:</strong> Dr Example</div>
+      <div><strong>Sample ID:</strong> 21100023</div>
+      <div><strong>Status:</strong> Released</div>
+      <div><strong>Registered:</strong> 07 Dec 2026, 09:15</div>
+      <div><strong>Collected:</strong> 07 Dec 2026, 09:42</div>
+      <div><strong>Reported:</strong> 07 Dec 2026, 14:10</div>
+      <div><strong>Printed / Dispatched:</strong> 07 Dec 2026, 14:25</div>
+    </div>
+    <h2 class="section-title">CLINICAL BIOCHEMISTRY</h2>
+    <table class="result-table">
+      <thead>
+        <tr>
+          <th>TEST DESCRIPTION</th><th>RESULT</th><th>UNITS</th><th>BIOLOGICAL REFERENCE INTERVAL</th><th class="method-col">METHOD</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in sample_rows %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td>{{ row.value }}</td>
+          <td>{{ row.unit }}</td>
+          <td>{{ row.reference }}</td>
+          <td class="method-col">{% if row.method %}<span class="method">{{ row.method }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="small mt-2 mb-0"><strong>Interpretation</strong><br>Results are within the biological reference interval.</p>
+    <div class="signature">
+      <div class="small">{{ report_format.signature_label|default:'Authenticated by' }}</div>
+      <div class="mark"></div>
+      <strong>Lab Manager</strong><br><span class="small">Authorised authenticator</span>
+    </div>
     {% endif %}
-    {% if report_format.footer_text %}<p class="small text-center mt-3 mb-0">{{ report_format.footer_text }}</p>{% endif %}
+  </div>
+
+  {% if plain and report_format %}
+  <div class="band foot-band space-mark">Space beneath · {{ paper.footer_band }} mm</div>
+  {% elif report_format %}
+  <div class="band foot-band">
+    {% if report_format.footer_file and not report_format.footer_is_pdf %}
+      <div class="letterfoot"><img src="{{ report_format.footer_file.url }}" alt="Letter footer"></div>
+    {% endif %}
+    {% if report_format.footer_text %}<p class="small text-center mb-0">{{ report_format.footer_text }}</p>{% endif %}
+  </div>
   {% endif %}
 </article>
+
+{% if not plain %}
+<div class="preview-tools">
+  <p class="sheet-note">Page 2, when a result continues. Plain paper: no letter heading and no letter footer. The heading and footer spaces above do not apply here.</p>
+</div>
+<article class="sheet sheet-page2" aria-label="Page 2">
+  <div class="band plain-body">
+    <p class="findings mb-2">{% if preview_kind == 'radiology' %}Findings continued on plain paper.{% else %}Result rows continued on plain paper.{% endif %}</p>
+    <div class="signature">
+      <div class="small">{{ report_format.signature_label|default:'Authenticated by' }}</div>
+      <div class="mark"></div>
+      <strong>{% if preview_kind == 'radiology' %}Radiologist{% else %}Lab Manager{% endif %}</strong>
+    </div>
+  </div>
+</article>
+{% endif %}
 {% endblock %}

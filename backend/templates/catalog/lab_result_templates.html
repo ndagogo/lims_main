@@ -96,8 +96,18 @@
           <select class="form-select" name="font_family">{% for value, label in font_choices %}<option value="{{ value }}" {% if report_format.font_family == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
         </div>
         <div class="col-md-4"><label class="form-label">Body font size</label><input class="form-control" type="number" min="8" max="14" name="body_font_size" value="{{ report_format.body_font_size }}"></div>
-        <div class="col-md-4"><label class="form-label">Margin (mm)</label><input class="form-control" type="number" min="10" max="30" name="margin_mm" value="{{ report_format.margin_mm }}"></div>
+        <div class="col-md-4"><label class="form-label">Side margin (mm)</label><input class="form-control" type="number" min="10" max="30" name="margin_mm" value="{{ report_format.margin_mm }}"></div>
         <div class="col-md-4"><label class="form-label">Signature label</label><input class="form-control" name="signature_label" value="{{ report_format.signature_label }}"></div>
+        <div class="col-md-6">
+          <label class="form-label">Space for the letter heading (mm)</label>
+          <input class="form-control" type="number" min="0" max="70" name="header_clearance_mm" value="{{ report_format.header_clearance_mm }}">
+          <div class="form-text">Page 1 only, for laboratory and radiology results. Save, then open Preview without header and footer. That page leaves this much blank space above the result.</div>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Space for the letter footer (mm)</label>
+          <input class="form-control" type="number" min="0" max="70" name="footer_clearance_mm" value="{{ report_format.footer_clearance_mm }}">
+          <div class="form-text">Page 1 only, for laboratory and radiology results. Save, then open Preview without header and footer. That page leaves this much blank space beneath the result. Page 2 onwards is plain paper.</div>
+        </div>
         {% if can_set_result_watermark %}
         <div class="col-md-6"><label class="form-label">Unverified watermark</label><input class="form-control" name="watermark_text" value="{{ report_format.watermark_text }}" maxlength="80"></div>
         {% endif %}
@@ -119,7 +129,7 @@
   <div class="col-xl-4">
     <div class="card p-4">
       <h2 class="h6">What this page controls</h2>
-      <p class="small mb-2">Letter heading or a composed header (logo, address, phone), the letter footer, colours, and the signature label.</p>
+      <p class="small mb-2">Letter heading or a composed header (logo, address, phone), the letter footer, how far the result sits from that heading and footer, colours, and the signature label. The heading is printed on the first page only.</p>
       <p class="small mb-0">Test formats, on their own page, still set TEST DESCRIPTION, RESULT, UNITS, and BIOLOGICAL REFERENCE INTERVAL for each test.</p>
     </div>
   </div>

@@ -24,6 +24,13 @@ from radiology.serializers import (
 from radiology.templates_svc import freeze_report_configuration, resolve_report_templates
 
 
+def _require_imaging_cleared(order):
+    from billing.visibility import imaging_payment_complete
+    if imaging_payment_complete(order_id=order.pk):
+        return
+    raise ValidationError('This study stays off the radiology worklist until the paypoint completes payment.')
+
+
 def require_centre(user, centre, capability='can_view'):
     if user.is_superuser:
         return
@@ -177,6 +184,7 @@ class ImagingOrderViewSet(viewsets.ModelViewSet):
         require_workspace(request.user, 'radiology')
         order = self.get_object()
         require_centre(request.user, order.visit.centre, 'can_edit')
+        _require_imaging_cleared(order)
         if order.status in ('COMPLETED', 'CANCELLED'):
             raise ValidationError('This order can no longer be assigned.')
         staff = _active_staff(request.data.get('radiographer'), order.visit.centre)
@@ -206,6 +214,7 @@ class ImagingOrderViewSet(viewsets.ModelViewSet):
         require_workspace(request.user, 'radiology')
         order = self.get_object()
         require_centre(request.user, order.visit.centre, 'can_edit')
+        _require_imaging_cleared(order)
         if order.status in ('COMPLETED', 'CANCELLED'):
             raise ValidationError('This order can no longer be assigned.')
         staff = _active_staff(request.data.get('radiologist'), order.visit.centre, capability='can_approve')
@@ -215,37 +224,97 @@ class ImagingOrderViewSet(viewsets.ModelViewSet):
         if not staff or not staff.groups.filter(name='Radiologist').exists():
             raise ValidationError({'radiologist': 'Select a radiologist.'})
         exam = order.exam
-        if exam.accepted_at:
+        from radiology.desk import (
+            admin_may_retrieve, can_reassign_radiologist, person_name, record_missed_acceptance,
+            release_expired_assignments, study_is_reported, user_may_reassign,
+        )
+        if not exam.pacs_uploaded_at:
+            raise ValidationError('Upload this study to PACS before assigning a radiologist.')
+        if study_is_reported(exam):
+            raise ValidationError('This study has already been reported. It cannot be reassigned.')
+        admin = admin_may_retrieve(request.user, exam)
+        if exam.accepted_at and not admin:
             raise ValidationError('This study has already been accepted.')
-        from radiology.desk import can_reassign_radiologist, record_missed_acceptance, release_expired_assignments, user_may_reassign
         release_expired_assignments()
         exam.refresh_from_db()
+        if study_is_reported(exam):
+            raise ValidationError('This study has already been reported. It cannot be reassigned.')
         changing = exam.assigned_radiologist_id and exam.assigned_radiologist_id != staff.pk
         returned = bool(exam.returned_at and not exam.assigned_radiologist_id and not exam.accepted_at)
-        if changing and not can_reassign_radiologist(exam):
+        if changing and not can_reassign_radiologist(exam) and not admin:
             raise ValidationError('This study is waiting for the assigned radiologist. Reassignment opens when that time elapses.')
-        if changing or returned:
+        if (changing or returned) and not admin:
             if not user_may_reassign(request.user, exam):
                 raise ValidationError('Only the radiographer who performed this exam can assign another radiologist.')
             if changing:
                 record_missed_acceptance(exam)
+        previous = exam.assigned_radiologist
         exam.assigned_radiologist = staff
         exam.accepted_at = None
         exam.returned_at = None
+        if admin and changing:
+            exam.reporting_substitute = None
+            exam.substitute_reason = ''
+            exam.substitute_authorized_by = None
+            exam.substitute_authorized_at = None
         fields = ['assigned_radiologist', 'accepted_at', 'returned_at', 'updated_at']
-        if exam.pacs_uploaded_at:
+        if admin and changing:
+            fields.extend([
+                'reporting_substitute', 'substitute_reason', 'substitute_authorized_by', 'substitute_authorized_at',
+            ])
+        if exam.pacs_uploaded_at or admin:
             exam.radiologist_assigned_at = timezone.now()
             fields.append('radiologist_assigned_at')
         exam.save(update_fields=fields)
+        if previous and previous.pk != staff.pk:
+            note = f'From {person_name(previous)} to {person_name(staff)}'
+        else:
+            note = person_name(staff)
         record_exam_activity(
             exam, action='ASSIGN_RADIOLOGIST', user=request.user,
             from_status=exam.status, to_status=exam.status,
-            note=f'Radiologist {staff.get_username()}', request=request,
+            note=note, request=request,
         )
         log_event(request, 'RADIOLOGY_RADIOLOGIST_ASSIGNED', exam, order.visit.centre, {'radiologist': staff.username})
         if staff.pk != request.user.pk:
             from communications.inbox import announce, record_study_assigned
             announce(lambda: record_study_assigned(exam, staff))
+        return Response(RadiologyExamSerializer(exam).data)
+
+    @action(detail=True, methods=['post'], url_path='retrieve-radiologist')
+    def retrieve_radiologist(self, request, pk=None):
+        """Admin takes an unreported study off its radiologist so it can be assigned again."""
+        require_workspace(request.user, 'radiology')
+        order = self.get_object()
+        require_centre(request.user, order.visit.centre, 'can_edit')
+        exam = order.exam
+        from radiology.desk import admin_may_retrieve, person_name, study_is_reported
+        if study_is_reported(exam):
+            raise ValidationError('This study has already been reported. It cannot be retrieved.')
+        if not admin_may_retrieve(request.user, exam):
+            raise PermissionDenied('Only an administrator can retrieve a study for reassignment.')
+        if not exam.assigned_radiologist_id:
+            raise ValidationError('No radiologist is assigned to this study.')
+        previous = exam.assigned_radiologist
+        exam.assigned_radiologist = None
+        exam.radiologist_assigned_at = None
+        exam.accepted_at = None
+        exam.returned_at = timezone.now()
+        exam.reporting_substitute = None
+        exam.substitute_reason = ''
+        exam.substitute_authorized_by = None
+        exam.substitute_authorized_at = None
+        exam.save(update_fields=[
+            'assigned_radiologist', 'radiologist_assigned_at', 'accepted_at', 'returned_at',
+            'reporting_substitute', 'substitute_reason', 'substitute_authorized_by',
+            'substitute_authorized_at', 'updated_at',
+        ])
+        record_exam_activity(
+            exam, action='RETRIEVED_FOR_REASSIGNMENT', user=request.user,
+            from_status=exam.status, to_status=exam.status,
+            note=f'Retrieved from {person_name(previous)}', request=request,
+        )
+        log_event(request, 'RADIOLOGY_RADIOLOGIST_RETRIEVED', exam, order.visit.centre, {'radiologist': previous.username})
         return Response(RadiologyExamSerializer(exam).data)
 
     @action(detail=True, methods=['post'], url_path='authorize-substitute')
@@ -343,6 +412,7 @@ class RadiologyExamViewSet(viewsets.ReadOnlyModelViewSet):
         require_workspace(request.user, 'radiology')
         exam = self.get_object()
         self._require_radiographer(request, exam)
+        _require_imaging_cleared(exam.order)
         if exam.status != 'ASSIGNED':
             raise ValidationError('Only a study that has not started can be started.')
         from radiology.desk import EXAM_IN_PROCESS, radiographer_active_exam
@@ -388,14 +458,6 @@ class RadiologyExamViewSet(viewsets.ReadOnlyModelViewSet):
         except DjangoValidationError as exc:
             detail = '; '.join(getattr(exc, 'messages', None) or [str(exc)])
             raise ValidationError({'supplies': detail}) from exc
-        radiologist_id = request.data.get('radiologist')
-        if not radiologist_id:
-            raise ValidationError({'radiologist': 'Select a radiologist.'})
-        staff = _active_staff(radiologist_id, centre, capability='can_approve')
-        if not staff:
-            staff = _active_staff(radiologist_id, centre, capability='can_edit')
-        if not staff or not staff.groups.filter(name='Radiologist').exists():
-            raise ValidationError({'radiologist': 'Select a radiologist.'})
         from_status = exam.status
         now = timezone.now()
         with transaction.atomic():
@@ -420,9 +482,7 @@ class RadiologyExamViewSet(viewsets.ReadOnlyModelViewSet):
                 detail = '; '.join(getattr(exc, 'messages', None) or [str(exc)])
                 raise ValidationError({'supplies': detail}) from exc
             if not deducted:
-                raise ValidationError({'supplies': (
-                    'Record the quantity of items used before ending the exam and assigning a radiologist.'
-                )})
+                raise ValidationError({'supplies': 'Record the quantity of items used before ending the exam.'})
             ExamSupplyUse.objects.bulk_create([
                 ExamSupplyUse(
                     exam=exam,
@@ -433,25 +493,6 @@ class RadiologyExamViewSet(viewsets.ReadOnlyModelViewSet):
                 )
                 for sku, name, qty, movement in deducted
             ])
-            if staff is not None:
-                from radiology.desk import can_reassign_radiologist
-                if exam.assigned_radiologist_id and exam.assigned_radiologist_id != staff.pk and not can_reassign_radiologist(exam):
-                    raise ValidationError('This study is waiting for the assigned radiologist. Reassignment opens when that time elapses.')
-                exam.assigned_radiologist = staff
-                exam.accepted_at = None
-                fields = ['assigned_radiologist', 'accepted_at', 'updated_at']
-                if exam.pacs_uploaded_at:
-                    exam.radiologist_assigned_at = now
-                    fields.append('radiologist_assigned_at')
-                exam.save(update_fields=fields)
-                record_exam_activity(
-                    exam, action='ASSIGN_RADIOLOGIST', user=request.user,
-                    from_status='ACQUIRED', to_status='ACQUIRED',
-                    note=f'Radiologist {staff.get_username()}', request=request,
-                )
-                if staff.pk != request.user.pk:
-                    from communications.inbox import announce, record_study_assigned
-                    announce(lambda: record_study_assigned(exam, staff))
         used = ', '.join(
             f"{row.get('name')} x{row.get('quantity')}"
             for row in supplies
@@ -524,6 +565,47 @@ class RadiologyExamViewSet(viewsets.ReadOnlyModelViewSet):
             from_status=exam.status, to_status=exam.status, request=request,
         )
         log_event(request, 'RADIOLOGY_STUDY_ACCEPTED', exam, exam.order.visit.centre)
+        return Response(RadiologyExamSerializer(exam).data)
+
+    @action(detail=True, methods=['post'])
+    def reject(self, request, pk=None):
+        """The assigned radiologist turns the study back before reporting it."""
+        require_workspace(request.user, 'radiology')
+        exam = self.get_object()
+        require_centre(request.user, exam.order.visit.centre, 'can_edit')
+        require_any_role(request.user, RADIOLOGIST_ROLES, perm='radiology.finalize_report')
+        if not exam.pacs_uploaded_at or exam.status != 'ACQUIRED':
+            raise ValidationError('Reject is available after the study is uploaded to the PACS server.')
+        from radiology.desk import record_rejected_study, release_expired_assignments, study_is_reported
+        release_expired_assignments()
+        exam.refresh_from_db()
+        if study_is_reported(exam):
+            raise ValidationError('This study has already been reported.')
+        if exam.accepted_at:
+            raise ValidationError('This study has already been accepted.')
+        if not exam.assigned_radiologist_id:
+            raise ValidationError('This study is not assigned to a radiologist.')
+        if exam.assigned_radiologist_id != request.user.pk and not request.user.is_superuser:
+            raise PermissionDenied('Only the assigned radiologist can reject this study.')
+        from radiology.desk import person_name
+        name = person_name(exam.assigned_radiologist)
+        reason = (request.data.get('reason') or '').strip()
+        record_rejected_study(exam, request.user, reason)
+        exam.assigned_radiologist = None
+        exam.radiologist_assigned_at = None
+        exam.accepted_at = None
+        exam.returned_at = timezone.now()
+        exam.save(update_fields=[
+            'assigned_radiologist', 'radiologist_assigned_at', 'accepted_at', 'returned_at', 'updated_at',
+        ])
+        note = f'{name} rejected the study.'
+        if reason:
+            note = f'{note} {reason}'
+        record_exam_activity(
+            exam, action='REJECT_STUDY', user=request.user,
+            from_status=exam.status, to_status=exam.status, note=note, request=request,
+        )
+        log_event(request, 'RADIOLOGY_STUDY_REJECTED', exam, exam.order.visit.centre, {'radiologist': request.user.username})
         return Response(RadiologyExamSerializer(exam).data)
 
     @action(detail=True, methods=['post'])

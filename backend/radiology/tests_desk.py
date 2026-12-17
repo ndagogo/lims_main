@@ -44,9 +44,16 @@ class RadiologyDeskTests(TestCase):
 
     def _end_payload(self, radiologist=None, quantity=1):
         return {
-            'radiologist': str((radiologist or self.rad).pk),
             'supplies': [{'name': self.sku.name, 'quantity': quantity, 'sku': str(self.sku.pk)}],
         }
+
+    def _assign(self, radiologist=None):
+        person = radiologist or self.rad
+        self.client.force_authenticate(self.tech)
+        return self.client.post(
+            f'/api/imaging-orders/{self.order.pk}/assign-radiologist/',
+            {'radiologist': str(person.pk)}, format='json',
+        )
 
     def test_only_radiographers_can_be_assigned_and_start(self):
         self.client.force_authenticate(self.tech)
@@ -69,24 +76,22 @@ class RadiologyDeskTests(TestCase):
     def test_radiologist_queue_waits_for_pacs_and_accept_window(self):
         self.client.force_authenticate(self.tech)
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
-        # End without radiologist assignment via end payload — still requires items used.
-        ended = self.client.post(
-            f'/api/radiology-exams/{self.exam.pk}/end/',
-            {'supplies': [{'name': self.sku.name, 'quantity': 1, 'sku': str(self.sku.pk)}]},
-            format='json',
-        )
-        self.assertEqual(ended.status_code, 400)  # radiologist now required
         ended = self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
         self.assertEqual(ended.status_code, 200, ended.content)
+        self.exam.refresh_from_db()
+        self.assertIsNone(self.exam.assigned_radiologist_id)
         screen = Client()
         screen.force_login(self.rad)
-        # Assigned at end, but still hidden from the reporting worklist until PACS upload.
         hidden = screen.get('/radiology/')
         self.assertContains(hidden, 'No studies have been uploaded to PACS yet')
         self.assertNotContains(hidden, self.order.visit.visit_id)
         self.client.force_authenticate(self.tech)
         uploaded = self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
         self.assertEqual(uploaded.status_code, 200)
+        still_hidden = screen.get('/radiology/')
+        self.assertNotContains(still_hidden, self.order.visit.visit_id)
+        assigned = self._assign()
+        self.assertEqual(assigned.status_code, 200, assigned.content)
         visible = screen.get('/radiology/')
         self.assertContains(visible, self.order.visit.visit_id)
         self.assertContains(visible, 'Templates')
@@ -99,6 +104,23 @@ class RadiologyDeskTests(TestCase):
         self.exam.refresh_from_db()
         self.assertIsNone(self.exam.assigned_radiologist_id)
 
+    def test_radiologist_can_search_the_worklist_by_patient_name(self):
+        self.client.force_authenticate(self.tech)
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
+        self._assign()
+        screen = Client()
+        screen.force_login(self.rad)
+        page = screen.get('/radiology/')
+        self.assertContains(page, 'Patient name')
+        found = screen.get('/radiology/', {'patient': 'Bello'})
+        self.assertContains(found, self.order.visit.visit_id)
+        full = screen.get('/radiology/', {'patient': 'Ada Bello'})
+        self.assertContains(full, self.order.visit.visit_id)
+        missing = screen.get('/radiology/', {'patient': 'Nobody'})
+        self.assertNotContains(missing, self.order.visit.visit_id)
+
     def test_radiologist_worklist_shows_only_studies_assigned_to_them(self):
         other = User.objects.create_user(username='rad.peer', email='rad.peer@example.test', password='A-long-unique-password-2026!')
         other.groups.add(Group.objects.get_or_create(name='Radiologist')[0])
@@ -107,6 +129,7 @@ class RadiologyDeskTests(TestCase):
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
+        self._assign()
         screen = Client()
         screen.force_login(self.rad)
         mine = screen.get('/radiology/')
@@ -127,8 +150,7 @@ class RadiologyDeskTests(TestCase):
         ended = self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
         self.assertEqual(ended.status_code, 200)
         self.exam.refresh_from_db()
-        self.assertEqual(self.exam.assigned_radiologist_id, self.rad.pk)
-        self.assertIsNone(self.exam.radiologist_assigned_at)
+        self.assertIsNone(self.exam.assigned_radiologist_id)
         blocked = self.client.post(
             f'/api/imaging-orders/{self.order.pk}/assign-radiologist/',
             {'radiologist': str(other.pk)}, format='json',
@@ -136,7 +158,10 @@ class RadiologyDeskTests(TestCase):
         self.assertEqual(blocked.status_code, 400)
         uploaded = self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
         self.assertEqual(uploaded.status_code, 200)
+        first = self._assign()
+        self.assertEqual(first.status_code, 200, first.content)
         self.exam.refresh_from_db()
+        self.assertEqual(self.exam.assigned_radiologist_id, self.rad.pk)
         self.assertIsNotNone(self.exam.radiologist_assigned_at)
         still = self.client.post(
             f'/api/imaging-orders/{self.order.pk}/assign-radiologist/',
@@ -165,6 +190,7 @@ class RadiologyDeskTests(TestCase):
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
+        self._assign()
         RadiologyDeskSetting.objects.update_or_create(pk=1, defaults={'accept_minutes': 15})
         self.exam.refresh_from_db()
         self.exam.radiologist_assigned_at = timezone.now() - timedelta(minutes=20)
@@ -184,11 +210,11 @@ class RadiologyDeskTests(TestCase):
         returned = screen.get('/radiology/')
         self.assertContains(returned, 'Ada')
         self.assertContains(returned, 'Returned for reassignment')
-        self.assertContains(returned, 'Assign another radiologist')
+        self.assertContains(returned, 'Reassign To Radiologist')
         screen.force_login(self.rad)
         hidden = screen.get('/radiology/')
         self.assertNotContains(hidden, self.order.visit.visit_id)
-        self.assertNotContains(hidden, 'Assign another radiologist')
+        self.assertNotContains(hidden, 'Reassign To Radiologist')
         admin = User.objects.create_superuser(username='perf.admin', email='perf.admin@example.test', password='A-long-unique-password-2026!')
         screen.force_login(admin)
         performance = screen.get('/radiology/performance/')
@@ -245,6 +271,7 @@ class RadiologyDeskTests(TestCase):
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
         self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
+        self._assign()
         screen = Client()
         screen.force_login(self.rad)
         waiting = screen.get('/radiology/')
@@ -272,3 +299,104 @@ class RadiologyDeskTests(TestCase):
         again = screen.get(f'/radiology/?study={self.order.pk}')
         self.assertContains(again, 'desk-template-marker')
         self.assertContains(again, 'Ready to report')
+
+    def test_admin_sees_the_assignee_and_can_move_an_unreported_study(self):
+        from radiology.models import RadiologyReport
+        self.rad.first_name = 'Ada'
+        self.rad.last_name = 'Okeke'
+        self.rad.save(update_fields=['first_name', 'last_name'])
+        peer = User.objects.create_user(username='rad.peer2', email='rad.peer2@example.test', password='A-long-unique-password-2026!')
+        peer.first_name = 'Chinedu'
+        peer.last_name = 'Eze'
+        peer.save(update_fields=['first_name', 'last_name'])
+        peer.groups.add(Group.objects.get_or_create(name='Radiologist')[0])
+        UserCentreAccess.objects.create(user=peer, centre=self.centre, can_view=True, can_edit=True, can_approve=True)
+        when = timezone.now()
+        self.exam.assigned_radiologist = self.rad
+        self.exam.radiologist_assigned_at = when
+        self.exam.accepted_at = when
+        self.exam.pacs_uploaded_at = when
+        self.exam.status = 'ACQUIRED'
+        self.exam.save()
+        admin = User.objects.create_superuser(
+            username='rad.admin', email='rad.admin@example.test', password='A-long-unique-password-2026!',
+        )
+        screen = Client()
+        screen.force_login(admin)
+        page = screen.get(f'/radiology/?study={self.order.pk}')
+        self.assertContains(page, 'Assigned to Ada Okeke')
+        self.assertContains(page, 'Reassign To Radiologist')
+        self.assertNotContains(page, '>Assign To Radiologist<')
+        self.assertContains(page, formats.date_format(timezone.localtime(when), 'd M Y, H:i'))
+        self.assertContains(page, 'Retrieve study')
+        tech = Client()
+        tech.force_login(self.tech)
+        held = tech.post('/radiology/', {
+            'action': 'assign_radiologist', 'order': str(self.order.pk), 'radiologist': str(peer.pk),
+        }, follow=True)
+        self.assertContains(held, 'already been accepted')
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.assigned_radiologist_id, self.rad.pk)
+        moved = screen.post('/radiology/', {
+            'action': 'assign_radiologist', 'order': str(self.order.pk), 'radiologist': str(peer.pk),
+        })
+        self.assertEqual(moved.status_code, 302)
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.assigned_radiologist_id, peer.pk)
+        self.assertIsNone(self.exam.accepted_at)
+        RadiologyReport.objects.create(
+            exam=self.exam, author=peer, status='FINAL', findings='Finding', impression='Impression',
+        )
+        blocked = screen.post('/radiology/', {
+            'action': 'retrieve_radiologist', 'order': str(self.order.pk),
+        }, follow=True)
+        self.assertContains(blocked, 'already been reported')
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.assigned_radiologist_id, peer.pk)
+
+    def test_assign_control_stays_hidden_until_pacs_upload(self):
+        admin = User.objects.create_superuser(
+            username='rad.admin2', email='rad.admin2@example.test', password='A-long-unique-password-2026!',
+        )
+        screen = Client()
+        screen.force_login(admin)
+        waiting = screen.get(f'/radiology/?study={self.order.pk}')
+        self.assertNotContains(waiting, 'Assign To Radiologist')
+        self.assertNotContains(waiting, 'Reassign To Radiologist')
+        self.exam.status = 'ACQUIRED'
+        self.exam.pacs_uploaded_at = timezone.now()
+        self.exam.save(update_fields=['status', 'pacs_uploaded_at', 'updated_at'])
+        uploaded = screen.get(f'/radiology/?study={self.order.pk}')
+        self.assertContains(uploaded, 'Assign To Radiologist')
+        self.assertNotContains(uploaded, 'Reassign To Radiologist')
+
+    def test_assigned_radiologist_can_reject_and_it_is_on_the_performance_page(self):
+        from radiology.models import RadiologistAcceptRecord
+        self.client.force_authenticate(self.tech)
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
+        self._assign()
+        screen = Client()
+        screen.force_login(self.rad)
+        waiting = screen.get('/radiology/')
+        self.assertContains(waiting, 'Reject')
+        other = User.objects.create_user(username='rad.notmine', email='rad.notmine@example.test', password='A-long-unique-password-2026!')
+        other.groups.add(Group.objects.get_or_create(name='Radiologist')[0])
+        UserCentreAccess.objects.create(user=other, centre=self.centre, can_view=True, can_edit=True, can_approve=True)
+        self.client.force_authenticate(other)
+        denied = self.client.post(f'/api/radiology-exams/{self.exam.pk}/reject/', {}, format='json')
+        self.assertEqual(denied.status_code, 403)
+        self.client.force_authenticate(self.rad)
+        rejected = self.client.post(f'/api/radiology-exams/{self.exam.pk}/reject/', {'reason': 'Images are incomplete'}, format='json')
+        self.assertEqual(rejected.status_code, 200, rejected.content)
+        self.exam.refresh_from_db()
+        self.assertIsNone(self.exam.assigned_radiologist_id)
+        self.assertIsNotNone(self.exam.returned_at)
+        self.assertTrue(RadiologistAcceptRecord.objects.filter(exam=self.exam, radiologist=self.rad, outcome='REJECTED').exists())
+        admin = User.objects.create_superuser(username='reject.admin', email='reject.admin@example.test', password='A-long-unique-password-2026!')
+        screen.force_login(admin)
+        page = screen.get('/radiology/performance/', {'outcome': 'REJECTED', 'q': 'Bello'})
+        self.assertContains(page, 'Rejected')
+        self.assertContains(page, 'Ada Bello')
+        self.assertContains(page, self.order.visit.visit_id)

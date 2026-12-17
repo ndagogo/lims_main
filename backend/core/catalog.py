@@ -1291,9 +1291,11 @@ def _save_centre(request, centre):
         ),
         'allow_same_user_result_lifecycle': _checked(request.POST, 'allow_same_user_result_lifecycle'),
         'allow_same_user_radiology_approval': _checked(request.POST, 'allow_same_user_radiology_approval'),
+        'allow_part_paid_processing': _checked(request.POST, 'allow_part_paid_processing'),
         'require_patient_form': _checked(request.POST, 'require_patient_form'),
         'is_active': _checked(request.POST, 'is_active') if centre or request.POST.get('is_active_submitted') else True,
     }
+    previous_part_paid = bool(centre.allow_part_paid_processing) if centre is not None else False
     with transaction.atomic():
         if centre is None:
             if Centre.objects.filter(code__iexact=code).exists():
@@ -1341,9 +1343,13 @@ def _save_centre(request, centre):
                 'receipt_phones': sum(1 for row in phone_rows if row.get('show_on_receipt')),
                 'require_patient_form': centre.require_patient_form,
                 'allow_same_user_radiology_approval': centre.allow_same_user_radiology_approval,
+                'allow_part_paid_processing': centre.allow_part_paid_processing,
             },
             centre=centre,
         )
+        if centre.allow_part_paid_processing != previous_part_paid:
+            from radiology.worklist import sync_centre_imaging_payment
+            sync_centre_imaging_payment(centre)
     return redirect(f'/catalog/centres/?centre={centre.pk}')
 
 
@@ -1424,12 +1430,18 @@ def _save_report_format(request, centre):
     try:
         body_font_size = int(request.POST.get('body_font_size') or 10)
         margin_mm = int(request.POST.get('margin_mm') or 18)
+        header_clearance_mm = int(request.POST.get('header_clearance_mm') or 0)
+        footer_clearance_mm = int(request.POST.get('footer_clearance_mm') or 0)
     except (TypeError, ValueError):
-        raise ValidationError('Font size and margin must be numbers.')
+        raise ValidationError('Font size, margin, and paper clearances must be numbers.')
     if not 8 <= body_font_size <= 14:
         raise ValidationError('Body font size must be between 8 and 14.')
     if not 10 <= margin_mm <= 30:
         raise ValidationError('Margin must be between 10 and 30 mm.')
+    if not 0 <= header_clearance_mm <= 70:
+        raise ValidationError('Letter heading space must be between 0 and 70 mm. Use 0 to fit it automatically.')
+    if not 0 <= footer_clearance_mm <= 70:
+        raise ValidationError('Letter footer space must be between 0 and 70 mm. Use 0 to fit it automatically.')
     primary = _text(request.POST, 'primary_color') or '#102033'
     accent = _text(request.POST, 'accent_color') or '#0f766e'
     if not primary.startswith('#') or len(primary) != 7:
@@ -1478,6 +1490,8 @@ def _save_report_format(request, centre):
     fmt.font_family = font
     fmt.body_font_size = body_font_size
     fmt.margin_mm = margin_mm
+    fmt.header_clearance_mm = header_clearance_mm
+    fmt.footer_clearance_mm = footer_clearance_mm
     fmt.primary_color = primary
     fmt.accent_color = accent
     fmt.save()
@@ -1607,12 +1621,68 @@ def build_lab_template_context(request):
     }
 
 
+def _preview_paper(fmt, centre, *, plain):
+    """Page-1 bands in millimetres, using the same reserves as the printed result.
+
+    Without a header and footer, the bands are the blank spaces the centre saved:
+    nothing is drawn there, and the result starts below the upper space and stops
+    above the lower space.
+    """
+    margin = max(12, int(getattr(fmt, 'margin_mm', None) or 16))
+    header_set = int(getattr(fmt, 'header_clearance_mm', None) or 0)
+    footer_set = int(getattr(fmt, 'footer_clearance_mm', None) or 0)
+    if fmt is None:
+        return {
+            'margin': margin,
+            'header_band': 0,
+            'footer_band': 0,
+            'header_auto': True,
+            'footer_auto': True,
+        }
+    if plain:
+        return {
+            'margin': margin,
+            'header_band': header_set,
+            'footer_band': footer_set,
+            'header_auto': False,
+            'footer_auto': False,
+        }
+    lines = 0
+    if (fmt.header_text or '').strip():
+        lines += 1
+    if fmt.show_centre_address and (getattr(centre, 'address', '') or '').strip():
+        lines += 1
+    if fmt.show_centre_contact and ((getattr(centre, 'phone', '') or '').strip() or (getattr(centre, 'email', '') or '').strip()):
+        lines += 1
+    logo_extra = 6 if (fmt.show_logo and getattr(centre, 'logo', None) and fmt.header_mode != 'LETTERHEAD') else 0
+    if fmt.header_mode == 'LETTERHEAD' and fmt.header_file:
+        auto_top = 22
+    else:
+        auto_top = 12 + logo_extra + (4 * lines)
+    auto_bottom = 16 if fmt.footer_file else 8
+    header_band = header_set or auto_top
+    footer_band = footer_set or auto_bottom
+    # Keep a readable body on the A4 sheet even if both bands are set to the maximum.
+    if margin + header_band + margin + footer_band > 250:
+        header_band = max(0, 250 - (2 * margin) - footer_band)
+    return {
+        'margin': margin,
+        'header_band': header_band,
+        'footer_band': footer_band,
+        'header_auto': header_set == 0,
+        'footer_auto': footer_set == 0,
+    }
+
+
 def build_lab_template_preview_context(request):
     context = build_lab_template_context(request)
     fmt = context.get('report_format')
     context['ink'] = fmt.primary_color if fmt else '#102033'
     context['accent'] = fmt.accent_color if fmt else '#0f766e'
     context['plain'] = request.GET.get('plain') == '1'
+    kind = (request.GET.get('kind') or 'laboratory').lower()
+    context['preview_kind'] = 'radiology' if kind == 'radiology' else 'laboratory'
+    context['paper'] = _preview_paper(fmt, context.get('selected'), plain=context['plain'])
     context['sample_rows'] = [
         {'name': 'Haemoglobin', 'method': 'Cyanmethaemoglobin', 'value': '13.2', 'unit': 'g/dL', 'reference': '12.0 – 16.0'},
         {'name': 'WBC', 'method': '', 'value': '6.4', 'unit': '10^9/L', 'reference': '4.0 – 11.0'},

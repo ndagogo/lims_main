@@ -20,17 +20,52 @@ from .sod import assert_authenticator_has_signature, assert_not_same_person
 User = get_user_model()
 
 
+def _signature_is_above_name(pdf_bytes, name):
+    """The signature image bottom sits above the authenticating name."""
+    import re
+
+    from pypdf import PdfReader
+
+    raw = PdfReader(BytesIO(pdf_bytes)).pages[0].get_contents().get_data().decode('latin-1', 'replace')
+    name_at = raw.find(f'({name})')
+    image_at = raw.rfind(' Do', 0, name_at)
+    if name_at < 0 or image_at < 0:
+        return False
+    image_y = _image_bottom(raw[max(0, image_at - 220):image_at])
+    name_y = _text_baseline(raw[max(0, name_at - 280):name_at])
+    return image_y is not None and name_y is not None and image_y > name_y
+
+
+def _image_bottom(block):
+    import re
+    placed = re.findall(r'1 0 0 1 ([-\d.]+) ([-\d.]+) cm', block)
+    scaled = re.findall(r'[-\d.]+ 0 0 [-\d.]+ ([-\d.]+) ([-\d.]+) cm', block)
+    if scaled and float(scaled[-1][1]):
+        return float(scaled[-1][1])
+    if placed:
+        return float(placed[-1][1])
+    return None
+
+
+def _text_baseline(block):
+    import re
+    placed = re.findall(r'1 0 0 1 ([-\d.]+) ([-\d.]+) cm', block)
+    local = re.findall(r'1 0 0 1 ([-\d.]+) ([-\d.]+) Tm', block)
+    if local and (float(local[-1][1]) > 20 or not placed):
+        return float(local[-1][1])
+    if placed and local:
+        return float(placed[-1][1]) + float(local[-1][1])
+    if placed:
+        return float(placed[-1][1])
+    return None
+
+
 def _tiny_png():
-    # 1x1 PNG
-    return SimpleUploadedFile(
-        'sig.png',
-        BytesIO(
-            b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
-            b'\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00'
-            b'\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82'
-        ).getvalue(),
-        content_type='image/png',
-    )
+    from PIL import Image
+
+    raw = BytesIO()
+    Image.new('RGB', (120, 40), (20, 20, 20)).save(raw, 'PNG')
+    return SimpleUploadedFile('sig.png', raw.getvalue(), content_type='image/png')
 
 
 class LabSodAndPartialReleaseTests(TestCase):
@@ -135,6 +170,7 @@ class LabSodAndPartialReleaseTests(TestCase):
         pdf = build_result_pdf(result, letterhead=False)
         self.assertTrue(pdf.startswith(b'%PDF'))
         self.assertIn(b'/Image', pdf)
+        self.assertTrue(_signature_is_above_name(pdf, auth['name']))
 
     def test_pdf_uses_live_signature_when_snapshot_path_empty(self):
         """Older authentications froze name only; PDF must still print the live mark."""

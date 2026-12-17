@@ -43,6 +43,18 @@ def client_browser(request):
     return request.META.get('HTTP_USER_AGENT', '')[:255]
 
 
+def can_set_part_paid_policy(user):
+    """Platform administrators and centre administrators set the part-paid bench rule.
+
+    Cashiers and other paypoint staff cannot change it for a patient or a centre.
+    """
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser or is_platform_admin(user):
+        return True
+    return user.groups.filter(name='Centre Administrator').exists()
+
+
 def is_platform_admin(user):
     """Superusers and Platform Administrator group members may manage catalog setup."""
     if not user or not getattr(user, 'is_authenticated', False):

@@ -136,7 +136,11 @@ class ExamSupplyUse(TimeStampedModel):
 
 class RadiologistAcceptRecord(TimeStampedModel):
     """Whether an assigned radiologist accepted a study inside the platform window."""
-    OUTCOMES = [('ACCEPTED', 'Accepted'), ('MISSED', 'Not accepted in time')]
+    OUTCOMES = [
+        ('ACCEPTED', 'Accepted'),
+        ('MISSED', 'Not accepted in time'),
+        ('REJECTED', 'Rejected'),
+    ]
     exam = models.ForeignKey(RadiologyExam, on_delete=models.PROTECT, related_name='accept_records')
     radiologist = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='radiology_accept_records',

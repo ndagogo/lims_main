@@ -7,6 +7,7 @@ from html import escape, unescape
 
 from django.conf import settings
 from django.utils import timezone
+from reportlab.platypus.flowables import Flowable
 
 
 def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
@@ -22,7 +23,8 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import (
-        HRFlowable, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+        BaseDocTemplate, Frame, HRFlowable, KeepTogether, NextPageTemplate,
+        PageTemplate, Paragraph, Spacer, Table, TableStyle,
     )
     import io
 
@@ -62,25 +64,27 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
     header_image = image_file(fmt, 'header_file') if letterhead else ''
     footer_image = image_file(fmt, 'footer_file') if letterhead else ''
     logo_extra = 6 * mm if (letterhead and fmt.get('show_logo') and fmt.get('logo_path') and not header_image) else 0
-    if not letterhead:
-        top_reserve = 0
-        bottom_extra = 0
-    elif header_image:
-        top_reserve = 32 * mm
-        bottom_extra = 16 * mm if footer_image else 0
-    else:
-        top_reserve = 12 * mm + logo_extra + (4 * mm * len(header_lines))
-        bottom_extra = 16 * mm if footer_image else 0
+    page_width, page_height = A4
+    top_reserve, bottom_reserve = _page_reserves(
+        fmt, letterhead=letterhead, header_image=bool(header_image), footer_image=bool(footer_image),
+        header_lines=header_lines, logo_extra=logo_extra,
+    )
+    plain_bottom = margin + 8 * mm
+    first_top = margin + top_reserve
+    first_bottom = margin + bottom_reserve
+    # A clearance the centre types in must still leave a usable body on A4.
+    if first_top + first_bottom > page_height - 40 * mm:
+        first_top = max(margin, page_height - 40 * mm - first_bottom)
 
     buffer = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buffer, pagesize=A4,
-        leftMargin=margin, rightMargin=margin,
-        topMargin=margin + top_reserve, bottomMargin=margin + 8 * mm + bottom_extra,
-        title=f'{centre.code} {visit.visit_id}',
-        pageCompression=0,
-    )
-    frame_width = A4[0] - (2 * margin)
+    frame_width = page_width - (2 * margin)
+
+    def _frame(top, bottom):
+        return Frame(
+            margin, bottom, frame_width, page_height - top - bottom,
+            leftPadding=6, rightPadding=6, topPadding=6, bottomPadding=6,
+            showBoundary=0,
+        )
 
     label_style = ParagraphStyle(
         'id-label', fontName=bold, fontSize=7.5, leading=9, textColor=ink,
@@ -148,18 +152,16 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
 
     section_rows = list(_report_sections(report, snap))
     for index, (heading, body) in enumerate(section_rows):
-        block = []
+        # Paragraphs flow from the space under the patient details. Keeping a
+        # whole free-text report together pushed it onto the next page and left
+        # the signature on a page of its own.
         if heading:
-            block.extend([
-                Paragraph(escape(heading).upper(), heading_style),
-                HRFlowable(width='100%', thickness=0.7, color=accent, spaceBefore=2, spaceAfter=6),
-            ])
+            story.append(Paragraph(escape(heading).upper(), heading_style))
+            story.append(HRFlowable(width='100%', thickness=0.7, color=accent, spaceBefore=2, spaceAfter=6))
         for chunk in _body_paragraphs(body):
-            block.append(Paragraph(chunk, body_style))
-        # Clear breathing room between sections (standard clinical report spacing).
+            story.append(Paragraph(chunk, body_style))
         if index < len(section_rows) - 1:
-            block.append(Spacer(1, 14))
-        story.append(KeepTogether(block))
+            story.append(Spacer(1, 14))
 
     extras = _extra_rows(snap, report)
     if extras:
@@ -181,35 +183,57 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
         story.append(extra_table)
 
     if auth:
-        # Left-stacked: label → name → signature image → credentials.
-        # ReportLab Image defaults to hAlign=CENTER, which places the mark beside the name.
-        sign_bits = [Spacer(1, 16), HRFlowable(width='100%', thickness=0.4, color=rule, spaceBefore=2, spaceAfter=10)]
-        sign_bits.append(Paragraph(escape(fmt.get('signature_label') or 'Reported by'), sign_label))
-        if auth.get('name'):
-            sign_bits.append(Spacer(1, 2))
-            sign_bits.append(Paragraph(escape(auth['name']), sign_name))
+        # The mark sits in its own row above the printed name. A flowing image
+        # was landing under the name (and, with centred alignment, beside it).
+        sign_rows = [[Paragraph(escape(fmt.get('signature_label') or 'Reported by'), sign_label)]]
         abs_sig = signature_media_path(auth.get('signature_path') or '')
         if abs_sig and _image_readable(abs_sig):
-            sig_img = Image(
-                abs_sig,
-                width=42 * mm, height=18 * mm, kind='proportional',
-            )
-            sig_img.hAlign = 'LEFT'
-            sign_bits.append(Spacer(1, 4))
-            sign_bits.append(sig_img)
-            sign_bits.append(Spacer(1, 3))
+            sign_rows.append([_SignatureMark(_trimmed_signature(abs_sig), 48 * mm, 16 * mm)])
+        if auth.get('name'):
+            sign_rows.append([Paragraph(escape(auth['name']), sign_name)])
         for line in (auth.get('title'), auth.get('qualifications'), auth.get('specialty')):
             if line:
-                sign_bits.append(Paragraph(escape(str(line)), sign_meta))
+                sign_rows.append([Paragraph(escape(str(line)), sign_meta)])
         if auth.get('license_number'):
-            sign_bits.append(Paragraph(escape(f"Reg. No: {auth['license_number']}"), sign_meta))
+            sign_rows.append([Paragraph(escape(f"Reg. No: {auth['license_number']}"), sign_meta)])
         signed = _when(report.finalized_at)
         if signed:
-            sign_bits.append(Paragraph(escape(f'Signed {signed}'), sign_meta))
+            sign_rows.append([Paragraph(escape(f'Signed {signed}'), sign_meta)])
         released = _when(report.released_at)
         if released:
-            sign_bits.append(Paragraph(escape(f'Dispatched {released}'), sign_meta))
-        story.append(KeepTogether(sign_bits))
+            sign_rows.append([Paragraph(escape(f'Dispatched {released}'), sign_meta)])
+        sign_table = Table(sign_rows, colWidths=[70 * mm])
+        sign_table.hAlign = 'LEFT'
+        sign_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
+            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 1),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+        ]))
+        sign_block = [
+            Spacer(1, 8),
+            HRFlowable(width='100%', thickness=0.4, color=rule, spaceBefore=2, spaceAfter=6),
+            sign_table,
+        ]
+        # Keep a short closing paragraph with the signature so the mark is not
+        # left alone on the next page. A long paragraph still flows and splits.
+        tail = []
+        while story and not isinstance(story[-1], Paragraph):
+            tail.append(story.pop())
+        if story and isinstance(story[-1], Paragraph):
+            closing = story[-1]
+            _width, closing_height = closing.wrap(frame_width - 12, 800)
+            if closing_height <= 28 * mm:
+                story.pop()
+                story.append(KeepTogether([closing, *reversed(tail), *sign_block]))
+            else:
+                story.extend(reversed(tail))
+                story.append(KeepTogether(sign_block))
+        else:
+            story.extend(reversed(tail))
+            story.append(KeepTogether(sign_block))
 
     ctx = {
         'fmt': fmt, 'centre': centre, 'font': font, 'bold': bold, 'size': size,
@@ -217,12 +241,28 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
         'title': _study_title(report, fmt), 'margin': margin, 'visit_id': visit.visit_id,
         'header_image': header_image, 'footer_image': footer_image,
         'letterhead': letterhead,
+        'content_top': first_top, 'content_bottom': first_bottom,
     }
 
-    def _paint(pdf, document):
-        _paint_page(pdf, document, ctx)
+    def _paint_first(pdf, document):
+        _paint_page(pdf, document, ctx, headed=letterhead)
 
-    doc.build(story, onFirstPage=_paint, onLaterPages=_paint)
+    def _paint_later(pdf, document):
+        _paint_page(pdf, document, ctx, headed=False)
+
+    doc = BaseDocTemplate(
+        buffer, pagesize=A4,
+        title=f'{centre.code} {visit.visit_id}',
+        pageCompression=0,
+        leftMargin=margin, rightMargin=margin,
+        topMargin=first_top, bottomMargin=first_bottom,
+    )
+    doc.addPageTemplates([
+        PageTemplate(id='letterhead', frames=[_frame(first_top, first_bottom)], onPage=_paint_first),
+        PageTemplate(id='plain', frames=[_frame(margin, plain_bottom)], onPage=_paint_later),
+    ])
+    story.insert(0, NextPageTemplate('plain'))
+    doc.build(story)
     raw = buffer.getvalue()
     if not letterhead:
         return raw
@@ -267,6 +307,11 @@ def _report_sections(report, snap):
     extras = snap.get('extra_values') if snap.get('extra_values') is not None else report.extra_values
     extras = extras or {}
     sequenced = normalize_sections(extras.get('report_sections'))
+    if len(sequenced) == 1 and sequenced[0].get('key') == 'findings':
+        from radiology.report_sections import _split_legacy_html
+        split = normalize_sections(_split_legacy_html(sequenced[0].get('html') or ''))
+        if len(split) >= 2:
+            sequenced = split
     if sequenced:
         sections = []
         for row in sequenced:
@@ -434,8 +479,9 @@ def _body_paragraphs(text):
         if not chunk:
             continue
         # Single line-breaks inside a paragraph stay as <br/>.
-        cleaned.append(chunk)
-    return cleaned or [marked]
+        # A bold heading split from its closing tag must not reach ReportLab open.
+        cleaned.append(_balance_inline(chunk))
+    return cleaned or [_balance_inline(marked)]
 
 
 def _patient_name(patient):
@@ -476,7 +522,7 @@ def _letterhead_lines(fmt, centre):
     return lines[:5]
 
 
-def _paint_page(pdf, doc, ctx):
+def _paint_page(pdf, doc, ctx, *, headed):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
 
@@ -496,10 +542,14 @@ def _paint_page(pdf, doc, ctx):
         pdf.restoreState()
         pdf.saveState()
 
-    if not ctx.get('letterhead', True):
+    if not headed:
+        pdf.setFillColor(ctx['mute'])
+        pdf.setFont(font, 7.5)
+        pdf.drawRightString(width - margin, margin * 0.45, f'{ctx["visit_id"]}  ·  Page {doc.page}')
         pdf.restoreState()
         return
 
+    content_top = ctx.get('content_top') or (margin + 28)
     if (fmt.get('layout_style') or '') == 'MODERN':
         pdf.setFillColor(ctx['accent'])
         pdf.rect(0, height - 8, width, 8, fill=1, stroke=0)
@@ -508,7 +558,9 @@ def _paint_page(pdf, doc, ctx):
     header_image = ctx.get('header_image') or ''
     if header_image:
         from core.report_stationery import draw_fitted_image
-        draw_fitted_image(pdf, header_image, margin, y - 46, width - (2 * margin), 42)
+        band_bottom = height - content_top + 10
+        band_height = max(12, y - band_bottom)
+        draw_fitted_image(pdf, header_image, margin, band_bottom, width - (2 * margin), band_height)
     else:
         logo_path = fmt.get('logo_path') or ''
         text_left = margin
@@ -536,23 +588,106 @@ def _paint_page(pdf, doc, ctx):
         for line in ctx['header_lines']:
             pdf.drawString(text_left, y, line[:110])
             y -= 11
-    rule_y = height - doc.topMargin + 8
+    rule_y = height - content_top + 8
     pdf.setStrokeColor(ctx['accent'])
     pdf.setLineWidth(1.2)
     pdf.line(margin, rule_y, width - margin, rule_y)
 
     footer = (fmt.get('footer_text') or 'Released copies are authorised for clinical use.').strip()
     footer_image = ctx.get('footer_image') or ''
+    content_bottom = ctx.get('content_bottom') or (margin + 10)
     footer_y = margin * 0.45
     if footer_image:
         from core.report_stationery import draw_fitted_image
-        draw_fitted_image(pdf, footer_image, margin, 16, width - (2 * margin), 28)
-        footer_y = 48
+        image_height = max(16, content_bottom - footer_y - 10)
+        draw_fitted_image(pdf, footer_image, margin, footer_y + 8, width - (2 * margin), image_height)
+        footer_y = min(content_bottom - 12, footer_y + image_height + 6)
     pdf.setFillColor(ctx['mute'])
     pdf.setFont(font, 7.5)
     pdf.drawString(margin, footer_y, footer[:110])
     pdf.drawRightString(width - margin, footer_y, f'{ctx["visit_id"]}  ·  Page {doc.page}')
     pdf.restoreState()
+
+
+def _page_reserves(fmt, *, letterhead, header_image, footer_image, header_lines, logo_extra):
+    """Top and bottom bands reserved on page 1 so the body clears the stationery.
+
+    A copy without the letter heading still keeps the saved blank spaces, so the
+    result sits inside pre-printed paper. Page 2 uses a separate plain frame.
+    """
+    from reportlab.lib.units import mm
+
+    header_set = _clearance_mm(fmt, 'header_clearance_mm')
+    footer_set = _clearance_mm(fmt, 'footer_clearance_mm')
+    if not letterhead:
+        return header_set * mm, (footer_set * mm if footer_set else 8 * mm)
+    if header_image:
+        auto_top = 22 * mm
+    else:
+        auto_top = 12 * mm + logo_extra + (4 * mm * len(header_lines))
+    auto_bottom = 16 * mm if footer_image else 8 * mm
+    top = (header_set * mm) if header_set else auto_top
+    bottom = (footer_set * mm) if footer_set else auto_bottom
+    return top, bottom
+
+
+def _clearance_mm(fmt, key):
+    try:
+        value = int((fmt or {}).get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+    if value < 0:
+        return 0
+    return min(value, 70)
+
+
+class _SignatureMark(Flowable):
+    """Signature image, ink resting on the bottom edge so it sits above the name."""
+
+    def __init__(self, source, width, height):
+        super().__init__()
+        self.source = source
+        self.box_width = width
+        self.box_height = height
+
+    def wrap(self, availWidth, availHeight):
+        self.drawWidth = min(self.box_width, availWidth)
+        self.drawHeight = self.box_height
+        return self.drawWidth, self.drawHeight
+
+    def draw(self):
+        from reportlab.lib.utils import ImageReader
+        if hasattr(self.source, 'seek'):
+            self.source.seek(0)
+        self.canv.drawImage(
+            ImageReader(self.source),
+            0, 0, width=self.drawWidth, height=self.drawHeight,
+            preserveAspectRatio=True, mask='auto', anchor='sw',
+        )
+
+
+def _trimmed_signature(path):
+    """Drop blank edges so a scanned mark is not floating above its own whitespace."""
+    try:
+        from io import BytesIO
+        from PIL import Image as PilImage
+        image = PilImage.open(path).convert('RGBA')
+        mask_pixels = []
+        for red, green, blue, alpha in image.getdata():
+            blank = alpha < 16 or (red > 245 and green > 245 and blue > 245)
+            mask_pixels.append(0 if blank else 255)
+        mask = PilImage.new('L', image.size)
+        mask.putdata(mask_pixels)
+        box = mask.getbbox()
+        if not box:
+            return path
+        cropped = image.crop(box)
+        buffer = BytesIO()
+        cropped.save(buffer, format='PNG')
+        buffer.seek(0)
+        return buffer
+    except Exception:
+        return path
 
 
 def _bold_font(font):
@@ -657,4 +792,29 @@ def _markup(text):
         .replace('[[U]]', '<u>').replace('[[/U]]', '</u>')
     )
     raw = re.sub(r'\n{3,}', '\n\n', raw).strip()
-    return raw.replace('\n', '<br/>')
+    return _balance_inline(raw.replace('\n', '<br/>'))
+
+
+def _balance_inline(html):
+    """Close bold, italic, and underline tags inside one ReportLab paragraph."""
+    token = re.compile(r'<(/?)(b|i|u)\s*>', re.IGNORECASE)
+    stack = []
+    out = []
+    pos = 0
+    for match in token.finditer(html or ''):
+        out.append(html[pos:match.start()])
+        closing = bool(match.group(1))
+        tag = match.group(2).lower()
+        if not closing:
+            stack.append(tag)
+            out.append(f'<{tag}>')
+        elif tag in stack:
+            while stack and stack[-1] != tag:
+                out.append(f'</{stack.pop()}>')
+            stack.pop()
+            out.append(f'</{tag}>')
+        pos = match.end()
+    out.append((html or '')[pos:])
+    while stack:
+        out.append(f'</{stack.pop()}>')
+    return ''.join(out)

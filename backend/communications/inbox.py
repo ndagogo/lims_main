@@ -133,7 +133,8 @@ def _study_phrase(exam):
 
 
 def record_study_assigned(exam, radiologist, *, substitute=False):
-    if radiologist is None:
+    """Notify only once the study is on PACS. Assignment before upload does not deliver it."""
+    if radiologist is None or not exam.pacs_uploaded_at:
         return None
     phrase = _study_phrase(exam)
     stamp = timezone.now().strftime('%Y%m%d%H%M')

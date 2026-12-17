@@ -5,8 +5,10 @@ from radiology.report_sections import (
     compose_report_html,
     default_sections,
     normalize_sections,
+    sections_from_posted,
 )
 from radiology.reports import (
+    _body_paragraphs,
     _extra_rows,
     _report_sections,
     _strip_leading_section_label,
@@ -103,6 +105,64 @@ class ReportSectionsTests(SimpleTestCase):
         self.assertEqual(_study_title(_Report(), {'title_radiology': 'Radiology Report'}), 'Radiology Report')
         self.assertEqual(_study_title(_Report(), {}), 'X-ray report')
         self.assertNotEqual(_study_title(_Report(), {}), 'Abdomen X-ray')
+
+    def test_free_text_bold_headings_become_template_sections(self):
+        html = (
+            '<p><b>Clinical Information:</b></p><p>Right upper quadrant pain.</p>'
+            '<p><strong>Comparison</strong></p><p>No priors.</p>'
+            '<p><b>Techniques</b></p><p>Curvilinear probe.</p>'
+            '<p>The <b>liver</b> is normal.</p>'
+            '<p><strong>Findings:</strong></p><p>No gallstones.</p>'
+        )
+        rows = sections_from_posted([{'key': 'free_text', 'html': html}])
+        self.assertEqual(
+            [row['key'] for row in rows],
+            ['clinical_information', 'comparison', 'technique', 'findings'],
+        )
+        self.assertIn('Right upper quadrant pain', rows[0]['html'])
+        self.assertIn('liver', rows[2]['html'])
+        self.assertIn('No gallstones', rows[3]['html'])
+        payload = apply_sections_to_report_payload({}, rows)
+        blocks = _report_sections(type('R', (), {
+            'indication': '', 'technique': '', 'findings': '', 'impression': '',
+            'recommendations': '', 'addendum': '', 'extra_values': payload['extra_values'],
+        })(), {})
+        self.assertEqual(
+            [heading for heading, _ in blocks],
+            ['Clinical Information', 'Comparison', 'Technique', 'Findings'],
+        )
+
+    def test_plain_free_text_headings_split_like_a_template(self):
+        html = (
+            '<div>CLINICAL INDICATION</div><div>Anterior neck swelling.</div>'
+            '<div>TECHNIQUE</div><div>Linear transducer.</div>'
+            '<div>FINDINGS</div><div>Right lobe is normal.</div>'
+            '<div>IMPRESSION</div><div>Sonographically normal thyroid gland.</div>'
+            '<div>RECOMMENDATION</div><div>Correlate with thyroid function tests.</div>'
+        )
+        blocks = _report_sections(type('R', (), {
+            'indication': '', 'technique': '', 'findings': html, 'impression': '',
+            'recommendations': '', 'addendum': '',
+            'extra_values': {'report_sections': [{'key': 'findings', 'label': 'Findings', 'html': html}]},
+        })(), {})
+        self.assertEqual(
+            [heading for heading, _ in blocks],
+            ['Clinical Information', 'Technique', 'Findings', 'Impression', 'Follow-Up'],
+        )
+        self.assertIn('Anterior neck swelling', blocks[0][1])
+        self.assertIn('Right lobe', blocks[2][1])
+
+    def test_unclosed_bold_heading_still_previews(self):
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import Paragraph
+
+        chunks = _body_paragraphs('<p><b>OBSTETRIC USS</p><p>Live fetus.</b></p>')
+        style = getSampleStyleSheet()['Normal']
+        self.assertTrue(chunks)
+        for chunk in chunks:
+            Paragraph(chunk, style)
+        self.assertIn('OBSTETRIC USS', chunks[0])
+        self.assertIn('</b>', chunks[0])
 
     def test_strip_leading_technique_label(self):
         self.assertEqual(

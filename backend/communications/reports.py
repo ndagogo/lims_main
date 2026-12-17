@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from billing.models import DiscountRequest, Invoice, Payment
-from billing.visibility import settled
+from billing.visibility import imaging_order_started_q, settled
 from laboratory.models import LabOrder, Sample
 from patients.models import Visit
 from radiology.models import ImagingOrder
@@ -28,10 +28,13 @@ def build_operations_summary(user):
     centre_ids = visible_centre_ids(user)
     visits = Visit.objects.filter(created_at__gte=start)
     orders = LabOrder.objects.filter(created_at__gte=start)
-    samples = settled(Sample.objects.filter(created_at__gte=start), 'lab_order_id', 'order_id')
+    samples = settled(Sample.objects.filter(created_at__gte=start), 'lab_order_id', 'order_id', retain_started=True)
     invoices = Invoice.objects.filter(created_at__gte=start)
     payments = Payment.objects.filter(created_at__gte=start, status='CONFIRMED')
-    imaging = settled(ImagingOrder.objects.filter(created_at__gte=start), 'imaging_order_id')
+    imaging = settled(
+        ImagingOrder.objects.filter(created_at__gte=start), 'imaging_order_id',
+        started_q=imaging_order_started_q(),
+    )
     discounts = DiscountRequest.objects.filter(status='PENDING')
     if centre_ids is not None:
         visits = visits.filter(centre_id__in=centre_ids)
@@ -70,10 +73,11 @@ def build_work_queues(user):
     invoices = Invoice.objects.select_related('visit__patient', 'visit__centre').filter(status__in=['UNPAID', 'PART_PAID'])
     samples = settled(Sample.objects.select_related('order__test', 'order__visit__patient', 'centre').filter(
         status__in=['COLLECTED', 'RECEIVED', 'PROCESSING', 'RESULT_ENTERED', 'UNDER_REVIEW', 'AUTHENTICATED']
-    ), 'lab_order_id', 'order_id')
+    ), 'lab_order_id', 'order_id', retain_started=True)
     imaging = settled(
         ImagingOrder.objects.select_related('visit__patient', 'visit__centre', 'modality').exclude(status__in=['COMPLETED', 'CANCELLED']),
         'imaging_order_id',
+        started_q=imaging_order_started_q(),
     )
     if centre_ids is not None:
         invoices = invoices.filter(visit__centre_id__in=centre_ids)
