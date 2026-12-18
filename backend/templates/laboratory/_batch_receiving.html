@@ -262,7 +262,7 @@
                 <a class="btn btn-sm btn-outline-dark" href="{% url 'batch-report' batch.pk %}" target="_blank" rel="noopener">Report</a>
                 {% endif %}
                 {% if batch.status == 'OPEN' %}
-                <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="stage" value="receive"><input type="hidden" name="batch" value="{{ batch.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Dispatch</button></form>
+                <form method="post" class="d-inline" onsubmit="window.open('about:blank','hfdn-batch-report');">{% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="stage" value="receive"><input type="hidden" name="batch" value="{{ batch.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Dispatch</button></form>
                 {% endif %}
               </td>
             </tr>

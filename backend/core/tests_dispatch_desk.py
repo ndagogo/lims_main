@@ -12,6 +12,7 @@ from billing.eligibility import PREVIEW_BLOCKED_MESSAGE, UNPAID_DISPATCH_MESSAGE
 from billing.models import Invoice, InvoiceItem
 from core.models import AuditEvent, Centre, ResultLedger, UserCentreAccess
 from laboratory.models import LabOrder, LabResult, Sample, SampleCodeConfig, ServiceGroup, Test
+from workflows.models import OrderWorkflowInstance, WorkflowDefinition, WorkflowStep, WorkflowTransition
 from patients.models import OrganisationClient, Patient, PatientDocument, Visit
 from radiology.models import ImagingModality, ImagingOrder, RadiologyExam, RadiologyReport
 
@@ -118,6 +119,11 @@ class DispatchDeskPaymentAndComposeTests(TestCase):
         self.assertContains(desk, 'Complete Blood Count')
         self.assertContains(desk, 'Dispatch With Header and Footer')
         self.assertContains(desk, 'name="report_format"')
+        import re
+        html = desk.content.decode()
+        preview_links = re.findall(r'<a[^>]*href="[^"]*\?letterhead=1"[^>]*>', html)
+        self.assertGreaterEqual(len(preview_links), 3)
+        self.assertTrue(all('data-dispatch-preview' in link for link in preview_links))
 
         sent = self.web.post('/results/dispatch/', {
             'action': 'compose_dispatch',
@@ -202,6 +208,56 @@ class DispatchDeskPaymentAndComposeTests(TestCase):
         row = ResultLedger.objects.filter(kind='DISPATCH', object_id=str(self.report.pk)).latest('created_at')
         self.assertIn('Ifeanyi Eze', row.reason)
         self.assertIn('Family/Guardian', row.reason)
+
+    def test_unfinished_sibling_does_not_hold_finished_result(self):
+        self._attach_form()
+        waiting = Test.objects.create(code='FADI00002', name='Fasting Blood Sugar (FBS)', service_group=self.test.service_group)
+        waiting_order = LabOrder.objects.create(
+            visit=self.visit, test=waiting, price=Decimal('1500'), status='IN_PROGRESS',
+        )
+        Sample.objects.create(order=waiting_order, centre=self.centre, status='PROCESSING')
+        wf = WorkflowDefinition.objects.create(
+            code='DSP_WF', name='Dispatch WF', version=1, status='PUBLISHED', is_active=True,
+        )
+        processing = WorkflowStep.objects.create(
+            workflow=wf, code='PROCESSING', name='Sample processing', sort_order=5,
+        )
+        authenticated = WorkflowStep.objects.create(
+            workflow=wf, code='AUTHENTICATED', name='Authenticate', sort_order=10,
+        )
+        released = WorkflowStep.objects.create(
+            workflow=wf, code='RELEASED', name='Released', sort_order=20,
+        )
+        WorkflowTransition.objects.create(
+            workflow=wf, from_step=authenticated, to_step=released, action='release', label='Release',
+        )
+        OrderWorkflowInstance.objects.create(
+            lab_order=waiting_order, workflow=wf, current_step=processing, bound_version=1,
+        )
+        OrderWorkflowInstance.objects.create(
+            lab_order=self.lab_order, workflow=wf, current_step=authenticated, bound_version=1,
+        )
+
+        desk = self.web.get(f'/results/dispatch/?item=lab:{self.lab_result.pk}')
+        self.assertEqual(desk.status_code, 200)
+        self.assertContains(desk, 'Complete Blood Count')
+        self.assertContains(desk, 'Laboratory · Ready')
+        self.assertNotContains(desk, 'still at workflow step')
+        self.assertContains(desk, '2/2 ready')
+
+        sent = self.web.post('/results/dispatch/', {
+            'action': 'compose_dispatch',
+            'items': [f'lab:{self.lab_result.pk}'],
+            'recipient_mode': 'self',
+            'channels_self': ['HARDCOPY'],
+            'link_expiry': '7',
+        }, follow=True)
+        self.assertContains(sent, 'Dispatched 1 result')
+        self.lab_result.refresh_from_db()
+        self.assertEqual(self.lab_result.status, 'RELEASED')
+        waiting_order.workflow_instance.refresh_from_db()
+        self.assertEqual(waiting_order.workflow_instance.current_step_id, processing.pk)
+        self.assertFalse(waiting_order.workflow_instance.completed)
 
     def test_unpaid_message_constant(self):
         self.assertIn('Contact the admin', UNPAID_DISPATCH_MESSAGE)

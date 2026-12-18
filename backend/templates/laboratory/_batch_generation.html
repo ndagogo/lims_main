@@ -52,7 +52,7 @@
   <div class="bg-top">
     <div>
       <h1 class="bg-title">Batch Generation</h1>
-      <div class="small muted">Select collected samples to batch, or tick <strong>Recollect</strong> with a Remarks reason to send a tube back to Phlebotomy for a new draw.</div>
+      <div class="small muted">Select collected samples and save. The batch is sent for receiving and the batch report opens in a new window. Tick <strong>Recollect</strong> with a Remarks reason to send a tube back to Phlebotomy for a new draw.</div>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
       {% if selected_centre %}<span class="bg-centre">{{ selected_centre.name }}</span>{% endif %}
@@ -76,7 +76,7 @@
       <span class="bg-pill bg-pill-open">{{ open_batches.paginator.count }} Open batch{% if open_batches.paginator.count != 1 %}es{% endif %}</span>
     </div>
     <div class="bg-actions">
-      <span class="bg-hint">Select to batch, or tick Recollect + Remarks, then Save</span>
+      <span class="bg-hint">Save sends the batch for receiving and opens the report in a new window</span>
       {% if desk_rows and batch_centres %}
       <button class="btn btn-sm btn-primary" type="submit" form="bg-create"><i class="bi bi-floppy"></i> Save</button>
       {% endif %}
@@ -274,7 +274,7 @@
                 <a class="btn btn-sm btn-outline-dark" href="{% url 'batch-report' batch.pk %}" target="_blank" rel="noopener">Report</a>
                 {% endif %}
                 {% if batch.status == 'OPEN' %}
-                <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="stage" value="batch"><input type="hidden" name="batch" value="{{ batch.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Dispatch</button></form>
+                <form method="post" class="d-inline" onsubmit="window.open('about:blank','hfdn-batch-report');">{% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="stage" value="batch"><input type="hidden" name="batch" value="{{ batch.pk }}"><button class="btn btn-sm btn-outline-dark" type="submit">Dispatch</button></form>
                 {% endif %}
                 {% if batch.status == 'DISPATCHED' %}
                 <a class="btn btn-sm btn-outline-dark" href="?stage=receive&amp;batch={{ batch.pk }}">Receive</a>
@@ -392,6 +392,10 @@
       if (!anyPick && !anyRec) {
         event.preventDefault();
         window.alert('Select samples to batch, or tick Recollect on tubes that need a new draw.');
+        return;
+      }
+      if (anyPick) {
+        window.open('about:blank', 'hfdn-batch-report');
       }
     });
   }

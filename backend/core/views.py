@@ -1164,6 +1164,12 @@ def _lab_flash(request, handler, redirect_name, *, stage_param='stage'):
         messages.success(request, text)
     else:
         messages.error(request, text)
+    popup_url = ''
+    if isinstance(follow, dict):
+        popup_url = (follow.get('popup') or '').strip()
+        follow = None
+    if popup_url:
+        request.session['lab_open_report'] = popup_url
     if ok and follow is not None:
         from django.urls import reverse
         if isinstance(follow, str) and follow:

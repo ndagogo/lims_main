@@ -34,6 +34,11 @@
   {% endfor %}
 </ul>
 
+{% if open_batch_report %}
+<script>
+  window.open("{{ open_batch_report|escapejs }}", "hfdn-batch-report");
+</script>
+{% endif %}
 {% if lab_stage_notice %}
 <div class="alert alert-warning py-2">{{ lab_stage_notice }}</div>
 {% endif %}

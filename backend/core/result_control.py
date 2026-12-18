@@ -207,7 +207,10 @@ def dispatch_laboratory_result(user, result, request=None):
         raise ValidationError('Only an authenticated laboratory result can be dispatched.')
     from core.staff_api import call_action, describe
     from laboratory.api import LabResultViewSet
-    status, body = call_action(LabResultViewSet, 'release', user, result.pk, {})
+    # The finished result goes out now. Tests still in progress on this visit are sent later.
+    status, body = call_action(LabResultViewSet, 'release', user, result.pk, {
+        'confirm_partial_release': '1',
+    })
     if status >= 400:
         raise ValidationError(describe(body))
     result.refresh_from_db()

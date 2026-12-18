@@ -203,7 +203,8 @@ def _ready_laboratory(user, centre_ids):
     items = []
     for result in rows:
         visit = result.sample.order.visit
-        blockers = check_visit_release(visit)
+        # Unfinished tests on the same visit do not hold a finished result.
+        blockers = check_visit_release(visit, check_workflow=False)
         sent_before = result.status in ('RELEASED', 'AMENDED')
         ready = not blockers
         if blockers:
@@ -555,8 +556,8 @@ def compose_dispatch(user, post, request=None, files=None):
         raise ValidationError('All selected results must belong to the same visit.')
     visit = loaded[0]['visit']
 
-    # Payment / document / workflow gate — same bar as missing registration forms.
-    blockers = check_visit_release(visit, check_workflow=any(row['service'] == 'LABORATORY' for row in loaded))
+    # Payment and registration-form gates still apply. Other tests still in progress do not.
+    blockers = check_visit_release(visit, check_workflow=False)
     if blockers:
         raise ValidationError(blockers[0].message)
 
@@ -827,6 +828,7 @@ def build_dispatch_context(request):
     preview_blocked = False
     preview_blocked_message = ''
     rules = [
+        'A finished result can be dispatched while other tests on the same visit are still in progress. Dispatch those when they are finished.',
         'A finished laboratory or radiology result stays here so it can be dispatched again. Each send is kept in history.',
         'Where the centre requires a scanned form, results can only be dispatched after that form is attached and the bill is fully paid.',
         'Choose Self or Third-party. Family/Guardian third-party collection needs identification, an uploaded ID copy, address, phone, and an authorisation note. HMO and Corporate need a selected account.',

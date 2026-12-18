@@ -92,4 +92,37 @@ class BatchReportPdfTests(TestCase):
             'batch': self.batch_id,
         })
         self.assertEqual(response.status_code, 302)
-        self.assertIn(f'/laboratory/batches/{self.batch_id}/report/', response['Location'])
+        self.assertIn('/laboratory/', response['Location'])
+        self.assertNotIn('/report/', response['Location'])
+        page = screen.get(response['Location'])
+        html = page.content.decode().replace('\\u002D', '-')
+        self.assertIn(f'/laboratory/batches/{self.batch_id}/report/', html)
+        self.assertIn('window.open', html)
+        self.assertIn('hfdn-batch-report', html)
+
+    def test_saving_a_batch_sends_it_and_opens_the_report(self):
+        from laboratory.models import SampleBatch
+        visit = Visit.objects.create(patient=self.sample.order.visit.patient, centre=self.proc, registered_by=self.user)
+        order = LabOrder.objects.create(visit=visit, test=self.sample.order.test, price='5500')
+        sample = Sample.objects.create(
+            order=order, centre=self.proc, status='COLLECTED', specimen_type='Whole Blood',
+        )
+        screen = Client()
+        screen.force_login(self.user)
+        response = screen.post('/laboratory/', {
+            'action': 'batch',
+            'stage': 'batch',
+            'centre': str(self.proc.pk),
+            'sample_ids': [sample.sample_id],
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('stage=batch', response['Location'])
+        batch = SampleBatch.objects.exclude(pk=self.batch_id).get()
+        self.assertEqual(batch.status, 'DISPATCHED')
+        sample.refresh_from_db()
+        self.assertEqual(sample.status, 'BATCHED')
+        page = screen.get(response['Location'])
+        html = page.content.decode().replace('\\u002D', '-')
+        self.assertIn('Department Receiving', html)
+        self.assertIn(f'/laboratory/batches/{batch.pk}/report/', html)
+        self.assertIn('window.open', html)

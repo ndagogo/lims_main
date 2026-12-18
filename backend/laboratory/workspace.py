@@ -259,12 +259,46 @@ def _batch_generation_save(request):
             f'{len(recollected)} sample(s) flagged for recollection ({labels}). '
             'They now appear on Phlebotomy → Pending recollection.'
         )
+    report_url = ''
+    if batch_ok and isinstance(body, dict) and body.get('id'):
+        from django.urls import reverse
+        dispatch_status, dispatch_body = call_action(
+            SampleBatchViewSet, 'dispatch_batch', user, body['id'], {},
+        )
+        if 200 <= dispatch_status < 300:
+            report_url = reverse('batch-report', kwargs={'pk': body['id']})
+            desk = _receiving_desk_name(body['id'])
+            batch_message = (
+                f'Batch {code} created and sent to {desk}. '
+                'The batch report is opening in a new window.'
+                if code else
+                f'Batch created and sent to {desk}. The batch report is opening in a new window.'
+            )
+        else:
+            batch_message = (
+                f'{batch_message} It was not sent for receiving: {describe(dispatch_body)}'
+            )
     if batch_ok:
         parts.append(batch_message)
     summary = ' '.join(parts)
     if errors:
         summary = f'{summary} Some rows were not saved: {errors[0]}'
+    if report_url:
+        return True, summary, {'popup': report_url}
     return True, summary
+
+
+def _receiving_desk_name(batch_id):
+    """Same-centre tubes wait at Department Receiving. Cross-centre tubes wait at Batch Receiving."""
+    from laboratory.models import SampleBatch
+    qs = SampleBatch.objects.filter(pk=batch_id)
+    same = _batches_with_same_centre_samples(qs).exists()
+    cross = _batches_with_cross_centre_samples(qs).exists()
+    if same and not cross:
+        return 'Department Receiving'
+    if cross and not same:
+        return 'Batch Receiving'
+    return 'receiving'
 
 
 def handle_laboratory_post(request):
@@ -310,7 +344,8 @@ def handle_laboratory_post(request):
         if 200 <= status < 300 and isinstance(body, dict) and body.get('id'):
             from django.urls import reverse
             report_url = reverse('batch-report', kwargs={'pk': body['id']})
-            return True, 'Batch dispatched. Opening printable batch report.', report_url
+            desk = _receiving_desk_name(body['id'])
+            return True, f'Batch sent to {desk}. The batch report is opening in a new window.', {'popup': report_url}
         return _finish(status, body, 'Batch dispatched.')
     if action == 'receive_desk':
         return _receive_desk_save(request)
@@ -2050,6 +2085,7 @@ def build_laboratory_context(request):
         ),
         'lab_stage_denied': not bool(visible_stages),
         'lab_stage_notice': stage_notice,
+        'open_batch_report': request.session.pop('lab_open_report', ''),
     }
 
     if not stage or stage not in allowed_stages:
