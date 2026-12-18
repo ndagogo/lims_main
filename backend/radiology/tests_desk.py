@@ -2,7 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.test import Client, TestCase
 from django.utils import formats, timezone
 from rest_framework.test import APIClient
@@ -400,3 +400,40 @@ class RadiologyDeskTests(TestCase):
         self.assertContains(page, 'Rejected')
         self.assertContains(page, 'Ada Bello')
         self.assertContains(page, self.order.visit.visit_id)
+
+    def test_any_role_with_the_reassign_privilege_can_retrieve_and_reassign(self):
+        from radiology.models import RadiologistAcceptRecord
+        self.client.force_authenticate(self.tech)
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/start/', {}, format='json')
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/end/', self._end_payload(), format='json')
+        self.client.post(f'/api/radiology-exams/{self.exam.pk}/upload-pacs/', {}, format='json')
+        assigned = self._assign()
+        self.assertEqual(assigned.status_code, 200, assigned.content)
+        screen = Client()
+        screen.force_login(self.other)
+        denied = screen.post('/radiology/', {
+            'action': 'retrieve_radiologist', 'order': str(self.order.pk),
+        })
+        self.assertEqual(denied.status_code, 403)
+        privilege = Permission.objects.get(codename='reassign_radiologist', content_type__app_label='radiology')
+        self.other.user_permissions.add(privilege)
+        screen.force_login(self.other)
+        page = screen.get(f'/radiology/?study={self.order.pk}')
+        self.assertContains(page, 'Retrieve study')
+        self.assertContains(page, 'Reassign To Radiologist')
+        retrieved = screen.post('/radiology/', {
+            'action': 'retrieve_radiologist', 'order': str(self.order.pk),
+        })
+        self.assertEqual(retrieved.status_code, 302)
+        self.exam.refresh_from_db()
+        self.assertIsNone(self.exam.assigned_radiologist_id)
+        peer = User.objects.create_user(username='rad.reassign', email='rad.reassign@example.test', password='A-long-unique-password-2026!')
+        peer.groups.add(Group.objects.get(name='Radiologist'))
+        UserCentreAccess.objects.create(user=peer, centre=self.centre, can_view=True, can_edit=True, can_approve=True)
+        moved = screen.post('/radiology/', {
+            'action': 'assign_radiologist', 'order': str(self.order.pk), 'radiologist': str(peer.pk),
+        })
+        self.assertEqual(moved.status_code, 302)
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.assigned_radiologist_id, peer.pk)
+        self.assertFalse(RadiologistAcceptRecord.objects.filter(exam=self.exam, outcome='MISSED').exists())

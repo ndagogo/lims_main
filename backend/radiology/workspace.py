@@ -133,7 +133,7 @@ def build_radiology_context(request):
     from radiology.desk import (
         SUPPLY_PRESETS, accept_window, exam_duration_label, exam_minutes, is_radiographer, is_reporting_radiologist,
         performing_radiographer_id, radiographer_active_exam, radiology_consumables_for_centre,
-        admin_may_retrieve, history_label, release_expired_assignments, user_may_reassign,
+        admin_may_retrieve, history_label, release_expired_assignments, user_can_reassign_studies, user_may_reassign,
     )
 
     user = request.user
@@ -174,7 +174,7 @@ def build_radiology_context(request):
     scope = (request.GET.get('scope') or 'active').lower()
     if scope not in ('active', 'history'):
         scope = 'active'
-    if radiographer and not user.is_superuser and not radiologist:
+    if radiographer and not user.is_superuser and not radiologist and not user_can_reassign_studies(user):
         mine = (
             Q(exam__started_by=user)
             | Q(exam__assigned_radiographer=user)

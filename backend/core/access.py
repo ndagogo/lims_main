@@ -313,6 +313,7 @@ WORKSPACE_PERMISSIONS = {
         'radiology.perform_exam', 'radiology.finalize_report', 'radiology.release_report',
         'radiology.approve_result', 'radiology.authenticate_result', 'radiology.dispatch_result',
         'radiology.modify_result', 'radiology.override_report',
+        'radiology.reassign_radiologist',
     ),
     'audit': (
         'core.view_auditevent',

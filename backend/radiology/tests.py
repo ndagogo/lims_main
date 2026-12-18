@@ -546,3 +546,56 @@ class RadiologyWorkflowTests(TestCase):
         self.assertEqual(clone.report_sections[0]['key'], 'findings')
         tpl.refresh_from_db()
         self.assertEqual(tpl.variant_name, 'Adult')  # original unchanged by save_variant
+
+    def test_patient_name_and_uhid_column_fits_one_line(self):
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.units import mm
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        from radiology.reports import _identity_columns, build_radiology_report_pdf
+
+        patient = self.visit.patient
+        patient.title = 'Mr'
+        patient.first_name = 'ANSLEM'
+        patient.last_name = 'CHIDERA'
+        patient.uhid = 'DIGITALIMAG0000000090'
+        patient.save(update_fields=['title', 'first_name', 'last_name', 'uhid'])
+        inner = A4[0] - (2 * 16 * mm) - 12
+        _label, left_value, _rlabel, _rvalue, id_size = _identity_columns(
+            inner, 'Helvetica', 'Helvetica-Bold', 10,
+        )
+        self.assertGreaterEqual(left_value, stringWidth(patient.uhid, 'Helvetica', id_size) + 12)
+        self.assertGreaterEqual(left_value, stringWidth('Mr CHIDERA, ANSLEM', 'Helvetica', id_size) + 12)
+        self.exam.status = 'ACQUIRED'
+        self.exam.save(update_fields=['status'])
+        report = RadiologyReport.objects.create(
+            exam=self.exam, author=self.user, status='FINAL', findings='Normal study',
+        )
+        text = build_radiology_report_pdf(report, letterhead=False).decode('latin-1', errors='ignore')
+        self.assertIn('DIGITALIMAG0000000090', text)
+        self.assertIn('CHIDERA', text)
+
+    def test_short_findings_stay_with_the_signature(self):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        from radiology.reports import build_radiology_report_pdf
+
+        findings = (
+            'The normal thoracic kyphosis is maintained. '
+            'The vertebral heights and bone density appear normal. '
+            'The disc spaces and bony alignments are intact. '
+            'No paraspinal lesion seen. '
+            'The prevertebral space is within normal limits. '
+            'Conclusion: Normal findings.'
+        )
+        self.exam.status = 'ACQUIRED'
+        self.exam.save(update_fields=['status'])
+        report = RadiologyReport.objects.create(
+            exam=self.exam, author=self.user, finalized_by=self.user, status='FINAL',
+            findings=findings,
+        )
+        reader = PdfReader(BytesIO(build_radiology_report_pdf(report, letterhead=False)))
+        pages = [page.extract_text() or '' for page in reader.pages]
+        self.assertTrue(any('kyphosis' in text.lower() and 'Authenticated by' in text for text in pages))

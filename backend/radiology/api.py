@@ -292,7 +292,7 @@ class ImagingOrderViewSet(viewsets.ModelViewSet):
         if study_is_reported(exam):
             raise ValidationError('This study has already been reported. It cannot be retrieved.')
         if not admin_may_retrieve(request.user, exam):
-            raise PermissionDenied('Only an administrator can retrieve a study for reassignment.')
+            raise PermissionDenied('You do not have the right to retrieve a study for reassignment.')
         if not exam.assigned_radiologist_id:
             raise ValidationError('No radiologist is assigned to this study.')
         previous = exam.assigned_radiologist

@@ -118,8 +118,14 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
         story.append(Paragraph('AMENDED — this copy replaces the previously released report.', banner_style))
         story.append(Spacer(1, 6))
 
-    half = frame_width / 2
-    label_w = 30 * mm
+    # The frame pads 6pt each side. Patient name and UHID take the wider left
+    # value column so a full name and a 20-character lab number stay on one line.
+    inner = frame_width - 12
+    left_label, left_value, right_label, right_value, id_size = _identity_columns(inner, font, bold, size)
+    if id_size != size:
+        value_style = ParagraphStyle(
+            'id-value', fontName=font, fontSize=id_size, leading=id_size + 2, textColor=ink,
+        )
     table_rows = []
     for left, right in identity:
         table_rows.append([
@@ -128,7 +134,7 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
             Paragraph(escape(right[0]).upper(), label_style),
             Paragraph(_markup(right[1]) or '—', value_style),
         ])
-    identity_table = Table(table_rows, colWidths=[label_w, half - label_w, label_w, half - label_w])
+    identity_table = Table(table_rows, colWidths=[left_label, left_value, right_label, right_value])
     identity_table.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, -1), paper),
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -225,9 +231,18 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
         if story and isinstance(story[-1], Paragraph):
             closing = story[-1]
             _width, closing_height = closing.wrap(frame_width - 12, 800)
-            if closing_height <= 28 * mm:
+            # A normal findings block is taller than a few lines. Leaving it
+            # behind puts the signature alone on the next page.
+            if closing_height <= 80 * mm:
                 story.pop()
-                story.append(KeepTogether([closing, *reversed(tail), *sign_block]))
+                prefix = []
+                if story and isinstance(story[-1], HRFlowable):
+                    prefix.append(story.pop())
+                if story and isinstance(story[-1], Paragraph):
+                    _hw, head_height = story[-1].wrap(frame_width - 12, 800)
+                    if head_height <= 14 * mm:
+                        prefix.append(story.pop())
+                story.append(KeepTogether([*reversed(prefix), closing, *reversed(tail), *sign_block]))
             else:
                 story.extend(reversed(tail))
                 story.append(KeepTogether(sign_block))
@@ -268,6 +283,28 @@ def build_radiology_report_pdf(report, *, watermark_text=None, letterhead=True):
         return raw
     from core.report_stationery import apply_pdf_stationery
     return apply_pdf_stationery(raw, fmt)
+
+
+def _identity_columns(inner, font, bold, size):
+    """Patient name and UHID take the spare width. Dates keep a fixed column."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    pad = 12
+    id_size = float(size)
+    while id_size >= 8:
+        left_label = stringWidth('DATE OF BIRTH', bold, 7.5) + pad
+        right_label = stringWidth('PRINTED / DISPATCHED', bold, 7.5) + pad
+        right_value = stringWidth('17 Dec 2026, 13:56', font, id_size) + pad
+        uhid_w = stringWidth('0' * 22, font, id_size) + pad
+        left_value = inner - left_label - right_label - right_value
+        if left_value >= uhid_w and right_value > pad:
+            return left_label, left_value, right_label, right_value, id_size
+        id_size -= 0.5
+    left_label = min(stringWidth('DATE OF BIRTH', bold, 7.5) + pad, inner * 0.18)
+    right_label = min(stringWidth('PRINTED / DISPATCHED', bold, 7.5) + pad, inner * 0.24)
+    right_value = max(pad, inner * 0.22)
+    left_value = max(pad, inner - left_label - right_label - right_value)
+    return left_label, left_value, right_label, right_value, 8
 
 
 def _identity_rows(report, snap):

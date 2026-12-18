@@ -172,10 +172,21 @@ def study_is_reported(exam):
     return report.status in REPORTED_STATUSES
 
 
-def admin_may_retrieve(user, exam):
-    """Platform administrators may take back a study that has not been reported."""
+def user_can_reassign_studies(user):
+    """Platform administrators, or any role granted the reassign privilege."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser:
+        return True
     from core.access import is_platform_admin
-    if not is_platform_admin(user):
+    if is_platform_admin(user):
+        return True
+    return user.has_perm('radiology.reassign_radiologist')
+
+
+def admin_may_retrieve(user, exam):
+    """Take an unreported study off its radiologist so it can be assigned again."""
+    if not user_can_reassign_studies(user):
         return False
     return not study_is_reported(exam)
 

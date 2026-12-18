@@ -109,6 +109,7 @@ class RadiologyExam(TimeStampedModel):
         permissions = [
             ('perform_exam', 'Can start and end an imaging exam'),
             ('authorize_reporting_substitute', 'Can authorise a reporting substitute radiologist'),
+            ('reassign_radiologist', 'Can retrieve and reassign a radiology study'),
         ]
 
     @property
