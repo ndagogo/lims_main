@@ -67,6 +67,7 @@
         <div class="col-md-4"><label class="form-label">Work phone</label><input class="form-control" name="phone_work" value="{{ profile_user.phone_work }}"></div>
         <div class="col-md-4"><label class="form-label">Mobile</label><input class="form-control" name="phone_mobile" value="{{ profile_user.phone_mobile }}"></div>
         <div class="col-md-4"><label class="form-label">Extension</label><input class="form-control" name="office_extension" value="{{ profile_user.office_extension }}"></div>
+        {% include "patients/_notification_prefs.html" with patient=profile_user prefix="profile" hint="Used when a study is assigned to you and for other alerts to your account. Email uses the address above. SMS and WhatsApp use your mobile. If nothing is selected, SMS is used." %}
       </div>
     </div>
 

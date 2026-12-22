@@ -26,6 +26,7 @@ EVENT_RESULT_READY = 'result-ready'
 EVENT_WITHDRAWAL_REQUEST = 'referral-withdrawal'
 EVENT_PAYOUT_SETTLED = 'referral-payout'
 EVENT_INTEGRATION_FAILURE = 'integration-failure'
+EVENT_STUDY_ASSIGNED = 'study-assigned'
 
 CHANNEL_PREFS = (
     ('SMS', 'notify_sms'),
@@ -38,7 +39,7 @@ ALLOWED_TEMPLATE_VARIABLES = frozenset({
     'lab_name', 'uhid', 'portal_url', 'test_name', 'sample_id',
     'invoice_number', 'receipt_number', 'amount', 'doctor_name',
     'centre_phone', 'patient_first_name', 'centre_code', 'reason',
-    'instrument_name',
+    'instrument_name', 'procedure_name',
 })
 FORBIDDEN_TEMPLATE_VARIABLES = frozenset({
     'password', 'result_value', 'narrative', 'findings', 'diagnosis', 'clinical_history',
@@ -49,7 +50,7 @@ _TAG_NAME = re.compile(r'\{%\s*(?:if|elif)\s+(?:not\s+)?([a-zA-Z_][a-zA-Z0-9_]*)
 DEFAULT_BODIES = {
     EVENT_REGISTRATION_SUCCESS: (
         'Hi {{ patient_name }}, your visit {{ visit_id }} is registered at {{ centre_name }}. '
-        'Sign in at {{ portal_url }} when you want to follow this visit.'
+        'Your patient portal sign-in name is {{ uhid }}. Sign-in details are sent to your phone and email.'
     ),
     EVENT_REFERRAL_RECEIVED: (
         'A patient was registered at {{ centre_name }} on visit {{ visit_id }}. '
@@ -90,6 +91,10 @@ DEFAULT_BODIES = {
         'Instrument {{ instrument_name }} at {{ centre_name }} failed to process a message. '
         'Review it in the integration queue. The instrument payload is not included here.'
     ),
+    EVENT_STUDY_ASSIGNED: (
+        '{{ doctor_name }}, a new study is on your worklist at {{ centre_name }}. '
+        '{{ procedure_name }} for {{ patient_name }}, visit {{ visit_id }}. Open {{ portal_url }}'
+    ),
 }
 
 DEFAULT_SUBJECTS = {
@@ -104,6 +109,7 @@ DEFAULT_SUBJECTS = {
     EVENT_WITHDRAWAL_REQUEST: 'Referral withdrawal request — {{ centre_name }}',
     EVENT_PAYOUT_SETTLED: 'Referral payout settled — {{ centre_name }}',
     EVENT_INTEGRATION_FAILURE: 'Integration failure — {{ centre_name }}',
+    EVENT_STUDY_ASSIGNED: 'New study assigned — {{ centre_name }}',
 }
 
 
@@ -159,8 +165,9 @@ def build_patient_context(visit, extra=None):
 
 
 def issue_result_link(patient):
+    from core.organization import result_link_hours
     from portals.models import PortalAccessToken
-    token = PortalAccessToken.issue('PATIENT', patient=patient, hours=2)
+    token = PortalAccessToken.issue('PATIENT', patient=patient, hours=result_link_hours())
     base = (getattr(settings, 'PUBLIC_APP_URL', '') or '').strip().rstrip('/')
     return f'{base}/portals/patient/access/{token.token}/'
 
@@ -182,13 +189,23 @@ def template_key(event_key, channel):
 
 
 def render_event_message(event_key, channel, context):
-    row = NotificationTemplate.objects.filter(
-        key=template_key(event_key, channel), is_active=True,
-    ).first()
-    if row:
-        subject = _render(row.subject_template, context)
-        body = _render(row.body_template, context)
-        return subject, body
+    """Render the template saved for this event and channel.
+
+    An inactive template sends nothing. The built-in wording is used only when
+    no template has been saved for that channel yet.
+    """
+    key = template_key(event_key, channel)
+    row = NotificationTemplate.objects.filter(key=key).first()
+    if row is None:
+        row = (
+            NotificationTemplate.objects.filter(channel=channel, key__startswith=event_key)
+            .order_by('-is_active', 'key')
+            .first()
+        )
+    if row is not None:
+        if not row.is_active:
+            return '', ''
+        return _render(row.subject_template, context), _render(row.body_template, context)
     from core.organization import organization_short_name
     subject = _render(DEFAULT_SUBJECTS.get(event_key, f'{organization_short_name()} notification'), context)
     body = _render(DEFAULT_BODIES.get(event_key, ''), context)
@@ -227,6 +244,81 @@ def notify_patient(*, event_key, visit, user=None, idempotency_key=None, extra=N
     from .inbox import announce, record_patient_event
     announce(lambda: record_patient_event(visit, event_key, idempotency_key=idempotency_key, extra=extra))
     return queued
+
+
+def staff_recipient(user, channel):
+    """Email, or the staff mobile in international form for SMS and WhatsApp."""
+    if channel == 'EMAIL':
+        return (getattr(user, 'email', '') or '').strip()
+    raw = (getattr(user, 'phone_mobile', '') or '').strip()
+    if not raw:
+        return ''
+    if raw.startswith('+'):
+        return raw
+    digits = re.sub(r'\D', '', raw)
+    if not digits:
+        return ''
+    if digits.startswith('0'):
+        digits = digits[1:]
+    if digits.startswith('234') and len(digits) > 10:
+        return f'+{digits}'
+    return f'+234{digits}'
+
+
+def notify_user(*, event_key, user, centre, context, actor=None, visit=None, idempotency_key=''):
+    """Queue one message per channel the staff member has left checked."""
+    if user is None or not getattr(user, 'is_active', True):
+        return []
+    queued = []
+    for channel, pref_field in CHANNEL_PREFS:
+        if not getattr(user, pref_field, False):
+            continue
+        recipient = staff_recipient(user, channel)
+        if not recipient:
+            continue
+        key = f'{idempotency_key}:{channel}' if idempotency_key else ''
+        note = notify_address(
+            centre=centre, channel=channel, recipient=recipient, event_key=event_key,
+            context=context, user=actor, visit=visit, idempotency_key=key,
+        )
+        if note:
+            queued.append(note)
+    return queued
+
+
+def study_assignment_context(exam, radiologist):
+    order = exam.order
+    visit = order.visit
+    procedure = getattr(order, 'procedure', None)
+    procedure_name = ''
+    if procedure is not None and getattr(procedure, 'name', ''):
+        procedure_name = procedure.name
+    elif order.modality_id and order.modality.name:
+        procedure_name = order.modality.name
+    base = (getattr(settings, 'PUBLIC_APP_URL', '') or '').strip().rstrip('/')
+    context = build_patient_context(visit, {
+        'procedure_name': procedure_name,
+        'test_name': procedure_name,
+        'doctor_name': (radiologist.get_full_name() or '').strip() or radiologist.get_username(),
+        'portal_url': f'{base}/radiology/' if base else '/radiology/',
+    })
+    return context
+
+
+def notify_study_assigned(exam, radiologist, *, stamp='', actor=None):
+    """Tell the assigned radiologist on each route they have checked."""
+    if radiologist is None or not exam.pacs_uploaded_at:
+        return []
+    context = study_assignment_context(exam, radiologist)
+    return notify_user(
+        event_key=EVENT_STUDY_ASSIGNED,
+        user=radiologist,
+        centre=exam.order.visit.centre,
+        visit=exam.order.visit,
+        context=context,
+        actor=actor,
+        idempotency_key=f'{EVENT_STUDY_ASSIGNED}:{exam.pk}:{radiologist.pk}:{stamp}',
+    )
 
 
 def notify_address(*, centre, channel, recipient, event_key, context, user=None, visit=None, idempotency_key=''):

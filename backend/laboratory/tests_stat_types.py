@@ -51,13 +51,17 @@ class StatTypeTests(TestCase):
         self.assertFalse(StatType.objects.filter(pk=asap.pk).exists())
 
         register = self.client.get('/patients/register/')
-        self.assertContains(register, 'Each test has its own stat')
+        self.assertContains(register, 'stat-types')
         self.assertContains(register, '"name": "Urgent"')
 
         group = ServiceGroup.objects.create(name='Haematology', code='1')
         test = Test.objects.create(code='CBC', name='Complete Blood Count', service_group=group)
         tariff = Tariff.objects.create(name='Standard')
         TestPrice.objects.create(tariff=tariff, test=test, price=Decimal('1000.00'))
+        from patients.channel_seed import ensure_centre_channels
+        from patients.models import RegistrationChannel
+        ensure_centre_channels(self.centre)
+        RegistrationChannel.objects.filter(centre=self.centre, code__in=('SELF', 'DOCTOR')).update(tariff=tariff)
         procedure = ImagingProcedure.objects.create(code='CXR', name='Chest X-ray', modality_type='XRAY')
         ImagingPrice.objects.create(tariff=tariff, procedure=procedure, price=Decimal('5000.00'))
         ImagingModality.objects.create(centre=self.centre, code='XR1', name='X-ray Room 1', modality_type='XRAY')

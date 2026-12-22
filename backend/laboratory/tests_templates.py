@@ -44,16 +44,19 @@ class TemplateRequirementsTests(TestCase):
         UserCentreAccess.objects.create(user=self.user, centre=self.centre, can_view=True, can_edit=True, can_approve=True)
 
     def test_field_types_cover_requirement_set(self):
-        types = set(self.test.parameters.values_list('result_type', flat=True))
+        types = set(
+            TestParameter.objects.filter(template_fields__template=self.template)
+            .values_list('result_type', flat=True)
+        )
         for needed in ('NUMBER', 'TEXT', 'MULTI_CHOICE', 'QUALITATIVE', 'TABLE', 'CALCULATED', 'COMMENT', 'SECTION'):
             self.assertIn(needed, types)
         # Single-select is covered by QUALITATIVE (controlled values) and/or CHOICE.
         self.assertTrue({'QUALITATIVE', 'CHOICE'} & types)
-        self.assertTrue(self.test.parameters.filter(code='HGB', unit='g/dL').exists())
-        self.assertTrue(self.test.parameters.filter(code='NEUT_ABS', result_type='CALCULATED').exists())
+        self.assertTrue(TestParameter.objects.filter(code='HGB', unit='g/dL').exists())
+        self.assertTrue(TestParameter.objects.filter(code='NEUT_ABS', result_type='CALCULATED').exists())
 
     def test_age_sex_ranges_are_catalogue_driven(self):
-        hgb = self.test.parameters.get(code='HGB')
+        hgb = TestParameter.objects.get(code='HGB')
         matched = matching_range(hgb, self.patient)
         self.assertIsNotNone(matched)
         self.assertEqual(matched.sex, 'F')
@@ -70,11 +73,14 @@ class TemplateRequirementsTests(TestCase):
 
     def test_calculation_and_template_versioning(self):
         self.assertEqual(evaluate_calculation('WBC * NEUT_PCT / 100', {'WBC': '8.0', 'NEUT_PCT': '50'}), '4')
-        wbc = self.test.parameters.get(code='WBC')
-        neut = self.test.parameters.get(code='NEUT_PCT')
-        abs_n = self.test.parameters.get(code='NEUT_ABS')
+        wbc = TestParameter.objects.get(code='WBC')
+        neut = TestParameter.objects.get(code='NEUT_PCT')
+        abs_n = TestParameter.objects.get(code='NEUT_ABS')
         rows = [{'parameter': wbc.pk, 'value': '10'}, {'parameter': neut.pk, 'value': '40'}]
-        apply_calculated_parameters(list(self.test.parameters.all()), rows)
+        apply_calculated_parameters(
+            list(TestParameter.objects.filter(template_fields__template=self.template)),
+            rows,
+        )
         by_id = {int(r['parameter']): r['value'] for r in rows}
         self.assertEqual(by_id[abs_n.pk], '4.0')
 
@@ -89,7 +95,7 @@ class TemplateRequirementsTests(TestCase):
         self.assertEqual(resolve_entry_template(self.test).pk, clone.pk)
 
     def test_authentication_freezes_template_and_range_versions(self):
-        hgb = self.test.parameters.get(code='HGB')
+        hgb = TestParameter.objects.get(code='HGB')
         result = LabResult.objects.create(
             sample=self.sample, template=self.template, status='REVIEWED',
             entered_by=self.user, narrative='Within expected limits.',
@@ -167,6 +173,7 @@ class TemplateRequirementsTests(TestCase):
             'format': {'show_authenticator_signature': False, 'margin_mm': 16, 'body_font_size': 10},
             'template': {
                 'report_title': 'LIVER FUNCTION TEST',
+                'report_profile': 'QUANT_GRID',
                 'column_caption_1': 'TEST DESCRIPTION',
                 'column_caption_2': 'RESULT',
                 'column_caption_3': 'UNITS',
@@ -194,4 +201,49 @@ class TemplateRequirementsTests(TestCase):
         self.assertIn('Method', text)
         self.assertIn('VCsn Technology and', text)
         self.assertIn('Microscopy', text)
+        self.assertNotIn('…', text)
+
+    def test_a_long_reference_interval_is_printed_in_full(self):
+        from laboratory.reports import build_result_pdf
+
+        interval = (
+            '<div>90-120 /1.73 m2</div>'
+            '<div>GFR Category (/1.73 m2)</div>'
+            '<div>G1: &gt;= 90 Normal or High</div>'
+            '<div>G3b: 30 - 44 Moderately to severely decreased</div>'
+            '<div>G5: &lt; 15 Kidney failure</div>'
+        )
+        result = LabResult.objects.create(sample=self.sample, status='RELEASED', entered_by=self.user)
+        result.configuration_snapshot = {
+            'format': {'show_authenticator_signature': False, 'margin_mm': 16, 'body_font_size': 10},
+            'template': {
+                'report_title': 'RENAL FUNCTION TEST',
+                'report_profile': 'QUANT_GRID',
+                'column_caption_4': 'Biological Reference Interval',
+            },
+            'parameters': [{
+                'name': 'Estimated GFR (CKD-EPI)',
+                'value': '115',
+                'unit': 'mL/min',
+                'matched_display': interval,
+                'method_name': 'Jaffe Kinetic IDMS traceable',
+                'result_position': 'BENEATH',
+                'show_reference_range': True,
+                'include_in_report': True,
+            }],
+        }
+        result.save(update_fields=['configuration_snapshot', 'updated_at'])
+        import io
+        from pypdf import PdfReader
+        text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(io.BytesIO(build_result_pdf(result, letterhead=False))).pages
+        )
+        self.assertIn('Estimated GFR', text)
+        self.assertIn('(CKD-EPI)', text)
+        self.assertIn('GFR Category (/1.73 m2)', text)
+        self.assertIn('G1: >= 90 Normal or High', text)
+        self.assertIn('Moderately to', text)
+        self.assertIn('severely decreased', text)
+        self.assertIn('G5: < 15 Kidney failure', text)
         self.assertNotIn('…', text)

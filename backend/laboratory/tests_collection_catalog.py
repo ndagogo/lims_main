@@ -48,7 +48,9 @@ class CollectionCatalogTests(TestCase):
             'container_types': [gold.pk, edta.pk], 'is_active': 'on', 'is_active_submitted': '1',
         })
         self.assertEqual(saved.status_code, 302)
-        test = Test.objects.get(code='GLU')
+        test = Test.objects.get(name='Glucose')
+        self.assertTrue(test.code)
+        self.assertTrue(test.code_locked)
         self.assertEqual(test.specimen_type, serum)
         self.assertEqual(test.specimen, 'Serum')
         self.assertEqual(set(test.container_types.values_list('name', flat=True)), {'Serum separator (gold)', 'EDTA (lavender)'})

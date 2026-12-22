@@ -116,6 +116,7 @@
           </div>
           <div class="form-text">Select one or more roles for this account. Manage roles at <a href="/roles/">Roles &amp; privileges</a>.</div>
         </div>
+        {% include "patients/_notification_prefs.html" with prefix="create" hint="Routes used when a study is assigned and for other alerts to this account. Email uses the address above. SMS and WhatsApp use the mobile number. If nothing is selected, SMS is used." %}
         <div class="col-12 d-flex flex-wrap gap-3">
           <div class="form-check"><input class="form-check-input" type="checkbox" name="is_staff" id="create-staff"><label class="form-check-label" for="create-staff">AuxaCare Access</label></div>
           <div class="form-check"><input class="form-check-input" type="checkbox" name="is_superuser" id="create-super"><label class="form-check-label" for="create-super">Platform superuser</label></div>
@@ -174,6 +175,7 @@
           <div class="col-md-4"><label class="form-label">Department</label><input class="form-control" name="department" value="{{ selected.department }}"></div>
           <div class="col-md-6"><label class="form-label">Job title</label><input class="form-control" name="job_title" value="{{ selected.job_title }}"></div>
           <div class="col-md-6"><label class="form-label">Address</label><input class="form-control" name="address" value="{{ selected.address }}"></div>
+          {% include "patients/_notification_prefs.html" with patient=selected prefix="edit" hint="Routes used when a study is assigned and for other alerts to this account. Email uses the address above. SMS and WhatsApp use the mobile number. If nothing is selected, SMS is used." %}
           <div class="col-12 d-flex flex-wrap gap-3">
             <div class="form-check"><input class="form-check-input" type="checkbox" name="is_staff" id="staff-{{ selected.pk }}" {% if selected.is_staff %}checked{% endif %}><label class="form-check-label" for="staff-{{ selected.pk }}">AuxaCare Access</label></div>
             <div class="form-check"><input class="form-check-input" type="checkbox" name="is_superuser" id="super-{{ selected.pk }}" {% if selected.is_superuser %}checked{% endif %}><label class="form-check-label" for="super-{{ selected.pk }}">Platform superuser</label></div>

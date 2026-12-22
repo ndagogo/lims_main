@@ -8,7 +8,8 @@ from django.shortcuts import get_object_or_404, redirect
 from core.catalog import _audit, _checked, _decimal_or_none, _parse_choices, _text
 from core.paging import PAGE_SIZES, paginate
 from laboratory.models import (
-    AnalyticalMethod, ParameterGender, ReferenceRange, ResultTemplate, ResultTemplateField,
+    AnalyticalMethod, ParameterGender, ParameterGroup, ParameterGroupField, ParameterHelpValue,
+    ReferenceBand, ReferenceRange, ResultTemplate, ResultTemplateField,
     Test, TestParameter, UnitOfMeasure,
 )
 from laboratory.parameter_codes import allocate_parameter_code
@@ -19,19 +20,24 @@ from laboratory.templates_svc import publish_template
 def build_parameters_context(request):
     query = _text(request.GET, 'q')
     test_id = (request.GET.get('test') or '').strip()
-    tests = list(Test.objects.filter(is_active=True).order_by('name'))
     selected_test = Test.objects.filter(pk=test_id).first() if test_id else None
-    if selected_test and all(row.pk != selected_test.pk for row in tests):
-        tests.insert(0, selected_test)
-    rows = TestParameter.objects.filter(is_active=True).select_related('test', 'unit_of_measure', 'method').order_by(
-        'test__name', 'display_order', 'name',
+    rows = (
+        TestParameter.objects.filter(is_active=True)
+        .select_related('test', 'unit_of_measure', 'method')
+        .prefetch_related('template_fields__template__test')
+        .order_by('display_order', 'name')
     )
     if selected_test:
-        rows = rows.filter(test=selected_test)
+        rows = rows.filter(
+            Q(test=selected_test) | Q(template_fields__template__test=selected_test)
+        ).distinct()
     if query:
         rows = rows.filter(
-            Q(code__icontains=query) | Q(name__icontains=query) | Q(test__name__icontains=query) | Q(test__code__icontains=query)
-        )
+            Q(code__icontains=query) | Q(name__icontains=query)
+            | Q(test__name__icontains=query) | Q(test__code__icontains=query)
+            | Q(template_fields__template__test__name__icontains=query)
+            | Q(template_fields__template__test__code__icontains=query)
+        ).distinct()
     editing = None
     edit_id = (request.GET.get('parameter') or '').strip()
     if edit_id:
@@ -41,8 +47,6 @@ def build_parameters_context(request):
             .filter(pk=edit_id)
             .first()
         )
-        if editing and selected_test is None:
-            selected_test = editing.test
     copy_from = None
     copy_id = (request.GET.get('copy') or '').strip()
     if copy_id and editing is None:
@@ -51,22 +55,27 @@ def build_parameters_context(request):
     methods = AnalyticalMethod.objects.filter(is_active=True).order_by('name')
     genders = ParameterGender.objects.filter(is_active=True).order_by('sort_order', 'name')
     editing_ranges = []
+    editing_help = []
+    editing_bands = []
     if editing:
         editing_ranges = list(
             editing.reference_ranges.filter(is_active=True).select_related('gender').order_by('sort_order', 'id')
         )
+        editing_help = list(editing.help_values.filter(is_active=True).order_by('sort_order', 'code'))
+        editing_bands = list(editing.reference_bands.filter(is_active=True).order_by('sort_order', 'label'))
     return {
         'directory': paginate(request, rows, 'page'),
         'page_sizes': PAGE_SIZES,
         'query': query,
-        'tests': tests,
-        'test_finder': [
-            {'id': test.pk, 'code': test.code, 'name': test.name}
-            for test in tests
-        ],
         'selected_test': selected_test,
         'editing': editing,
         'editing_ranges': editing_ranges,
+        'editing_help': editing_help,
+        'editing_bands': editing_bands,
+        'kit_tests': Test.objects.filter(is_active=True).order_by('name'),
+        'kit_groups': list(
+            selected_test.parameter_groups.prefetch_related('fields').order_by('display_order', 'name')
+        ) if selected_test else [],
         'copy_from': copy_from,
         'units': units,
         'all_units': UnitOfMeasure.objects.order_by('name'),
@@ -79,8 +88,8 @@ def build_parameters_context(request):
         'result_types': TestParameter.RESULT_TYPES,
         'text_sizes': TestParameter.TEXT_SIZES,
         'result_positions': TestParameter.RESULT_POSITIONS,
-        'preview_code': allocate_parameter_code(selected_test) if selected_test and editing is None else '',
-        'copy_choices': TestParameter.objects.filter(is_active=True).select_related('test').order_by('test__code', 'name')[:400],
+        'preview_code': '',
+        'copy_choices': TestParameter.objects.filter(is_active=True).order_by('name')[:400],
     }
 
 
@@ -121,7 +130,39 @@ def handle_parameters_post(request):
             param = row.parameter
             row.delete()
             messages.success(request, 'Reference range removed.')
-            return redirect(f'/catalog/parameters/?test={param.test_id}&parameter={param.pk}')
+            return redirect(f'/catalog/parameters/?parameter={param.pk}')
+        if action == 'save_help':
+            return _save_help_value(request)
+        if action == 'delete_help':
+            row = get_object_or_404(ParameterHelpValue, pk=request.POST.get('help'))
+            param = row.parameter
+            row.delete()
+            messages.success(request, 'Help value removed.')
+            return redirect(f'/catalog/parameters/?parameter={param.pk}')
+        if action == 'save_band':
+            return _save_band(request)
+        if action == 'save_kit_group':
+            return _save_kit_group(request)
+        if action == 'delete_kit_group':
+            group = get_object_or_404(ParameterGroup, pk=request.POST.get('group'))
+            test_id = group.test_id
+            group.delete()
+            messages.success(request, 'Kit group removed.')
+            return redirect(f'/catalog/parameters/?test={test_id}')
+        if action == 'save_kit_field':
+            return _save_kit_field(request)
+        if action == 'delete_kit_field':
+            field = get_object_or_404(ParameterGroupField, pk=request.POST.get('field'))
+            test_id = field.group.test_id
+            field.delete()
+            messages.success(request, 'Kit field removed.')
+            return redirect(f'/catalog/parameters/?test={test_id}')
+        if action == 'delete_band':
+            row = get_object_or_404(ReferenceBand, pk=request.POST.get('band'))
+            param = row.parameter
+            row.delete()
+            messages.success(request, 'Reference band removed.')
+            return redirect(f'/catalog/parameters/?parameter={param.pk}')
     except ValidationError as exc:
         messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
         test = request.POST.get('test') or ''
@@ -131,8 +172,7 @@ def handle_parameters_post(request):
 
 
 def _remove_parameter(request, param):
-    """Drop a parameter from the test. Keep the row when a result already used it."""
-    test_pk = param.test_id
+    """Drop a catalogue parameter. Keep the row when a result already used it."""
     code = param.code
     param.template_fields.all().delete()
     try:
@@ -142,16 +182,18 @@ def _remove_parameter(request, param):
         param.show_in_report = False
         param.is_required = False
         retired = f'{code[:28]}~{param.pk}'[:40]
-        if not TestParameter.objects.filter(test_id=test_pk, code=retired).exclude(pk=param.pk).exists():
-            param.code = retired
+        if TestParameter.objects.filter(code__iexact=retired).exclude(pk=param.pk).exists():
+            retired = f'{code[:20]}~{param.pk}'[:40]
+        param.code = retired
         param.save(update_fields=['is_active', 'show_in_report', 'is_required', 'code', 'updated_at'])
         messages.success(
             request,
-            f'{code} was removed from this test. Results that already used it keep the recorded value.',
+            f'{code} was removed from the catalogue. Results that already used it keep the recorded value.',
         )
     else:
         messages.success(request, f'Parameter {code} was removed.')
-    return redirect(f'/catalog/parameters/?test={test_pk}')
+    test_pk = (request.POST.get('test') or '').strip()
+    return redirect(f'/catalog/parameters/?test={test_pk}' if test_pk else 'catalog-parameters')
 
 
 def _save_unit(request):
@@ -213,8 +255,70 @@ def _save_gender(request):
     return redirect('catalog-parameters')
 
 
+def _parameter_redirect(param):
+    return redirect(f'/catalog/parameters/?parameter={param.pk}')
+
+
+def _save_help_value(request):
+    param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'))
+    code = _text(request.POST, 'help_code')
+    printed = _text(request.POST, 'help_text') or code
+    if not code:
+        raise ValidationError('Enter a short code for the help value.')
+    try:
+        sort_order = int(request.POST.get('help_order') or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError('Help value order must be a whole number.') from exc
+    row_id = (request.POST.get('help') or '').strip()
+    if row_id:
+        row = get_object_or_404(ParameterHelpValue, pk=row_id, parameter=param)
+    else:
+        row = ParameterHelpValue(parameter=param, code=code)
+    if ParameterHelpValue.objects.filter(parameter=param, code__iexact=code).exclude(pk=row.pk or 0).exists():
+        raise ValidationError(f'{code} is already a help value on this parameter.')
+    row.code = code
+    row.printed_text = printed[:120]
+    row.sort_order = sort_order
+    row.is_expected = _checked(request.POST, 'help_expected')
+    row.is_active = True
+    row.save()
+    messages.success(request, f'Help value {row.printed_text} saved.')
+    return _parameter_redirect(param)
+
+
+def _save_band(request):
+    param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'))
+    label = _text(request.POST, 'band_label')
+    if not label:
+        raise ValidationError('Enter a band label, for example G1.')
+    try:
+        sort_order = int(request.POST.get('band_order') or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError('Band order must be a whole number.') from exc
+    flag = _text(request.POST, 'band_flag').upper()
+    allowed_flags = {'', 'NORMAL', 'LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH'}
+    if flag not in allowed_flags:
+        raise ValidationError('Choose a flag for the band, or leave it blank.')
+    row_id = (request.POST.get('band') or '').strip()
+    if row_id:
+        row = get_object_or_404(ReferenceBand, pk=row_id, parameter=param)
+    else:
+        row = ReferenceBand(parameter=param, label=label)
+    if ReferenceBand.objects.filter(parameter=param, label__iexact=label).exclude(pk=row.pk or 0).exists():
+        raise ValidationError(f'{label} is already a band on this parameter.')
+    row.label = label[:80]
+    row.low = _decimal_or_none(request.POST.get('band_low'), 'Band low')
+    row.high = _decimal_or_none(request.POST.get('band_high'), 'Band high')
+    row.display_text = _text(request.POST, 'band_text')[:255]
+    row.flag = flag
+    row.sort_order = sort_order
+    row.is_active = True
+    row.save()
+    messages.success(request, f'Band {row.label} saved.')
+    return _parameter_redirect(param)
+
+
 def _save_setup_parameter(request):
-    test = get_object_or_404(Test, pk=request.POST.get('test'))
     name = _text(request.POST, 'param_name')
     if not name:
         raise ValidationError('Parameter display name is required.')
@@ -276,24 +380,24 @@ def _save_setup_parameter(request):
         critical_comment_required=_checked(request.POST, 'critical_comment_required'),
     )
     if param_id:
-        param = get_object_or_404(TestParameter, pk=param_id, test=test)
+        param = get_object_or_404(TestParameter, pk=param_id)
         for key, value in fields.items():
             setattr(param, key, value)
         param.save()
         action = 'TEST_PARAMETER_UPDATED'
     else:
         param = TestParameter.objects.create(
-            test=test, code=allocate_parameter_code(test), **fields,
+            test=None, code=allocate_parameter_code(name), **fields,
         )
         action = 'TEST_PARAMETER_CREATED'
     if param.uses_normal_ranges:
         _save_normal_ranges(request, param)
     _audit(request, action, param, {
-        'test': test.code, 'parameter': param.code, 'name': param.name,
+        'parameter': param.code, 'name': param.name,
         'uses_normal_ranges': param.uses_normal_ranges,
     })
-    messages.success(request, f'Parameter {param.code} — {param.name} was saved. Use this code for analyser mapping.')
-    return redirect(f'/catalog/parameters/?test={test.pk}&parameter={param.pk}')
+    messages.success(request, f'Parameter {param.code} — {param.name} was saved. Map it onto a test from Test formats.')
+    return redirect(f'/catalog/parameters/?parameter={param.pk}')
 
 
 def _save_normal_ranges(request, param):
@@ -456,16 +560,22 @@ def build_formats_context(request):
         fields = list(template.fields.select_related('parameter').order_by('display_order', 'parameter__name'))
     if selected_test:
         used = {row.parameter_id for row in fields}
-        available = selected_test.parameters.exclude(pk__in=used).order_by('display_order', 'name')
+        available = TestParameter.objects.filter(is_active=True).exclude(pk__in=used).order_by('name')
+    catalogue = Test.objects.filter(is_active=True).order_by('name')
     return {
         'directory': paginate(request, rows, 'page'),
         'page_sizes': PAGE_SIZES,
         'query': query,
-        'tests': Test.objects.filter(is_active=True).select_related('service_group').order_by('name'),
+        'tests': catalogue,
+        'test_finder': [{'id': row.pk, 'code': row.code, 'name': row.name} for row in catalogue],
         'selected_test': selected_test,
         'template': template,
         'fields': fields,
         'available_parameters': available,
+        'parameter_choices': [
+            {'id': row.pk, 'code': row.code, 'name': row.name}
+            for row in available
+        ],
         'unmapped_tests': Test.objects.filter(is_active=True, default_template__isnull=True).count(),
     }
 
@@ -518,22 +628,47 @@ def _save_format(request):
             setattr(template, key, value)
         template.instructions = captions['interpretation']
         template.save()
-    add_id = (request.POST.get('add_parameter') or '').strip()
-    if add_id:
-        parameter = get_object_or_404(TestParameter, pk=add_id, test=test)
-        if not template.fields.filter(parameter=parameter).exists():
-            ResultTemplateField.objects.create(
-                template=template, parameter=parameter,
-                display_order=int(request.POST.get('add_sequence') or (template.fields.count() + 1)),
-                section_label=_text(request.POST, 'add_subtitle'),
-                is_gross=_checked(request.POST, 'add_gross'),
-                show_reference_range=True,
-                include_in_report=parameter.show_in_report,
-            )
+    added_ids = []
+    legacy_id = (request.POST.get('add_parameter') or '').strip()
+    if legacy_id:
+        added_ids.append(legacy_id)
+    for raw_id in request.POST.getlist('new_parameter'):
+        raw_id = (raw_id or '').strip()
+        if raw_id and raw_id not in added_ids:
+            added_ids.append(raw_id)
+    for add_id in added_ids:
+        parameter = get_object_or_404(TestParameter, pk=add_id, is_active=True)
+        if template.fields.filter(parameter=parameter).exists():
+            continue
+        if add_id == legacy_id and add_id not in request.POST.getlist('new_parameter'):
+            sequence_raw = request.POST.get('add_sequence') or ''
+            subtitle = _text(request.POST, 'add_subtitle')
+            gross = _checked(request.POST, 'add_gross')
+        else:
+            sequence_raw = request.POST.get(f'new_sequence-{add_id}') or ''
+            subtitle = _text(request.POST, f'new_subtitle-{add_id}')
+            gross = _checked(request.POST, f'new_gross-{add_id}')
+        if str(sequence_raw).strip():
+            try:
+                display_order = int(sequence_raw)
+            except ValueError as exc:
+                raise ValidationError('Sequence must be a whole number.') from exc
+        else:
+            display_order = template.fields.count() + 1
+        ResultTemplateField.objects.create(
+            template=template, parameter=parameter,
+            display_order=display_order,
+            section_label=subtitle,
+            is_gross=gross,
+            show_reference_range=True,
+            include_in_report=parameter.show_in_report,
+        )
     for field in template.fields.all():
         key = str(field.pk)
         if request.POST.get(f'remove-{key}'):
             field.delete()
+            continue
+        if f'sequence-{key}' not in request.POST and f'subtitle-{key}' not in request.POST:
             continue
         seq = request.POST.get(f'sequence-{key}')
         if seq is not None and str(seq).strip() != '':
@@ -551,3 +686,40 @@ def _save_format(request):
     _audit(request, 'TEST_FORMAT_SAVED', template, {'test': test.code, 'format': template.format_code})
     messages.success(request, f'Format {template.format_code} is mapped to {test.code}.')
     return redirect(f'/catalog/formats/?test={test.pk}&format={template.pk}')
+
+
+def _save_kit_group(request):
+    test = get_object_or_404(Test, pk=request.POST.get('test'))
+    name = _text(request.POST, 'group_name')
+    if not name:
+        raise ValidationError('Enter a name for the kit group.')
+    code = _text(request.POST, 'group_code').upper() or ''.join(ch for ch in name.upper() if ch.isalnum())[:40]
+    if ParameterGroup.objects.filter(test=test, code__iexact=code).exists():
+        raise ValidationError(f'{code} is already a kit group on this test.')
+    try:
+        order = int(request.POST.get('group_order') or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError('Kit group order must be a whole number.') from exc
+    ParameterGroup.objects.create(test=test, code=code[:40], name=name[:120], display_order=order)
+    messages.success(request, f'Kit group {name} added. Add its fields below.')
+    return redirect(f'/catalog/parameters/?test={test.pk}')
+
+
+def _save_kit_field(request):
+    group = get_object_or_404(ParameterGroup, pk=request.POST.get('group'))
+    name = _text(request.POST, 'field_name')
+    if not name:
+        raise ValidationError('Enter a name for the kit field.')
+    code = _text(request.POST, 'field_code').upper() or ''.join(ch for ch in name.upper() if ch.isalnum())[:40]
+    if ParameterGroupField.objects.filter(group=group, code__iexact=code).exists():
+        raise ValidationError(f'{code} is already a field on this kit group.')
+    choices = _parse_choices(request.POST.get('field_choices'))
+    try:
+        order = int(request.POST.get('field_order') or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError('Field order must be a whole number.') from exc
+    ParameterGroupField.objects.create(
+        group=group, code=code[:40], name=name[:80], choices=choices, display_order=order,
+    )
+    messages.success(request, f'{name} added to {group.name}.')
+    return redirect(f'/catalog/parameters/?test={group.test_id}')

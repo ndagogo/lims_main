@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from django.core.cache import cache
 from django.db.utils import OperationalError, ProgrammingError
 
-_CACHE_KEY = 'core.organization_profile.v1'
+_CACHE_KEY = 'core.organization_profile.v2'
 
 _DEFAULTS = SimpleNamespace(
     pk=1,
@@ -16,6 +16,7 @@ _DEFAULTS = SimpleNamespace(
     tagline='LIS · RIS',
     ops_alert_email='',
     idle_timeout_minutes=10,
+    result_link_hours=2,
     is_fallback=True,
 )
 
@@ -88,3 +89,12 @@ def idle_timeout_minutes():
     except (TypeError, ValueError):
         return 10
     return max(0, min(value, 24 * 60))
+
+
+def result_link_hours():
+    """Hours a patient result link stays valid. Default 2. Admin range is 1–720."""
+    try:
+        value = int(getattr(get_organization_profile(), 'result_link_hours', 2) or 2)
+    except (TypeError, ValueError):
+        return 2
+    return max(1, min(value, 24 * 30))

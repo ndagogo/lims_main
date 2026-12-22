@@ -43,6 +43,9 @@ class ReferralDoctor(TimeStampedModel):
     )
     class Meta:
         ordering=['last_name','first_name']
+        permissions=[
+            ('manage_referral_doctors', 'Can onboard and update referral doctors'),
+        ]
         constraints=[
             models.UniqueConstraint(
                 fields=['centre'],

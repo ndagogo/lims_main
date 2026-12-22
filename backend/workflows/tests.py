@@ -34,6 +34,12 @@ class WorkflowTemplateTests(TestCase):
         self.assertEqual(instance.current_step.code, 'ORDERED')
 
     def test_enforced_transition(self):
+        from billing.models import Invoice, InvoiceItem, Payment
+        invoice = Invoice.objects.create(visit=self.visit, created_by=self.user, status='UNPAID')
+        InvoiceItem.objects.create(invoice=invoice, test=self.test, tariff=self.tariff, unit_price=Decimal('500'))
+        Payment.objects.create(
+            invoice=invoice, amount=Decimal('500.00'), method='CASH', status='CONFIRMED', received_by=self.user,
+        )
         bind_workflow(self.order)
         assert_transition(self.order, 'collect')
         self.order.workflow_instance.refresh_from_db()

@@ -30,15 +30,22 @@ def publish_template(template: ResultTemplate, user=None) -> ResultTemplate:
     template.published_at = timezone.now()
     template.published_by = user if getattr(user, 'is_authenticated', False) else None
     template.save(update_fields=['status', 'is_active', 'published_at', 'published_by', 'updated_at'])
+    from laboratory.models import Test
+    Test.objects.filter(pk=template.test_id, default_template__status='RETIRED').update(default_template=template)
     return template
 
 
 def resolve_entry_template(test, preferred=None):
-    """Prefer an explicit template, else the test default when published/active."""
-    if preferred is not None:
-        return preferred
-    template = getattr(test, 'default_template', None)
-    if template and template.is_active and template.status in ('PUBLISHED', 'DRAFT'):
+    """The test's own format: its adopted template when that format is still active."""
+    if preferred is not None and getattr(preferred, 'test_id', None) == getattr(test, 'pk', None):
+        if preferred.is_active and preferred.status != 'RETIRED':
+            return preferred
+    template = None
+    if getattr(test, 'default_template_id', None):
+        template = ResultTemplate.objects.filter(
+            pk=test.default_template_id, is_active=True, status__in=('PUBLISHED', 'DRAFT'),
+        ).first()
+    if template is not None:
         return template
     return (
         ResultTemplate.objects.filter(test=test, status='PUBLISHED', is_active=True)
@@ -60,12 +67,14 @@ def entry_fields_for_sample(sample, template=None):
         required = field.is_required if field and field.is_required is not None else parameter.is_required
         if parameter.result_type in ('SECTION', 'CALCULATED'):
             required = False
+        help_rows = list(parameter.help_values.filter(is_active=True).order_by('sort_order', 'code'))
+        choices = [row.printed_text or row.code for row in help_rows] or list(parameter.choices or [])
         fields.append({
             'parameter': parameter,
             'field': field,
             'result_type': parameter.result_type,
             'unit': parameter.unit,
-            'choices': list(parameter.choices or []),
+            'choices': choices,
             'decimal_places': parameter.decimal_places,
             'calculation': parameter.calculation,
             'section_code': parameter.section_code,
@@ -113,6 +122,7 @@ def clone_template_version(template: ResultTemplate, *, user=None, name=None) ->
         status='DRAFT',
         instructions=template.instructions,
         report_title=template.report_title,
+        report_profile=template.report_profile,
         column_caption_1=template.column_caption_1,
         column_caption_2=template.column_caption_2,
         column_caption_3=template.column_caption_3,
@@ -136,6 +146,17 @@ def clone_template_version(template: ResultTemplate, *, user=None, name=None) ->
             section_label=field.section_label,
             is_gross=field.is_gross,
         )
+    for column in template.columns.order_by('display_order', 'id'):
+        from laboratory.models import ResultTemplateColumn
+        ResultTemplateColumn.objects.create(
+            template=clone, display_order=column.display_order, role=column.role, caption=column.caption,
+        )
+    for section in template.sections.order_by('display_order', 'id'):
+        from laboratory.models import ResultTemplateSection
+        ResultTemplateSection.objects.create(
+            template=clone, key=section.key, title=section.title, body=section.body,
+            display_order=section.display_order,
+        )
     return clone
 
 
@@ -146,6 +167,57 @@ def template_parameters(template: ResultTemplate | None, test):
         if fields:
             return [(f.parameter, f) for f in fields if f.parameter.is_active]
     return [(p, None) for p in test.parameters.filter(is_active=True)]
+
+
+def _section_snapshot(result, template):
+    entered = {row.key: row for row in result.section_texts.all()}
+    rows = []
+    seen = set()
+    if template is not None:
+        for section in template.sections.order_by('display_order', 'id'):
+            seen.add(section.key)
+            saved = entered.get(section.key)
+            rows.append({
+                'key': section.key,
+                'title': (saved.title if saved and saved.title else section.title),
+                'body': saved.body if saved else section.body,
+                'order': section.display_order,
+            })
+    for saved in result.section_texts.all():
+        if saved.key in seen:
+            continue
+        rows.append({'key': saved.key, 'title': saved.title, 'body': saved.body, 'order': saved.display_order})
+    return rows
+
+
+def _kit_snapshot(result):
+    rows = []
+    for row in result.group_rows.select_related('group').prefetch_related('group__fields').order_by('sort_order', 'id'):
+        if row.show_on_report is False:
+            continue
+        fields = []
+        for field in row.group.fields.order_by('display_order', 'id'):
+            fields.append({
+                'code': field.code,
+                'name': field.name,
+                'value': (row.values or {}).get(field.code, ''),
+            })
+        rows.append({'group': row.group.name, 'fields': fields, 'show_on_report': True})
+    return rows
+
+
+def _susceptibility_snapshot(result):
+    rows = []
+    for line in result.susceptibility_lines.select_related('organism', 'antibiotic').order_by('sort_order', 'id'):
+        if line.show_on_report is False:
+            continue
+        rows.append({
+            'organism': line.organism_name or (line.organism.name if line.organism_id else ''),
+            'antibiotic': line.antibiotic_name or (line.antibiotic.name if line.antibiotic_id else ''),
+            'interpretation': line.interpretation,
+            'mic': line.mic,
+        })
+    return rows
 
 
 def build_configuration_snapshot(result) -> dict:
@@ -211,6 +283,26 @@ def build_configuration_snapshot(result) -> dict:
             'unit': parameter.unit,
             'decimal_places': parameter.decimal_places,
             'choices': list(parameter.choices or []),
+            'help_values': [
+                {
+                    'code': row.code,
+                    'printed_text': row.printed_text,
+                    'is_expected': row.is_expected,
+                    'sort_order': row.sort_order,
+                }
+                for row in parameter.help_values.filter(is_active=True).order_by('sort_order', 'code')
+            ],
+            'bands': [
+                {
+                    'label': band.label,
+                    'low': _dec(band.low),
+                    'high': _dec(band.high),
+                    'display_text': band.display_text,
+                    'flag': band.flag,
+                    'sort_order': band.sort_order,
+                }
+                for band in parameter.reference_bands.filter(is_active=True).order_by('sort_order', 'label')
+            ],
             'calculation': parameter.calculation,
             'section_code': parameter.section_code,
             'legacy_reference_range': parameter.reference_range,
@@ -245,6 +337,7 @@ def build_configuration_snapshot(result) -> dict:
             'code': test.code,
             'name': test.name,
             'department': test.department,
+            'discipline': getattr(test, 'discipline', '') or 'GENERAL',
             'service_group': test.service_group.name if test.service_group_id else '',
             'specimen': test.specimen,
             'tat_target_minutes': test.tat_target_minutes,
@@ -258,6 +351,12 @@ def build_configuration_snapshot(result) -> dict:
             'instructions': template.instructions if template else '',
             'format_code': template.format_code if template else '',
             'report_title': template.report_title if template else '',
+            'report_profile': template.report_profile if template else 'LEGACY',
+            'columns': [
+                {'order': column.display_order, 'role': column.role, 'caption': column.caption}
+                for column in template.columns.order_by('display_order', 'id')
+            ] if template else [],
+            'sections': _section_snapshot(result, template),
             'column_caption_1': template.column_caption_1 if template else 'Test',
             'column_caption_2': template.column_caption_2 if template else 'Result',
             'column_caption_3': template.column_caption_3 if template else 'Units',
@@ -272,6 +371,8 @@ def build_configuration_snapshot(result) -> dict:
         },
         'parameters': parameters,
         'narrative': result.narrative or '',
+        'kit_rows': _kit_snapshot(result),
+        'susceptibility_lines': _susceptibility_snapshot(result),
     }
 
 

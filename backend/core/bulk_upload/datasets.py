@@ -1070,3 +1070,6 @@ register(Dataset(
     validate_rows=validate_tariff_prices,
     apply_rows=apply_tariff_prices,
 ))
+
+# Parameter, format, kit, and microbiology sheets. Import registers them.
+from laboratory import parameter_sheets as _parameter_sheets  # noqa: E402, F401

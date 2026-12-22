@@ -1,13 +1,24 @@
 {% extends "base.html" %}
 {% block title %}{{ report.exam.order.procedure.name|default:"Imaging report" }} | {{ org_short_name }}{% endblock %}
+{% block extra_head %}
+<style>
+  .imaging-report-body p { margin: 0 0 .65rem; }
+  .imaging-report-body p:last-child { margin-bottom: 0; }
+  .imaging-report-body ul, .imaging-report-body ol { margin: 0 0 .65rem 1.2rem; padding: 0; }
+</style>
+{% endblock %}
 {% block content %}
 <p class="mb-3"><a class="pp-back" href="{% url 'portal-patient-home' %}">Back to your record</a></p>
 <article class="pp-sheet">
   <div class="eyebrow">Imaging report</div>
   <h1>{{ report.exam.order.procedure.name|default:"Imaging report" }}</h1>
   <p class="muted">Released report for this visit.</p>
-  {% if report.impression %}<h2 class="h6 mt-3">Impression</h2><p>{{ report.impression }}</p>{% endif %}
-  {% if report.findings %}<h2 class="h6">Findings</h2><p>{{ report.findings }}</p>{% endif %}
-  <a class="btn btn-dark" href="{% url 'portal-patient-imaging-pdf' report.pk %}">Download report</a>
+  {% for section in sections %}
+    {% if section.label %}<h2 class="h6 mt-3">{{ section.label }}</h2>{% endif %}
+    <div class="imaging-report-body">{{ section.html|safe }}</div>
+  {% empty %}
+    <p class="muted">This report has no written findings yet.</p>
+  {% endfor %}
+  <a class="btn btn-dark mt-3" href="{% url 'portal-patient-imaging-pdf' report.pk %}">Download report</a>
 </article>
 {% endblock %}

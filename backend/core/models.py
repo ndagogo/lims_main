@@ -58,6 +58,9 @@ class User(AbstractUser):
     license_authority = models.CharField(max_length=120, blank=True)
     phone_work = models.CharField(max_length=30, blank=True)
     phone_mobile = models.CharField(max_length=30, blank=True)
+    notify_sms = models.BooleanField(default=True, help_text='Staff consents to SMS notifications.')
+    notify_email = models.BooleanField(default=False, help_text='Staff consents to email notifications.')
+    notify_whatsapp = models.BooleanField(default=False, help_text='Staff consents to WhatsApp notifications.')
     office_extension = models.CharField(max_length=20, blank=True)
     bio = models.TextField(blank=True, help_text='Short professional profile.')
     signature = models.ImageField(
@@ -129,6 +132,18 @@ class Centre(TimeStampedModel):
             'registered at this centre. Result release and dispatch still require full payment. '
             'Leave off to keep those benches closed until the bill is paid in full.'
         ),
+    )
+    allow_histopathology = models.BooleanField(
+        default=True,
+        help_text='When on, staff at this centre can open the histopathology desk.',
+    )
+    allow_cytopathology = models.BooleanField(
+        default=True,
+        help_text='When on, staff at this centre can open the cytopathology desk.',
+    )
+    allow_microbiology = models.BooleanField(
+        default=True,
+        help_text='When on, staff at this centre can open the microbiology desk.',
     )
     is_active = models.BooleanField(default=True)
     class Meta:
@@ -502,6 +517,10 @@ class OrganizationProfile(TimeStampedModel):
         default=10,
         help_text='Minutes of staff inactivity before automatic sign-out. Set 0 to disable.',
     )
+    result_link_hours = models.PositiveIntegerField(
+        default=2,
+        help_text='How long a patient result link stays valid after a result is released or a radiology report is approved.',
+    )
 
     class Meta:
         verbose_name = 'Organization profile'
@@ -534,6 +553,16 @@ class OrganizationProfile(TimeStampedModel):
         if minutes < 0 or minutes > 24 * 60:
             raise ValidationError({'idle_timeout_minutes': 'Use 0 to disable, or 1–1440 minutes.'})
         self.idle_timeout_minutes = minutes
+        hours = self.result_link_hours
+        if hours is None:
+            hours = 2
+        try:
+            hours = int(hours)
+        except (TypeError, ValueError):
+            raise ValidationError({'result_link_hours': 'Enter a whole number of hours.'})
+        if hours < 1 or hours > 24 * 30:
+            raise ValidationError({'result_link_hours': 'Use 1–720 hours (30 days).'})
+        self.result_link_hours = hours
 
     def save(self, *args, **kwargs):
         self.pk = 1

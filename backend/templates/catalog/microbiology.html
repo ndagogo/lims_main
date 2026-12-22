@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Organisms and antibiotics | {{ org_short_name }}{% endblock %}
+{% block content %}
+{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Organisms and antibiotics" subtitle="The catalogue used when a susceptibility or composite result lists a drug, an interpretation, and a MIC. Type a few here. Use bulk upload when the list is long." %}
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card p-4">
+      <h2 class="h6">Add organism</h2>
+      <form method="post" class="row g-2 mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_organism">
+        <div class="col-md-4"><input class="form-control" name="code" placeholder="Code"></div>
+        <div class="col-md-5"><input class="form-control" name="name" placeholder="Name" required></div>
+        <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Add</button></div>
+      </form>
+      <table class="table table-sm">
+        <thead><tr><th>Code</th><th>Name</th><th></th></tr></thead>
+        <tbody>
+          {% for row in organisms %}
+          <tr>
+            <td>{{ row.code }}</td>
+            <td>{{ row.name }}{% if not row.is_active %} <span class="muted">inactive</span>{% endif %}</td>
+            <td>{% if row.is_active %}<form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="action" value="deactivate_organism"><input type="hidden" name="row" value="{{ row.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Hide</button></form>{% endif %}</td>
+          </tr>
+          {% empty %}<tr><td colspan="3" class="muted">No organisms yet.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card p-4">
+      <h2 class="h6">Add antibiotic</h2>
+      <form method="post" class="row g-2 mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_antibiotic">
+        <div class="col-md-4"><input class="form-control" name="code" placeholder="Code"></div>
+        <div class="col-md-5"><input class="form-control" name="name" placeholder="Name" required></div>
+        <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Add</button></div>
+      </form>
+      <table class="table table-sm">
+        <thead><tr><th>Code</th><th>Name</th><th></th></tr></thead>
+        <tbody>
+          {% for row in antibiotics %}
+          <tr>
+            <td>{{ row.code }}</td>
+            <td>{{ row.name }}{% if not row.is_active %} <span class="muted">inactive</span>{% endif %}</td>
+            <td>{% if row.is_active %}<form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="action" value="deactivate_antibiotic"><input type="hidden" name="row" value="{{ row.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Hide</button></form>{% endif %}</td>
+          </tr>
+          {% empty %}<tr><td colspan="3" class="muted">No antibiotics yet.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

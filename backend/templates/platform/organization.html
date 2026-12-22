@@ -50,6 +50,11 @@
       <input class="form-control" id="idle-timeout" type="number" name="idle_timeout_minutes" min="0" max="1440" value="{{ profile.idle_timeout_minutes|default:10 }}" required>
       <div class="form-text">Staff are signed out after this many minutes without mouse, keyboard, or touch activity. Default is 10. Use 0 to disable.</div>
     </div>
+    <div class="col-md-6">
+      <label class="form-label" for="result-link-hours">Result link validity (hours)</label>
+      <input class="form-control" id="result-link-hours" type="number" name="result_link_hours" min="1" max="720" value="{{ profile.result_link_hours|default:2 }}" required>
+      <div class="form-text">How long the secure link in a result-ready SMS, email, or WhatsApp stays open. Default is 2 hours. Use 48 for two days, up to 720 (30 days). Result dispatch can still send the same results again on the channels staff choose.</div>
+    </div>
     <div class="col-12 d-flex gap-2">
       <button class="btn btn-primary" type="submit">Save business name</button>
       <a class="btn btn-outline-dark" href="{% url 'platform-hub' %}">Back</a>

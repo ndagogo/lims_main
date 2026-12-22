@@ -73,8 +73,8 @@ class ReportingEnterpriseTests(TestCase):
         self.assertContains(page, 'Clinical operations')
         self.assertContains(page, 'Centres')
         self.assertContains(page, 'Referral network')
-        self.assertContains(page, '1000.00')
-        self.assertContains(page, '500.00')
+        self.assertContains(page, '₦1,000')
+        self.assertContains(page, '₦500')
 
     def test_catalogue_revenue_by_centre_and_export_audited(self):
         page = self.client.get('/reporting/catalogue/?report=revenue_centre&period=annual')

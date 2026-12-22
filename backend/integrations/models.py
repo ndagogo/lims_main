@@ -32,8 +32,12 @@ class AnalyzerTestMapping(TimeStampedModel):
     enabled = models.BooleanField(default=True)
     class Meta: constraints = [models.UniqueConstraint(fields=['analyzer','instrument_test_code'], name='uniq_analyzer_test_code')]
     def clean(self):
-        if self.parameter_id and self.test_id and self.parameter.test_id != self.test_id:
-            raise ValidationError({'parameter': 'Parameter must belong to the mapped test.'})
+        if not self.parameter_id or not self.test_id:
+            return
+        owned = self.parameter.test_id == self.test_id
+        mapped = self.parameter.template_fields.filter(template__test_id=self.test_id).exists()
+        if not owned and not mapped:
+            raise ValidationError({'parameter': 'Map this parameter on the test format before linking the analyser.'})
     def __str__(self): return f'{self.analyzer.name}: {self.instrument_test_code}'
 
 class AnalyzerMessage(TimeStampedModel):

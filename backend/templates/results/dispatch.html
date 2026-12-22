@@ -288,7 +288,7 @@
             <div class="row g-2 mb-3">
               <div class="col-md-6"><label class="form-check"><input class="form-check-input" type="checkbox" name="include_ranges" value="1" checked><span class="form-check-label">Include reference ranges</span></label></div>
               <div class="col-md-6"><label class="form-check"><input class="form-check-input" type="checkbox" name="include_previous" value="1"><span class="form-check-label">Include previous results</span></label></div>
-              <div class="col-12"><p class="form-text mb-0">Portal access uses UHID and date of birth. Links expire after the window above.</p></div>
+              <div class="col-12"><p class="form-text mb-0">Everyday portal access uses the UHID and password. This link still opens the record until it expires.</p></div>
             </div>
             <label class="form-label" for="msg-preview">Message preview</label>
             <textarea class="form-control" id="msg-preview" rows="3" readonly>{{ message_preview }}</textarea>
@@ -378,9 +378,11 @@
               <td>{{ row.get_channel_display }}</td>
               <td class="small">{{ row.recipient }}</td>
               <td>
-                {% if row.status == 'SENT' %}<span class="dispatch-badge is-ready">Delivered</span>
-                {% elif row.status == 'FAILED' %}<span class="dispatch-badge is-failed">Failed{% if row.last_error %} — {{ row.last_error|truncatechars:28 }}{% endif %}</span>
-                {% else %}<span class="dispatch-badge is-wait">{{ row.get_status_display }}</span>{% endif %}
+                {% with word=row.actual_status|upper %}
+                {% if word == 'DELIVERED' %}<span class="dispatch-badge is-ready">Delivered</span>
+                {% elif row.status == 'FAILED' or word == 'FAILED' or word == 'UNDELIVERED' or word == 'REJECTED' %}<span class="dispatch-badge is-failed">{{ row.actual_status|title }}{% if row.last_error %} — {{ row.last_error|truncatechars:28 }}{% endif %}</span>
+                {% else %}<span class="dispatch-badge is-wait">{{ row.actual_status|title }}</span>{% endif %}
+                {% endwith %}
               </td>
               <td>
                 {% if row.status == 'FAILED' %}

@@ -138,6 +138,24 @@ def can_change_referring_doctor(user):
     return user.groups.filter(name__in=('Centre Administrator', 'Platform Administrator', 'Front Desk')).exists()
 
 
+def can_manage_referral_doctors(user):
+    """Onboard and update referring doctors without opening the rest of the catalog."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser or is_platform_admin(user):
+        return True
+    return user.has_perm('referrals.manage_referral_doctors')
+
+
+def can_view_daily_collections(user):
+    """Daily sales totals for the person's centres. Does not open the cashier desk."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser or is_platform_admin(user) or is_accountant(user):
+        return True
+    return user.has_perm('billing.view_daily_collections')
+
+
 def can_manage_referrals(user):
     """Enterprise referral workspace: directory, commission due, visits, payouts."""
     if not user or not getattr(user, 'is_authenticated', False):

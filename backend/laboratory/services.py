@@ -102,22 +102,85 @@ def range_display(row, fallback=''):
 
 def plain_range_text(value):
     """Strip rich-text HTML for PDF canvas and plain-text previews."""
+    return ' '.join(line for line in range_print_lines(value) if line).strip()
+
+
+def range_print_lines(value):
+    """Keep the line breaks an author put in a reference interval."""
+    import re
     from html import unescape
 
     from django.utils.html import strip_tags
 
-    text = unescape(strip_tags(value or '')).replace('\xa0', ' ')
-    return ' '.join(text.split()).strip()
+    text = value or ''
+    text = re.sub(r'(?i)<br\s*/?>', '\n', text)
+    text = re.sub(r'(?i)</(p|div|li|tr|h[1-6])>', '\n', text)
+    text = unescape(strip_tags(text)).replace('\xa0', ' ')
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    lines = [' '.join(line.split()) for line in text.split('\n')]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    folded = []
+    for line in lines:
+        if not line and (not folded or not folded[-1]):
+            continue
+        folded.append(line)
+    return folded
+
+
+def matching_band(parameter, number):
+    """First active category band that contains the number. Bounds are inclusive."""
+    bands = getattr(parameter, 'reference_bands', None)
+    if bands is None:
+        return None
+    for band in bands.filter(is_active=True).order_by('sort_order', 'label'):
+        if band.low is not None and number < band.low:
+            continue
+        if band.high is not None and number > band.high:
+            continue
+        return band
+    return None
+
+
+def _help_flag(parameter, raw):
+    """L/N/H for a coded result: expected code is normal, any other listed code is high."""
+    helps = getattr(parameter, 'help_values', None)
+    if helps is None:
+        return None
+    rows = list(helps.filter(is_active=True))
+    if not rows or not str(raw or '').strip():
+        return None
+    token = str(raw).strip()
+    matched = next((row for row in rows if token in (row.code, row.printed_text)), None)
+    if matched is None:
+        return None
+    text = matched.printed_text or matched.code
+    if not any(row.is_expected for row in rows):
+        return '', text
+    return ('NORMAL' if matched.is_expected else 'HIGH'), text
 
 
 def classify_value(parameter, raw, patient):
+    coded = _help_flag(parameter, raw)
+    if coded is not None:
+        return coded
     row = matching_range(parameter, patient)
     if row is None:
-        return '', range_display(None, parameter.reference_range)
-    text = range_display(row, parameter.reference_range)
+        text = range_display(None, parameter.reference_range)
+    else:
+        text = range_display(row, parameter.reference_range)
     try:
         number = Decimal(str(raw).strip())
     except (InvalidOperation, AttributeError):
+        return '', text
+    band = matching_band(parameter, number)
+    if band is not None:
+        text = band.display_text or band.label or text
+        if band.flag:
+            return band.flag, text
+    if row is None:
         return '', text
     if row.critical_low is not None and number < row.critical_low:
         return 'CRITICAL_LOW', text

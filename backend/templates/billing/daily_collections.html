@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Daily sales | {{ org_short_name }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+  <div>
+    <div class="muted small">SALES</div>
+    <h1 class="h3 mb-1">Daily sales</h1>
+    <p class="muted mb-0">Confirmed collections for the centres you can view. Patient receipts stay on the accounts desk.</p>
+  </div>
+</div>
+
+<form method="get" class="card p-4 mb-4">
+  <div class="row g-3 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label">Period</label>
+      <select class="form-select" name="period">
+        {% for value, label in period_choices %}
+          <option value="{{ value }}" {% if period == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label">From</label>
+      <input class="form-control" type="date" name="start" value="{{ start_date }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label">To</label>
+      <input class="form-control" type="date" name="end" value="{{ end_date }}">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label">Centre</label>
+      <select class="form-select" name="centre">
+        <option value="">All my centres</option>
+        {% for centre in centres %}
+          <option value="{{ centre.pk }}" {% if centre_id == centre.pk|stringformat:"s" %}selected{% endif %}>{{ centre.code }} — {{ centre.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2"><button class="btn btn-primary w-100" type="submit">Refresh</button></div>
+  </div>
+  <div class="muted small mt-2">Showing <strong>{{ period_label }}</strong> ({{ start_date }} → {{ end_date }})</div>
+</form>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4">
+    <div class="kpi"><div class="kpi-label">COLLECTIONS</div><div class="kpi-value">{{ kpis.collections|naira }}</div></div>
+  </div>
+  <div class="col-6 col-md-4">
+    <div class="kpi"><div class="kpi-label">PAYMENTS</div><div class="kpi-value">{{ kpis.payment_count }}</div></div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="kpi"><div class="kpi-label">NET RECEIPTS</div><div class="kpi-value">{{ kpis.net_receipts|naira }}</div></div>
+  </div>
+</div>
+
+<div class="card p-4 mb-4">
+  <h2 class="h5">Daily collections</h2>
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead><tr><th>Date</th><th>Payments</th><th>Amount</th></tr></thead>
+      <tbody>
+        {% for row in daily_collections %}
+          <tr><td>{{ row.date }}</td><td>{{ row.count }}</td><td>{{ row.total|naira }}</td></tr>
+        {% empty %}
+          <tr><td colspan="3" class="muted text-center py-3">No collections in this period.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card p-4 h-100">
+      <h2 class="h5">By centre</h2>
+      <table class="table align-middle mb-0">
+        <thead><tr><th>Centre</th><th>Payments</th><th>Amount</th></tr></thead>
+        <tbody>
+          {% for row in payments_by_centre %}
+            <tr><td>{{ row.centre }}<div class="small muted">{{ row.name }}</div></td><td>{{ row.count }}</td><td>{{ row.total|naira }}</td></tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted">No collections in this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card p-4 h-100">
+      <h2 class="h5">By payment mode</h2>
+      <table class="table align-middle mb-0">
+        <thead><tr><th>Mode</th><th>Payments</th><th>Amount</th></tr></thead>
+        <tbody>
+          {% for row in payments_by_method %}
+            <tr><td>{{ row.method }}</td><td>{{ row.count }}</td><td>{{ row.total|naira }}</td></tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted">No collections in this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

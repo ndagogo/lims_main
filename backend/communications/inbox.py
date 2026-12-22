@@ -146,18 +146,21 @@ def record_study_assigned(exam, radiologist, *, substitute=False):
         title = 'New study assigned'
         body = f'{phrase} is on your worklist.'
         event = 'study-assigned'
-    return push(
+    note = push(
         user=radiologist, title=title, body=body, url='/radiology/',
         event_key=event, centre=exam.order.visit.centre,
         idempotency_key=f'{event}:{exam.pk}:{radiologist.pk}:{stamp}',
     )
+    from .messaging import notify_study_assigned
+    notify_study_assigned(exam, radiologist, stamp=stamp)
+    return note
 
 
 def record_study_ready(exam):
     radiologist = exam.assigned_radiologist
     if radiologist is None:
         return None
-    return push(
+    note = push(
         user=radiologist,
         title='Study ready to report',
         body=f'{_study_phrase(exam)} has been uploaded and is waiting for you.',
@@ -166,6 +169,9 @@ def record_study_ready(exam):
         centre=exam.order.visit.centre,
         idempotency_key=f'study-ready:{exam.pk}:{radiologist.pk}',
     )
+    from .messaging import notify_study_assigned
+    notify_study_assigned(exam, radiologist, stamp='ready')
+    return note
 
 
 def record_discount_request(discount, actor=None):

@@ -953,7 +953,9 @@ def _enter_results_multi(request, sample_ids):
         narrative = (request.POST.get(f'narrative-{sample_id}') or shared_narrative or '').strip()
         remarks = (request.POST.get(f'remarks-{sample_id}') or shared_remarks or '').strip()
         instrument = (request.POST.get(f'instrument-{sample_id}') or shared_instrument or '').strip()
-        if not values and not narrative:
+        from laboratory.profile_entry import extras_from_post
+        extras = extras_from_post(request.POST, sample_id)
+        if not values and not narrative and not any(extras.values()):
             continue
         attempted += 1
         payload = {
@@ -961,6 +963,9 @@ def _enter_results_multi(request, sample_ids):
             'remarks': remarks,
             'instrument_name': instrument,
             'values': values,
+            'kit_rows': extras['kit_rows'],
+            'sections': extras['sections'],
+            'susceptibility': extras['susceptibility'],
         }
         template = (request.POST.get(f'template-{sample_id}') or request.POST.get('template') or '').strip()
         if template:
@@ -1456,11 +1461,30 @@ def _entry_panel_for_sample(sample, *, preferred_template=None):
         .exclude(status='RETIRED')
         .order_by('-version', 'name')
     )
+    from laboratory.profiles import profile_of
+    profile = profile_of(template)
+    groups = []
+    sections = []
+    if profile != 'LEGACY' and template is not None:
+        saved_sections = {}
+        if sample.result_row:
+            saved_sections = {row.key: row.body for row in sample.result_row.section_texts.all()}
+        for section in template.sections.order_by('display_order', 'id'):
+            sections.append({
+                'key': section.key,
+                'title': section.title,
+                'body': saved_sections.get(section.key, section.body),
+            })
+        for group in sample.order.test.parameter_groups.prefetch_related('fields').order_by('display_order', 'name'):
+            groups.append(group)
     return {
         'sample': sample,
         'template': template,
         'fields': fields,
         'templates': templates,
+        'profile': profile,
+        'groups': groups,
+        'sections': sections,
         'narrative': sample.result_row.narrative if sample.result_row else '',
         'remarks': sample.result_row.remarks if sample.result_row else '',
         'instrument_name': sample.result_row.instrument_name if sample.result_row else '',
@@ -2065,9 +2089,11 @@ def build_laboratory_context(request):
     }
 
     from core.result_control import user_can_open_dispatch, user_can_open_modify
+    from laboratory.discipline_desks import enabled_discipline_desks
     ctx = {
         'can_modify_result': user_can_open_modify(user),
         'can_dispatch': user_can_open_dispatch(user),
+        'discipline_desks': enabled_discipline_desks(user),
         'lab_stages': visible_stages,
         'lab_stages_all': LAB_STAGES,
         'allowed_lab_stages': sorted(allowed_stages),

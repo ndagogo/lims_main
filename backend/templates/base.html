@@ -514,8 +514,14 @@
   {% if can_modify_patient_data %}
     <a class="{% if request.path == '/patients/demographics/' %}active{% endif %}" href="{% url 'patient-demographics' %}"><i class="bi bi-person-gear"></i>Demographics</a>
   {% endif %}
+  {% if can_manage_referral_doctors and not is_platform_admin %}
+    <a class="{% if request.path == '/catalog/doctors/' %}active{% endif %}" href="{% url 'catalog-doctors' %}"><i class="bi bi-person-badge"></i>Referral doctors</a>
+  {% endif %}
   {% if can_manage_referrals %}
     <a class="{% if '/enterprise/referrals/' in request.path %}active{% endif %}" href="{% url 'enterprise-referrals' %}"><i class="bi bi-people"></i>Referral business</a>
+  {% endif %}
+  {% if can_view_daily_sales %}
+    <a class="{% if request.path == '/sales/daily/' %}active{% endif %}" href="{% url 'daily-collections' %}"><i class="bi bi-cash-stack"></i>Daily sales</a>
   {% endif %}
   {% if can_change_referring_doctor %}
     <a class="{% if request.path == '/patients/referrals/remap/' %}active{% endif %}" href="{% url 'referring-doctor-remap' %}"><i class="bi bi-arrow-left-right"></i>Remap doctor</a>
@@ -579,8 +585,14 @@
       {% if can_modify_patient_data %}
         <a class="{% if request.path == '/patients/demographics/' %}active{% endif %}" href="{% url 'patient-demographics' %}">Demographics</a>
       {% endif %}
+      {% if can_manage_referral_doctors and not is_platform_admin %}
+        <a class="{% if request.path == '/catalog/doctors/' %}active{% endif %}" href="{% url 'catalog-doctors' %}">Referral doctors</a>
+      {% endif %}
       {% if can_manage_referrals %}
         <a class="{% if '/enterprise/referrals/' in request.path %}active{% endif %}" href="{% url 'enterprise-referrals' %}">Referral business</a>
+      {% endif %}
+      {% if can_view_daily_sales %}
+        <a class="{% if request.path == '/sales/daily/' %}active{% endif %}" href="{% url 'daily-collections' %}">Daily sales</a>
       {% endif %}
       {% if can_change_referring_doctor %}
         <a class="{% if request.path == '/patients/referrals/remap/' %}active{% endif %}" href="{% url 'referring-doctor-remap' %}">Remap doctor</a>

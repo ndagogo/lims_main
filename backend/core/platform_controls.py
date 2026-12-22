@@ -62,9 +62,11 @@ def platform_control_sections():
         {
             'title': 'Notifications & portals',
             'items': [
+                ('Messaging accounts', '/platform/messaging/', 'bi-plug', 'SMS, email, and WhatsApp API keys and endpoints'),
                 ('Notification templates', '/platform/notification-templates/', 'bi-chat-left-text', 'SMS, email, and WhatsApp copy'),
+                ('Delivery reports', '/platform/delivery-reports/', 'bi-chat-square-dots', 'SMS, email, and WhatsApp with the provider status'),
                 ('Notification outbox', '/platform/notification-outbox/', 'bi-send', 'Queued and sent messages'),
-                ('Patient portal', '/portals/patient/login/', 'bi-person-vcard', 'UHID and verified channel login'),
+                ('Patient portal', '/portals/patient/login/', 'bi-person-vcard', 'UHID and password'),
                 ('Physician portal', '/portals/physician/login/', 'bi-person-workspace', 'Doctor code and invite onboarding'),
                 ('Corporate portal', '/portals/corporate/login/', 'bi-building', 'Organisation statements'),
                 ('Physician invites', '/platform/physician-invites/', 'bi-envelope-check', 'Invite tokens for doctors'),

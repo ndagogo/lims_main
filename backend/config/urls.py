@@ -5,6 +5,7 @@ from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
 from core.api import CentreViewSet, UserCentreAccessViewSet, AuditEventViewSet, login_view, me_view
 from core.auth_views import password_reset_request, password_reset_confirm, mfa_setup
+from portals.access_views import patient_portal_password, patient_portal_password_slip
 from portals.support_views import support_case, support_desk, support_export, support_types
 from communications.inbox_views import notification_feed, notification_inbox, notification_open, notification_read_all
 from core.result_views import (
@@ -15,11 +16,12 @@ from core.views import (
     dashboard, patient_registration, patient_timeline, visit_audit_trail, patient_phone_lookup, patient_demographics,
     referring_doctor_remap,
     accounts_workspace, accounts_reports, accounts_report_view, accounts_export, accounts_refunds, accounts_bill_edit,
+    daily_collections,
     payment_receipt, invoice_reprint, laboratory_workspace, laboratory_tat, batch_report, sample_timeline,
     phlebotomy_workspace, radiology_workspace, radiology_performance, radiology_templates, radiology_template_builder, healthz,
     login_page, logout_page, password_change, account_profile, account_signature, download_patient_document, download_settlement_proof,
     user_management, role_management, catalog_hub,
-    catalog_tests, catalog_parameters, catalog_formats, catalog_lab_templates, catalog_lab_template_preview,
+    catalog_tests, catalog_parameters, catalog_formats, catalog_microbiology, catalog_lab_templates, catalog_lab_template_preview,
     catalog_receipt_preview, catalog_service_groups, catalog_doctors, catalog_imaging, catalog_centres,
     centre_payment_policy,
 )
@@ -47,7 +49,7 @@ from core.enterprise_bulk_upload import bulk_upload_hub as enterprise_bulk_uploa
 from core.platform_views import (
     platform_analyzers, platform_analyzer_mappings, platform_analyzer_messages, platform_audit,
     platform_bill_amendments, platform_gateways, platform_hub, platform_inventory_skus,
-    platform_modalities, platform_notification_outbox, platform_notification_templates,
+    platform_delivery_reports, platform_messaging, platform_modalities, platform_notification_outbox, platform_notification_templates,
     platform_organization, platform_pacs_failures, platform_physician_invites,
     platform_qc_materials, platform_qc_runs, platform_radiology_accept,
     platform_radiology_template_builder, platform_radiology_templates, platform_refunds,
@@ -78,6 +80,7 @@ from reporting.views import management_dashboard, pending_results, report_catalo
 from patients.api import PatientDocumentViewSet
 from inventory.views import inventory_workspace
 from laboratory.labels import sample_label, sample_barcode_svg
+from laboratory.discipline_desks import discipline_desk
 router=DefaultRouter()
 router.register('centres',CentreViewSet,basename='centre'); router.register('centre-access',UserCentreAccessViewSet,basename='centre-access'); router.register('audit-events',AuditEventViewSet,basename='audit-event')
 router.register('patients',PatientViewSet,basename='patient'); router.register('visits',VisitViewSet,basename='visit')
@@ -108,6 +111,7 @@ urlpatterns=[
     path('catalog/tests/', catalog_tests, name='catalog-tests'),
     path('catalog/parameters/', catalog_parameters, name='catalog-parameters'),
     path('catalog/formats/', catalog_formats, name='catalog-formats'),
+    path('catalog/microbiology/', catalog_microbiology, name='catalog-microbiology'),
     path('catalog/lab-result-templates/', catalog_lab_templates, name='catalog-lab-templates'),
     path('catalog/lab-result-templates/preview/', catalog_lab_template_preview, name='catalog-lab-template-preview'),
     path('catalog/receipt-preview/', catalog_receipt_preview, name='catalog-receipt-preview'),
@@ -152,11 +156,15 @@ urlpatterns=[
     path('platform/sample-codes/', platform_sample_codes, name='platform-sample-codes'),
     path('platform/bill-amendments/', platform_bill_amendments, name='platform-bill-amendments'),
     path('platform/refunds/', platform_refunds, name='platform-refunds'),
+    path('platform/messaging/', platform_messaging, name='platform-messaging'),
     path('platform/notification-templates/', platform_notification_templates, name='platform-notification-templates'),
+    path('platform/delivery-reports/', platform_delivery_reports, name='platform-delivery-reports'),
     path('platform/notification-outbox/', platform_notification_outbox, name='platform-notification-outbox'),
     path('platform/physician-invites/', platform_physician_invites, name='platform-physician-invites'),
     path('platform/inventory-skus/', platform_inventory_skus, name='platform-inventory-skus'),
     path('patients/register/', patient_registration, name='patient-registration'),
+    path('patients/portal-password/', patient_portal_password_slip, name='patient-portal-password-slip'),
+    path('patients/<uuid:patient_id>/portal-password/', patient_portal_password, name='patient-portal-password'),
     path('patients/register/phone-lookup/', patient_phone_lookup, name='patient-phone-lookup'),
     path('patients/demographics/', patient_demographics, name='patient-demographics'),
     path('patients/referrals/remap/', referring_doctor_remap, name='referring-doctor-remap'),
@@ -165,6 +173,7 @@ urlpatterns=[
     path('patients/documents/<int:pk>/download/', download_patient_document, name='patient-document-download'),
     path('referrals/withdrawals/<uuid:pk>/proof/', download_settlement_proof, name='settlement-proof-download'),
     path('accounts/', accounts_workspace, name='accounts-workspace'),
+    path('sales/daily/', daily_collections, name='daily-collections'),
     path('accounts/reports/', accounts_reports, name='accounts-reports'),
     path('accounts/reports/view/', accounts_report_view, name='accounts-report-view'),
     path('accounts/export/', accounts_export, name='accounts-export'),
@@ -177,6 +186,7 @@ urlpatterns=[
     path('reporting/catalogue/', report_catalogue, name='report-catalogue'),
     path('reporting/export/', report_export, name='report-export'),
     path('laboratory/', laboratory_workspace, name='laboratory-workspace'),
+    path('laboratory/desks/<slug:discipline>/', discipline_desk, name='laboratory-discipline-desk'),
     path('laboratory/tat/', laboratory_tat, name='laboratory-tat'),
     path('laboratory/batches/<uuid:pk>/report/', batch_report, name='batch-report'),
     path('phlebotomy/', phlebotomy_workspace, name='phlebotomy-workspace'),

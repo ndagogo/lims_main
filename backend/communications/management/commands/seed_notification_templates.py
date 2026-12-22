@@ -16,6 +16,7 @@ LABELS = {
     'referral-withdrawal': 'Referral withdrawal',
     'referral-payout': 'Referral payout settled',
     'integration-failure': 'Integration failure',
+    'study-assigned': 'Study assigned to radiologist',
 }
 
 

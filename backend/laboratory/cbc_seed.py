@@ -48,7 +48,7 @@ def ensure_cbc_catalogue(*, publish=True):
     params = {}
     for code, name, result_type, unit, order, calc, section, required in specs:
         param, created = TestParameter.objects.get_or_create(
-            test=test, code=code,
+            code=code,
             defaults={
                 'name': name, 'result_type': result_type, 'unit': unit,
                 'display_order': order, 'calculation': calc, 'section_code': section,
@@ -83,16 +83,16 @@ def ensure_cbc_catalogue(*, publish=True):
     _range(params['PLT'], population='Adult', sex='', age_min=18, low='150', high='400', version=1, critical_low='20', critical_high='1000')
     _range(params['NEUT_PCT'], population='Adult', sex='', age_min=18, low='40', high='70', version=1)
 
-    template, created = ResultTemplate.objects.get_or_create(
-        test=test, name='Standard CBC', version=1,
-        defaults={
-            'status': 'DRAFT',
-            'instructions': 'Enter CBC numerics, differential %, then review calculated absolute neutrophils.',
-            'report_header': 'Complete Blood Count',
-            'report_footer': 'Reference intervals are laboratory-approved for the matched population.',
-            'is_active': True,
-        },
-    )
+    from laboratory.formats import ensure_test_format
+    template = ensure_test_format(test)
+    created = not template.fields.exists()
+    if template.name == 'Standard' and created:
+        template.name = 'Standard CBC'
+        template.instructions = 'Enter CBC numerics, differential %, then review calculated absolute neutrophils.'
+        template.report_header = 'Complete Blood Count'
+        template.report_footer = 'Reference intervals are laboratory-approved for the matched population.'
+        template.status = 'DRAFT'
+        template.save()
     if created or not template.fields.exists():
         template.fields.all().delete()
         for idx, code in enumerate([

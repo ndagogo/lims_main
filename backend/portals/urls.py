@@ -1,9 +1,14 @@
 from django.urls import path
 
-from portals import views
+from portals import access_views, views
 
 urlpatterns = [
     path('patient/login/', views.patient_login, name='portal-patient-login'),
+    path('patient/reset/', access_views.patient_reset, name='portal-patient-reset'),
+    path('patient/reset/code/', access_views.patient_reset_code, name='portal-patient-reset-code'),
+    path('patient/reset/choose/', access_views.patient_reset_choose, name='portal-patient-reset-choose'),
+    path('patient/password/', access_views.patient_password_change, name='portal-patient-password-change'),
+    path('patient/reset/issued/', access_views.patient_reset_issued, name='portal-patient-reset-issued'),
     path('patient/access/<str:access_token>/', views.patient_token_access, name='portal-patient-access'),
     path('patient/', views.patient_home, name='portal-patient-home'),
     path('patient/preferences/', views.patient_preferences, name='portal-patient-preferences'),

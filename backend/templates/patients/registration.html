@@ -189,6 +189,7 @@
                 <div class="visit-action-menu" role="menu" hidden>
                   <a role="menuitem" href="{% url 'visit-audit' visit.visit_id %}">Audit trail</a>
                   <a role="menuitem" href="{% url 'patient-timeline' visit.patient_id %}">Timeline</a>
+                  <a role="menuitem" href="{% url 'patient-portal-password' visit.patient_id %}">Issue portal password</a>
                 </div>
               </div>
             </td>

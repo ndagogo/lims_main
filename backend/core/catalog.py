@@ -12,7 +12,7 @@ from core.models import AuditEvent, Centre, CentreBank, CentrePhone
 from core.paging import PAGE_SIZES, paginate
 from laboratory.collection_catalog import refresh_tests_for_container, refresh_tests_for_specimen, sync_test_collection_labels
 from laboratory.models import (
-    ContainerType, ReferenceRange, ResultTemplate, SampleCodeConfig, ServiceGroup, SpecimenType, StatType,
+    Antibiotic, ContainerType, Organism, ReferenceRange, ResultTemplate, ResultTemplateField, SampleCodeConfig, ServiceGroup, SpecimenType, StatType,
     Tariff, Test, TestInterpretation, TestParameter,
 )
 from laboratory.stat_catalog import clean_stat_color
@@ -112,6 +112,7 @@ def build_hub_context(request):
         'tests': Test.objects.count(),
         'parameters': TestParameter.objects.count(),
         'formats': ResultTemplate.objects.count(),
+        'organisms': Organism.objects.count() + Antibiotic.objects.count(),
         'service_groups': ServiceGroup.objects.count(),
         'doctors': ReferralDoctor.objects.count(),
         'procedures': ImagingProcedure.objects.count(),
@@ -132,6 +133,7 @@ def build_hub_context(request):
         ('Laboratory tests', 'catalog-tests', 'tests', 'bi-droplet', 'Code, specimen, workflow, TAT, and outsourcing'),
         ('Test parameters', 'catalog-parameters', 'parameters', 'bi-sliders', 'Units, format types, decimals, and analyser codes'),
         ('Test formats', 'catalog-formats', 'formats', 'bi-layout-text-window', 'How each test is arranged on the patient result'),
+        ('Organisms and antibiotics', 'catalog-microbiology', 'organisms', 'bi-bug', 'Microbiology catalogue used on susceptibility reports'),
         ('Lab result templates', 'catalog-lab-templates', 'centres', 'bi-file-earmark-richtext', 'Centre letterhead, logo placement, and result preview'),
         ('Service groups', 'catalog-service-groups', 'service_groups', 'bi-diagram-3', 'Sample ID group digits'),
         ('Referral business', 'enterprise-referrals', 'doctors', 'bi-people', 'Commission due, visits, payouts, and exports'),
@@ -148,12 +150,58 @@ def build_hub_context(request):
     }
 
 
+def build_microbiology_context(request):
+    return {
+        'organisms': Organism.objects.order_by('name'),
+        'antibiotics': Antibiotic.objects.order_by('name'),
+    }
+
+
+def handle_microbiology_post(request):
+    action = request.POST.get('action')
+    try:
+        if action == 'save_organism':
+            _save_microbe(request, Organism, 'organism')
+        elif action == 'save_antibiotic':
+            _save_microbe(request, Antibiotic, 'antibiotic')
+        elif action == 'deactivate_organism':
+            row = get_object_or_404(Organism, pk=request.POST.get('row'))
+            row.is_active = False
+            row.save(update_fields=['is_active', 'updated_at'])
+            messages.success(request, f'{row.name} is inactive.')
+        elif action == 'deactivate_antibiotic':
+            row = get_object_or_404(Antibiotic, pk=request.POST.get('row'))
+            row.is_active = False
+            row.save(update_fields=['is_active', 'updated_at'])
+            messages.success(request, f'{row.name} is inactive.')
+        else:
+            messages.error(request, 'Choose an organism or antibiotic action.')
+    except ValidationError as exc:
+        messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
+    return redirect('catalog-microbiology')
+
+
+def _save_microbe(request, model, label):
+    name = _text(request.POST, 'name')
+    if not name:
+        raise ValidationError(f'Enter the {label} name.')
+    code = _text(request.POST, 'code').upper() or ''.join(ch for ch in name.upper() if ch.isalnum())[:40]
+    if not code:
+        raise ValidationError(f'Enter a short code for this {label}.')
+    if model.objects.filter(code__iexact=code).exists():
+        raise ValidationError(f'Code {code} already exists.')
+    model.objects.create(code=code[:40], name=name[:160], is_active=True)
+    messages.success(request, f'{name} was added.')
+
+
 # --- Laboratory tests ----------------------------------------------------
 
 def build_tests_context(request):
     query = _text(request.GET, 'q')
     status = request.GET.get('status') or 'all'
-    rows = Test.objects.select_related('service_group', 'specimen_type').annotate(param_count=Count('parameters')).order_by('name')
+    rows = Test.objects.select_related('service_group', 'specimen_type').annotate(
+        param_count=Count('default_template__fields', distinct=True),
+    ).order_by('name')
     if query:
         rows = rows.filter(Q(code__icontains=query) | Q(name__icontains=query) | Q(department__icontains=query))
     rows = _active_filter(rows, status)
@@ -208,6 +256,10 @@ def build_tests_context(request):
             {str(row.centre_id): row.body for row in selected.interpretations.all()}
             if selected else {}
         ),
+        'disciplines': (
+            'GENERAL', 'CHEMISTRY', 'HAEMATOLOGY', 'MICROBIOLOGY',
+            'HISTOPATHOLOGY', 'CYTOPATHOLOGY', 'IMMUNOLOGY', 'ENDOCRINOLOGY',
+        ),
     }
 
 
@@ -240,16 +292,16 @@ def handle_tests_post(request):
         if action == 'save_parameter':
             return _save_parameter(request, test)
         if action == 'delete_parameter':
-            param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'), test=test)
+            param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'))
             code = param.code
-            param.delete()
-            _audit(request, 'TEST_PARAMETER_DELETED', test, {'parameter': code})
-            messages.success(request, f'Parameter {code} was removed.')
+            ResultTemplateField.objects.filter(template__test=test, parameter=param).delete()
+            _audit(request, 'TEST_PARAMETER_UNMAPPED', test, {'parameter': code})
+            messages.success(request, f'{code} was removed from this test format. The parameter stays in the catalogue.')
             return redirect(f'/catalog/tests/?test={test.pk}')
         if action == 'save_range':
             return _save_reference_range(request, test)
         if action == 'delete_range':
-            param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'), test=test)
+            param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'))
             row = get_object_or_404(ReferenceRange, pk=request.POST.get('range'), parameter=param)
             row.delete()
             messages.success(request, 'Reference range removed.')
@@ -269,6 +321,12 @@ def _save_test(request, test):
         exclude_pk=test.pk if test else None,
     )
     department = _text(request.POST, 'department') or 'PATHOLOGY'
+    discipline = (_text(request.POST, 'discipline') or 'GENERAL').upper()
+    if discipline not in (
+        'GENERAL', 'CHEMISTRY', 'HAEMATOLOGY', 'MICROBIOLOGY',
+        'HISTOPATHOLOGY', 'CYTOPATHOLOGY', 'IMMUNOLOGY', 'ENDOCRINOLOGY',
+    ):
+        discipline = 'GENERAL'
     department_code = _text(request.POST, 'department_code') or '1'
     if len(department_code) != 1 or not department_code.isdigit():
         raise ValidationError('Department code must be a single digit.')
@@ -304,7 +362,7 @@ def _save_test(request, test):
     is_active = _checked(request.POST, 'is_active') if request.POST.get('is_active_submitted') or test else True
     if test is None:
         test = Test(
-            name=name, department=department, department_code=department_code,
+            name=name, department=department, department_code=department_code, discipline=discipline,
             service_group=group, specimen_type=specimen_type, collection_requirements=collection_requirements,
             sample_volume=sample_volume, handling_instructions=handling_instructions,
             default_workflow_code=default_workflow_code, tat_target_minutes=tat_target_minutes,
@@ -321,6 +379,7 @@ def _save_test(request, test):
         test.name = name
         test.department = department
         test.department_code = department_code
+        test.discipline = discipline
         test.service_group = group
         test.specimen_type = specimen_type
         test.collection_requirements = collection_requirements
@@ -574,19 +633,21 @@ def _save_parameter(request, test):
         critical_comment_required=critical_comment_required,
     )
     if param_id:
-        param = get_object_or_404(TestParameter, pk=param_id, test=test)
-        if TestParameter.objects.filter(test=test, code__iexact=code).exclude(pk=param.pk).exists():
-            raise ValidationError('That parameter code already exists on this test.')
+        param = get_object_or_404(TestParameter, pk=param_id)
+        if TestParameter.objects.filter(code__iexact=code).exclude(pk=param.pk).exists():
+            raise ValidationError('That parameter code is already in the catalogue.')
         for key, value in fields.items():
             setattr(param, key, value)
         param.is_required = _checked(request.POST, 'is_required')
         param.save()
         action = 'TEST_PARAMETER_UPDATED'
     else:
-        if TestParameter.objects.filter(test=test, code__iexact=code).exists():
-            raise ValidationError('That parameter code already exists on this test.')
-        param = TestParameter.objects.create(test=test, is_required=is_required, **fields)
+        if TestParameter.objects.filter(code__iexact=code).exists():
+            raise ValidationError('That parameter code is already in the catalogue.')
+        param = TestParameter.objects.create(test=None, is_required=is_required, **fields)
         action = 'TEST_PARAMETER_CREATED'
+    from laboratory.formats import ensure_test_format, map_parameter
+    map_parameter(ensure_test_format(test), param)
     _audit(request, action, param, {'test': test.code, 'parameter': param.code})
     messages.success(request, f'Parameter {param.code} was saved.')
     return redirect(f'/catalog/tests/?test={test.pk}')
@@ -604,7 +665,7 @@ def _decimal_or_none(raw, label):
 
 
 def _save_reference_range(request, test):
-    param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'), test=test)
+    param = get_object_or_404(TestParameter, pk=request.POST.get('parameter'))
     sex = _text(request.POST, 'sex')
     if sex not in dict(ReferenceRange.SEX):
         sex = ''
@@ -740,17 +801,33 @@ def _save_service_group(request, group):
 
 # --- Referral doctors ----------------------------------------------------
 
+def _visible_centres(user):
+    centres = Centre.objects.filter(is_active=True).order_by('name')
+    if is_platform_admin(user):
+        return centres
+    return centres.filter(user_access__user=user, user_access__can_view=True).distinct()
+
+
+def _doctor_in_scope(user, doctor):
+    if is_platform_admin(user):
+        return True
+    return _visible_centres(user).filter(pk=doctor.centre_id).exists()
+
+
 def build_doctors_context(request):
     from django.contrib.auth import get_user_model
     query = _text(request.GET, 'q')
     status = request.GET.get('status') or 'all'
     centre_id = request.GET.get('centre') or ''
+    centres = _visible_centres(request.user)
     rows = (
         ReferralDoctor.objects.select_related('centre', 'onboarded_by')
         .prefetch_related('centres')
         .annotate(institution_count=Count('institutions', distinct=True))
         .order_by('last_name', 'first_name')
     )
+    if not is_platform_admin(request.user):
+        rows = rows.filter(centre_id__in=centres.values('pk'))
     if query:
         rows = rows.filter(
             Q(doctor_code__icontains=query) | Q(first_name__icontains=query) | Q(last_name__icontains=query)
@@ -768,6 +845,8 @@ def build_doctors_context(request):
             .filter(pk=selected_id)
             .first()
         )
+        if selected and not _doctor_in_scope(request.user, selected):
+            selected = None
     User = get_user_model()
     return {
         'directory': paginate(request, rows, 'page'),
@@ -776,7 +855,7 @@ def build_doctors_context(request):
         'status': status,
         'centre_id': centre_id,
         'selected': selected,
-        'centres': Centre.objects.filter(is_active=True).order_by('name'),
+        'centres': centres,
         'staff': User.objects.filter(is_active=True).order_by('first_name', 'last_name', 'username'),
         'commission_types': ReferralDoctor._meta.get_field('commission_type').choices,
     }
@@ -788,6 +867,8 @@ def handle_doctors_post(request):
         if action == 'create':
             return _save_doctor(request, None)
         doctor = get_object_or_404(ReferralDoctor, pk=request.POST.get('doctor'))
+        if not _doctor_in_scope(request.user, doctor):
+            raise PermissionDenied('That referral doctor is outside your centres.')
         if action == 'update':
             return _save_doctor(request, doctor)
         if action == 'deactivate':
@@ -805,6 +886,9 @@ def handle_doctors_post(request):
             messages.success(request, f'{doctor.doctor_code} is active again.')
             return redirect(f'/catalog/doctors/?doctor={doctor.pk}')
         if action == 'delete':
+            if not is_platform_admin(request.user):
+                messages.error(request, 'Only a platform administrator can delete a referral doctor. Deactivate the doctor instead.')
+                return redirect(f'/catalog/doctors/?doctor={doctor.pk}')
             if doctor.is_default_placeholder:
                 raise ValidationError('DEFAULT DOCTOR cannot be deleted. It is required for unknown referrals.')
             return _try_delete(request, doctor, 'catalog-doctors', doctor.doctor_code)
@@ -864,7 +948,11 @@ def _limited_digits(raw, *, label, limit):
 def _save_doctor(request, doctor):
     from django.contrib.auth import get_user_model
     from referrals.codes import allocate_doctor_code
-    centre = get_object_or_404(Centre, pk=request.POST.get('centre'))
+    centre = get_object_or_404(Centre, pk=request.POST.get('centre'), is_active=True)
+    if not _visible_centres(request.user).filter(pk=centre.pk).exists():
+        raise ValidationError('Choose a centre you can work in.')
+    if doctor and not _doctor_in_scope(request.user, doctor):
+        raise PermissionDenied('That referral doctor is outside your centres.')
     if doctor and doctor.is_default_placeholder and doctor.centre_id != centre.pk:
         raise ValidationError('DEFAULT DOCTOR stays on its home centre.')
     first_name = _text(request.POST, 'first_name')
@@ -885,6 +973,8 @@ def _save_doctor(request, doctor):
         onboarded_by = get_user_model().objects.filter(pk=onboarded_id, is_active=True).first()
         if onboarded_by is None:
             raise ValidationError('Choose the staff member who introduced this doctor.')
+    elif not is_platform_admin(request.user):
+        onboarded_by = request.user
     if request.POST.get('appear_on_reports_submitted'):
         appear_on_reports = _checked(request.POST, 'appear_on_reports')
     elif doctor is None:
@@ -911,7 +1001,10 @@ def _save_doctor(request, doctor):
         'appear_on_reports': False if (doctor and doctor.is_default_placeholder) else appear_on_reports,
         'is_active': _checked(request.POST, 'is_active') if doctor or request.POST.get('is_active_submitted') else True,
     }
+    visible_ids = set(_visible_centres(request.user).values_list('pk', flat=True))
     assigned = list(Centre.objects.filter(pk__in=request.POST.getlist('centres'), is_active=True))
+    if any(centre_row.pk not in visible_ids for centre_row in assigned):
+        raise ValidationError('You can only assign centres you can view.')
     if doctor is None:
         if ReferralDoctor.objects.filter(doctor_code__iexact=doctor_code).exists():
             raise ValidationError('A doctor with that code already exists.')
@@ -1295,6 +1388,14 @@ def _save_centre(request, centre):
         'require_patient_form': _checked(request.POST, 'require_patient_form'),
         'is_active': _checked(request.POST, 'is_active') if centre or request.POST.get('is_active_submitted') else True,
     }
+    if request.POST.get('discipline_desks_submitted'):
+        fields['allow_histopathology'] = _checked(request.POST, 'allow_histopathology')
+        fields['allow_cytopathology'] = _checked(request.POST, 'allow_cytopathology')
+        fields['allow_microbiology'] = _checked(request.POST, 'allow_microbiology')
+    elif centre is None:
+        fields['allow_histopathology'] = True
+        fields['allow_cytopathology'] = True
+        fields['allow_microbiology'] = True
     previous_part_paid = bool(centre.allow_part_paid_processing) if centre is not None else False
     with transaction.atomic():
         if centre is None:
@@ -1344,6 +1445,9 @@ def _save_centre(request, centre):
                 'require_patient_form': centre.require_patient_form,
                 'allow_same_user_radiology_approval': centre.allow_same_user_radiology_approval,
                 'allow_part_paid_processing': centre.allow_part_paid_processing,
+                'allow_histopathology': centre.allow_histopathology,
+                'allow_cytopathology': centre.allow_cytopathology,
+                'allow_microbiology': centre.allow_microbiology,
             },
             centre=centre,
         )

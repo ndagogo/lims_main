@@ -139,6 +139,19 @@ class SupportEvent(TimeStampedModel):
         ordering = ['created_at']
 
 
+class PatientPortalCode(TimeStampedModel):
+    """One-time code for issuing a portal password. Only the hash is stored."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    patient = models.ForeignKey('patients.Patient', on_delete=models.CASCADE, related_name='portal_codes')
+    code_hash = models.CharField(max_length=256)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        indexes = [models.Index(fields=['patient', 'expires_at'])]
+
+
 class PhysicianInvite(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     doctor = models.ForeignKey('referrals.ReferralDoctor', on_delete=models.CASCADE, related_name='invites')

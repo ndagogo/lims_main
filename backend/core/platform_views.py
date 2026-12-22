@@ -2,6 +2,8 @@
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 
+from communications.gateway_screen import build_messaging_context, handle_messaging_post
+from communications.report_screen import build_delivery_report_context
 from core.platform_admin import (
     build_analyzer_mappings_context, build_analyzer_messages_context, build_analyzers_context,
     build_audit_context, build_bill_amendments_context, build_gateways_context, build_hub_context,
@@ -170,8 +172,18 @@ def platform_refunds(request):
 
 
 @login_required
+def platform_messaging(request):
+    return _screen(request, template='platform/messaging.html', builder=build_messaging_context, handler=handle_messaging_post)
+
+
+@login_required
 def platform_notification_templates(request):
     return _screen(request, template='platform/notification_templates.html', builder=build_notification_templates_context, handler=handle_notification_templates_post)
+
+
+@login_required
+def platform_delivery_reports(request):
+    return _screen(request, template='platform/delivery_reports.html', builder=build_delivery_report_context)
 
 
 @login_required

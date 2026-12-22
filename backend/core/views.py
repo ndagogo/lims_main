@@ -25,7 +25,8 @@ from billing.workspace import (
 from communications.reports import build_operations_summary, build_work_queues
 from core.access import (
     allowed_workspaces, can_access_platform_controls, can_change_referring_doctor,
-    can_edit_bill, can_modify_patient_data, can_refund_payment, can_set_part_paid_policy,
+    can_edit_bill, can_manage_referral_doctors, can_modify_patient_data, can_refund_payment,
+    can_set_part_paid_policy, can_view_daily_collections,
     is_accountant, is_platform_admin, require_workspace,
 )
 from core.administration import build_role_context, build_user_context, handle_role_post, handle_user_post, superuser_only
@@ -59,6 +60,7 @@ from referrals.remap import (
 )
 from laboratory.models import StatType, Tariff, TestPrice
 from communications.messaging import EVENT_REGISTRATION_SUCCESS, notify_patient, notify_referral_received
+from portals.access import delivery_summary, issue_portal_password, send_portal_password
 from patients.registration import (
     PHONE_CODES, apply_guardian, apply_notification_prefs, apply_visit_details, normalize_phone_digits,
     patient_values, validate_local_phone, validate_optional_email,
@@ -211,6 +213,8 @@ def account_profile(request):
             user.license_authority = (request.POST.get('license_authority') or '').strip()[:120]
             user.phone_work = (request.POST.get('phone_work') or '').strip()[:30]
             user.phone_mobile = (request.POST.get('phone_mobile') or '').strip()[:30]
+            from core.administration import apply_staff_notification_prefs
+            apply_staff_notification_prefs(user, request.POST)
             user.office_extension = (request.POST.get('office_extension') or '').strip()[:20]
             user.bio = (request.POST.get('bio') or '').strip()
 
@@ -331,6 +335,15 @@ def catalog_formats(request):
 
 
 @login_required
+def catalog_microbiology(request):
+    platform_admin_only(request)
+    from core.catalog import build_microbiology_context, handle_microbiology_post
+    if request.method == 'POST':
+        return handle_microbiology_post(request)
+    return render(request, 'catalog/microbiology.html', build_microbiology_context(request))
+
+
+@login_required
 def catalog_lab_templates(request):
     platform_admin_only(request)
     from core.catalog import _save_report_format, build_lab_template_context
@@ -364,7 +377,8 @@ def catalog_service_groups(request):
 
 @login_required
 def catalog_doctors(request):
-    platform_admin_only(request)
+    if not can_manage_referral_doctors(request.user):
+        raise PermissionDenied('You do not have access to referral doctors.')
     if request.method == 'POST':
         return handle_doctors_post(request)
     return render(request, 'catalog/doctors.html', build_doctors_context(request))
@@ -584,6 +598,7 @@ def patient_registration(request):
                 apply_visit_details(visit, request.POST)
                 invoice = process_registration(visit, request.user, request.POST)
                 _store_document(request, visit)
+                display = issue_portal_password(patient)
                 from patients.visit_audit import record_visit_audit
                 record_visit_audit(
                     request, visit, action='PATIENT_REGISTERED',
@@ -594,15 +609,28 @@ def patient_registration(request):
                     },
                     new_values={'uhid': patient.uhid, 'visit_id': visit.visit_id, 'status': visit.status},
                 )
-            notify_patient(
-                event_key=EVENT_REGISTRATION_SUCCESS,
-                visit=visit,
-                user=request.user,
-                idempotency_key=f'registration-success:{visit.pk}',
-                extra={'invoice_number': invoice.invoice_number},
+            notes = []
+            try:
+                from communications.inbox import announce, record_patient_event
+                announce(lambda: record_patient_event(
+                    visit, EVENT_REGISTRATION_SUCCESS, idempotency_key=f'registration-success:{visit.pk}',
+                ))
+                notify_referral_received(visit, user=request.user)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Registration notice failed')
+            try:
+                notes = send_portal_password(patient, visit, display, user=request.user)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Portal password delivery failed')
+            messages.success(
+                request,
+                f'Processed. UHID {patient.uhid}, visit {visit.visit_id}. '
+                f'The portal sign-in was sent to the patient and is not shown here. {delivery_summary(notes)} '
+                f'The patient replaces it on first sign-in. Outstanding due {invoice.invoice_number} is {format_naira(invoice.total)}.',
             )
-            notify_referral_received(visit, user=request.user)
-            messages.success(request, f'Processed. UHID {patient.uhid}, visit {visit.visit_id}. Outstanding due {invoice.invoice_number} is {format_naira(invoice.total)}.')
+            return redirect('patient-registration')
         except ValidationError as exc:
             messages.error(request, ' '.join(exc.messages))
         except ValueError as exc:
@@ -1017,6 +1045,34 @@ def accounts_workspace(request):
             return redirect('payment-receipt', pk=result[2])
         return redirect('accounts-workspace')
     return render(request, 'billing/accounts.html', build_accounts_context(request))
+
+
+@login_required
+def daily_collections(request):
+    """Centre-scoped daily sales. Marketers see totals, not the cashier desk or patient receipts."""
+    if not can_view_daily_collections(request.user):
+        raise PermissionDenied('You do not have access to daily sales.')
+    from billing.reports import build_accountant_report
+    report = build_accountant_report(
+        request.user,
+        period=request.GET.get('period') or 'daily',
+        centre_id=request.GET.get('centre') or None,
+        start=request.GET.get('start'),
+        end=request.GET.get('end'),
+    )
+    return render(request, 'billing/daily_collections.html', {
+        'period': report['period'],
+        'period_label': report['period_label'],
+        'period_choices': report['period_choices'],
+        'start_date': report['start_date'],
+        'end_date': report['end_date'],
+        'centres': report['centres'],
+        'centre_id': report['centre_id'],
+        'kpis': report['kpis'],
+        'daily_collections': report['daily_collections'],
+        'payments_by_centre': report['payments_by_centre'],
+        'payments_by_method': report['payments_by_method'],
+    })
 
 
 @login_required

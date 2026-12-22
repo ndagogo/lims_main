@@ -214,6 +214,10 @@ EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
 ERROR_ALERT_EMAIL_TIMEOUT = int(os.getenv("ERROR_ALERT_EMAIL_TIMEOUT", "8"))
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "results@hfdn.local")
+# Optional dedicated key for messaging passwords saved in the database.
+# When empty, the application secret is used. Set this before production so a later
+# secret rotation does not make saved SMS and mail passwords unreadable.
+MESSAGING_FERNET_KEY = os.getenv("MESSAGING_FERNET_KEY", "").strip()
 SMS_PROVIDER_URL = os.getenv("SMS_PROVIDER_URL", "").strip()
 SMS_PROVIDER_TOKEN = os.getenv("SMS_PROVIDER_TOKEN", "").strip()
 WHATSAPP_PROVIDER_URL = os.getenv("WHATSAPP_PROVIDER_URL", "").strip()

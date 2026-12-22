@@ -40,7 +40,6 @@ _KEY_BY_LABEL.update({
     'recommendation': 'follow_up',
     'follow up': 'follow_up',
     'follow-up': 'follow_up',
-    'exam': 'findings',
     'finding': 'findings',
     'techniques': 'technique',
 })
@@ -194,6 +193,100 @@ def map_sections_to_fields(sections):
     if composed.strip():
         fields['findings'] = composed
     return fields
+
+
+def patient_visible_sections(report):
+    """Sections a patient should read, with formatting kept and empty blocks dropped.
+
+    A composed findings document is split into its headings so the portal does not
+    show the raw tags, and a blank Impression field is not repeated above it.
+    """
+    rows = []
+    for row in sections_from_report(report):
+        html = row.get('html') or ''
+        if _looks_like_sectioned_html(html):
+            split = _split_legacy_html(html)
+            if len(split) >= 2:
+                rows.extend(split)
+                continue
+        rows.append(row)
+    addendum = (getattr(report, 'addendum', '') or '').strip()
+    if addendum:
+        rows.append({'key': 'addendum', 'label': 'Addendum', 'html': addendum})
+
+    visible = []
+    seen = set()
+    for row in rows:
+        key = row.get('key') or row.get('label') or ''
+        label = (row.get('label') or '').strip()
+        body = _drop_trailing_labels(_strip_repeated_heading(row.get('html') or '', label))
+        cleaned = _portal_html(body)
+        if not cleaned or key in seen:
+            continue
+        seen.add(key)
+        visible.append({'label': label, 'html': cleaned})
+    return visible
+
+
+def _strip_repeated_heading(html, label):
+    body = (html or '').strip()
+    if not body or not label:
+        return body
+    names = [label.strip()]
+    aliases = {
+        'clinical information': ['clinical indication', 'indication'],
+        'follow-up': ['follow up', 'recommendations', 'recommendation'],
+        'findings': ['exam'],
+    }
+    names.extend(aliases.get(label.strip().lower(), []))
+    for name in names:
+        label_re = re.escape(name).replace(r'\ ', r'\s+')
+        patterns = [
+            rf'(?is)^\s*<p[^>]*>\s*<(?:strong|b)>\s*{label_re}\s*:?\s*</(?:strong|b)>\s*</p>\s*',
+            rf'(?is)^\s*<(?:strong|b)>\s*{label_re}\s*:?\s*</(?:strong|b)>\s*',
+            rf'(?is)^\s*{label_re}\s*:\s*',
+        ]
+        for pattern in patterns:
+            updated = re.sub(pattern, '', body, count=1)
+            if updated != body:
+                return updated.strip()
+    return body
+
+
+def _trim_empty_paragraphs(html):
+    return re.sub(r'(?is)(?:\s*<p[^>]*>\s*</p>\s*|\s*<p[^>]*>\s*)+$', '', html or '').strip()
+
+
+def _drop_trailing_labels(html):
+    """Remove heading-only leftovers such as 'Findings:' with no text after them."""
+    pattern = re.compile(
+        r'(?is)(?:<p[^>]*>\s*)?'
+        r'(?:findings|impression|clinical information|technique|comparison|exam)\s*:?\s*'
+        r'(?:</p>\s*)?(?:<p[^>]*>\s*</p>\s*|\s*<p[^>]*>\s*)*$'
+    )
+    body = _trim_empty_paragraphs(html)
+    while True:
+        updated = _trim_empty_paragraphs(pattern.sub('', body))
+        if updated == body:
+            return body
+        body = updated
+
+
+def _portal_html(raw):
+    """Keep report formatting and drop scripts. Plain text keeps its line breaks."""
+    raw = (raw or '').strip()
+    if not raw:
+        return ''
+    if '<' not in raw:
+        from django.utils.html import linebreaks
+        return linebreaks(raw)
+    from django.core.exceptions import ValidationError
+    from laboratory.interpretation import sanitize_interpretation
+    try:
+        cleaned = sanitize_interpretation(raw)
+    except ValidationError:
+        cleaned = sanitize_interpretation(raw[:15000])
+    return _trim_empty_paragraphs(cleaned)
 
 
 def sections_from_report(report):

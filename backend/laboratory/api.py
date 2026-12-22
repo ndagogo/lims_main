@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from rest_framework import viewsets, status
@@ -433,10 +434,16 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
         instrument_name=(data.get('instrument_name') or '').strip()[:120]
         if sample.order.test.comments_required and not narrative:
             raise ValidationError({'narrative': 'This test requires a clinical comment / narrative.'})
-        catalogue = list(sample.order.test.parameters.filter(is_active=True))
+        paired = template_parameters(template, sample.order.test)
+        catalogue = [parameter for parameter, _field in paired]
+        allowed_ids = {parameter.pk for parameter in catalogue}
         from .services import apply_calculated_parameters, classify_value, format_numeric
+        from .profile_entry import profile_allows_extras, store_profile_entry
         apply_calculated_parameters(catalogue, values)
-        if not values and not narrative:
+        has_profile_extra = profile_allows_extras(template) and (
+            data.get('kit_rows') or data.get('sections') or data.get('susceptibility')
+        )
+        if not values and not narrative and not has_profile_extra:
             raise ValidationError('Enter at least one parameter value or a narrative before saving.')
         with transaction.atomic():
             if not existing_result:
@@ -456,16 +463,23 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
                     instrument_name=instrument_name, entered_by=request.user, status='DRAFT',
                 )
             for row in values:
-                try: parameter=TestParameter.objects.get(pk=row['parameter'],test=sample.order.test)
-                except (TestParameter.DoesNotExist,KeyError,TypeError,ValueError): raise ValidationError({'values':'Each parameter must belong to the sample test.'})
+                try:
+                    parameter = TestParameter.objects.get(pk=row['parameter'])
+                except (TestParameter.DoesNotExist, KeyError, TypeError, ValueError):
+                    raise ValidationError({'values': 'Each parameter must be mapped on this test format.'})
+                if parameter.pk not in allowed_ids:
+                    raise ValidationError({'values': 'Each parameter must be mapped on this test format.'})
                 if parameter.result_type == 'SECTION':
                     continue
                 raw_value = str(row.get('value', '')).strip()
                 if parameter.result_type in ('NUMBER', 'TABLE', 'CALCULATED') and raw_value:
                     raw_value = format_numeric(raw_value, parameter.decimal_places)
-                if parameter.choices and parameter.result_type in ('CHOICE', 'QUALITATIVE', 'BOOLEAN'):
-                    allowed = {str(c) for c in parameter.choices}
-                    if raw_value and raw_value not in allowed:
+                if parameter.result_type in ('CHOICE', 'QUALITATIVE', 'BOOLEAN'):
+                    allowed = {str(c) for c in (parameter.choices or [])}
+                    for help_row in parameter.help_values.filter(is_active=True):
+                        allowed.add(help_row.code)
+                        allowed.add(help_row.printed_text)
+                    if allowed and raw_value and raw_value not in allowed:
                         raise ValidationError({'values': f'{parameter.code} must be one of: {", ".join(sorted(allowed))}.'})
                 if parameter.choices and parameter.result_type == 'MULTI_CHOICE' and raw_value:
                     allowed = {str(c) for c in parameter.choices}
@@ -515,6 +529,7 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
             if missing:
                 codes = list(TestParameter.objects.filter(pk__in=missing).values_list('code', flat=True))
                 raise ValidationError({'values': 'Missing required parameter values: ' + ', '.join(codes or map(str, missing))})
+            store_profile_entry(result, data)
             set_status(sample,request,'RESULT_ENTERED','RESULT_ENTERED')
         return Response(LabResultSerializer(result,context={'request':request}).data,status=201)
 class SampleBatchViewSet(viewsets.ModelViewSet):
@@ -729,7 +744,18 @@ class SampleBatchViewSet(viewsets.ModelViewSet):
                 batch.save(update_fields=['status', 'received_at', 'received_by', 'updated_at'])
         batch.refresh_from_db()
         return Response(SampleBatchSerializer(batch).data)
-class TestParameterViewSet(viewsets.ReadOnlyModelViewSet): queryset=TestParameter.objects.all(); serializer_class=TestParameterSerializer; permission_classes=[IsAuthenticated]; filterset_fields=['test']
+class TestParameterViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = TestParameterSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        qs = TestParameter.objects.all()
+        test_id = (self.request.query_params.get('test') or '').strip()
+        if test_id:
+            qs = qs.filter(
+                Q(test_id=test_id) | Q(template_fields__template__test_id=test_id)
+            ).distinct()
+        return qs
 class ResultTemplateViewSet(viewsets.ReadOnlyModelViewSet): queryset=ResultTemplate.objects.filter(is_active=True); serializer_class=ResultTemplateSerializer; permission_classes=[IsAuthenticated]; filterset_fields=['test']
 class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class=LabResultSerializer; permission_classes=[IsAuthenticated]; filterset_fields=['status','sample__centre','sample__order__test']; search_fields=['sample__sample_id','sample__order__visit__visit_id']
@@ -1012,11 +1038,16 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
             result.version += 1
             result.status='AMENDED'
             result.save(update_fields=['narrative', 'version', 'status', 'updated_at'])
+            from .templates_svc import resolve_entry_template, template_parameters
+            amend_template = result.template or resolve_entry_template(result.sample.order.test)
+            amend_allowed = {item.pk for item, _field in template_parameters(amend_template, result.sample.order.test)}
             for row in request.data.get('values') or []:
                 try:
-                    parameter=TestParameter.objects.get(pk=row['parameter'], test=result.sample.order.test)
+                    parameter = TestParameter.objects.get(pk=row['parameter'])
                 except (TestParameter.DoesNotExist, KeyError, TypeError):
-                    raise ValidationError({'values': 'Each parameter must belong to the sample test.'})
+                    raise ValidationError({'values': 'Each parameter must be mapped on this test format.'})
+                if parameter.pk not in amend_allowed:
+                    raise ValidationError({'values': 'Each parameter must be mapped on this test format.'})
                 ResultValue.objects.update_or_create(result=result, parameter=parameter, defaults={'value': str(row.get('value', '')), 'flag': str(row.get('flag', ''))[:20]})
             activity(result.sample, request, 'RESULT_AMENDED', result.sample.status, reason)
         return Response(LabResultSerializer(result).data)

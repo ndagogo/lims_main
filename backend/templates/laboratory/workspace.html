@@ -8,6 +8,9 @@
   <div class="d-flex gap-2 mt-3">
     {% if can_modify_result %}<a class="btn btn-outline-dark btn-sm" href="{% url 'result-modify' %}">Modified approvals</a>{% endif %}
     {% if can_dispatch %}<a class="btn btn-outline-dark btn-sm" href="{% url 'result-dispatch' %}">Result dispatch</a>{% endif %}
+    {% for desk in discipline_desks %}
+      <a class="btn btn-outline-dark btn-sm" href="{% url 'laboratory-discipline-desk' desk.slug %}">{{ desk.label }}</a>
+    {% endfor %}
   </div>
 </div>
 

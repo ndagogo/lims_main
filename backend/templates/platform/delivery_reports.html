@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Delivery reports | Platform{% endblock %}
+{% block content %}
+{% include "platform/_header.html" with section_label="Notifications" title="Delivery reports" subtitle="Every message this platform handed to a provider. SMS handset status is read from Multitexter." %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+  <div class="btn-group" role="group" aria-label="Channel">
+    {% for value, label in channels %}
+    <a class="btn btn-sm {% if channel == value %}btn-dark{% else %}btn-outline-dark{% endif %}" href="?channel={{ value }}{% if start %}&start={{ start }}{% endif %}{% if end %}&end={{ end }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  {% if channel == 'SMS' %}
+  <div class="small">{% if balance %}SMS balance: <strong>{{ balance }}</strong>{% elif balance_error %}<span class="text-danger">{{ balance_error }}</span>{% endif %}</div>
+  {% endif %}
+</div>
+{% if report_error %}<div class="alert alert-warning py-2 small">Delivery status could not be refreshed. {{ report_error }}</div>{% endif %}
+{% if channel != 'SMS' %}<p class="small muted">Email and WhatsApp do not have a delivery-receipt API on this account. Accepted means the send was handed off. It does not mean the person opened it.</p>{% endif %}
+<form method="get" class="card p-3 mb-3 row g-2 align-items-end">
+  <input type="hidden" name="channel" value="{{ channel }}">
+  <div class="col-md-3"><label class="form-label">Start date</label><input type="date" name="start" value="{{ start }}" class="form-control"></div>
+  <div class="col-md-3"><label class="form-label">End date</label><input type="date" name="end" value="{{ end }}" class="form-control"></div>
+  <div class="col-md-4"><label class="form-label">Recipient or message</label><input name="q" value="{{ query }}" class="form-control"></div>
+  <div class="col-md-2"><button class="btn btn-outline-dark" type="submit">Apply filters</button></div>
+</form>
+{% if selected %}
+<section class="card p-4 mb-3" id="message-detail">
+  <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+    <h2 class="h5 mb-0">Message details</h2>
+    <a class="btn btn-sm btn-outline-secondary" href="?channel={{ channel }}{% if start %}&start={{ start }}{% endif %}{% if end %}&end={{ end }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}">Close</a>
+  </div>
+  <dl class="row small mb-3">
+    <div class="col-md-3"><dt>Status</dt><dd>{{ selected.actual_status|title }}</dd></div>
+    <div class="col-md-3"><dt>Channel</dt><dd>{{ selected.get_channel_display }}</dd></div>
+    <div class="col-md-3"><dt>Sender</dt><dd>{{ selected.sender_name|default:"—" }}</dd></div>
+    <div class="col-md-3"><dt>Recipient</dt><dd>{{ selected.recipient }}</dd></div>
+    <div class="col-md-3"><dt>Centre</dt><dd>{{ selected.centre.code }} — {{ selected.centre.name }}</dd></div>
+    <div class="col-md-3"><dt>Sent on</dt><dd>{{ selected.sent_at|default:selected.created_at }}</dd></div>
+    <div class="col-md-3"><dt>Visit</dt><dd>{% if selected.visit_id %}{{ selected.visit.visit_id }}{% else %}—{% endif %}</dd></div>
+    <div class="col-md-3"><dt>Provider reference</dt><dd>{{ selected.provider_message_id|default:"—" }}</dd></div>
+    {% if selected.subject %}<div class="col-12"><dt>Subject</dt><dd>{{ selected.subject }}</dd></div>{% endif %}
+    {% if selected.last_error %}<div class="col-12"><dt>Provider note</dt><dd class="text-danger">{{ selected.last_error }}</dd></div>{% endif %}
+  </dl>
+  <h3 class="h6">Full message</h3>
+  <div class="border rounded p-3 bg-light" style="white-space: pre-wrap;">{{ selected.body }}</div>
+</section>
+{% endif %}
+<div class="card p-3">
+  <table class="table align-middle mb-0">
+    <thead><tr><th>Status</th><th>Sender</th><th>Recipient</th><th>Message</th><th>Sent on</th><th>Centre</th><th></th></tr></thead>
+    <tbody>
+      {% for row in directory %}
+      <tr>
+        <td>
+          {% with word=row.actual_status|upper %}
+          <span class="badge {% if word == 'DELIVERED' %}text-bg-success{% elif word == 'FAILED' or word == 'UNDELIVERED' or word == 'REJECTED' or word == 'EXPIRED' %}text-bg-danger{% elif word == 'SENT' %}text-bg-primary{% else %}text-bg-secondary{% endif %}">{{ row.actual_status|title }}</span>
+          {% endwith %}
+          {% if row.provider_message_id %}<div class="small muted">{{ row.provider_message_id }}</div>{% endif %}
+          {% if row.last_error and row.status == 'FAILED' %}<div class="small text-danger">{{ row.last_error|truncatechars:80 }}</div>{% endif %}
+        </td>
+        <td>{{ row.sender_name|default:"—" }}</td>
+        <td>{{ row.recipient }}</td>
+        <td class="small">{{ row.body|truncatechars:80 }}</td>
+        <td class="small text-nowrap">{{ row.sent_at|default:row.created_at }}</td>
+        <td>{{ row.centre.code }}</td>
+        <td class="text-nowrap">
+          <a class="btn btn-sm btn-outline-dark" href="?channel={{ channel }}&message={{ row.pk }}{% if start %}&start={{ start }}{% endif %}{% if end %}&end={{ end }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}">View details</a>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7" class="muted text-center py-3">No {{ channel }} messages in this range.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% include "includes/pagination.html" with page=directory %}
+</div>
+<p class="small muted mt-2">Checked {{ checked_at|date:"d M Y H:i" }}. A handset receipt is shown only when Multitexter reports DELIVERED. Submitted means the SMS was accepted and that receipt is not in yet.</p>
+{% endblock %}

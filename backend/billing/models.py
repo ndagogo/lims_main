@@ -110,7 +110,10 @@ class Payment(TimeStampedModel):
     reversed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        permissions = [('reverse_payment', 'Can reverse a confirmed payment')]
+        permissions = [
+            ('reverse_payment', 'Can reverse a confirmed payment'),
+            ('view_daily_collections', 'Can view daily collections'),
+        ]
     def save(self, *args, **kwargs):
         if self.amount <= 0: raise ValidationError('Payment amount must be greater than zero.')
         if self.pk:

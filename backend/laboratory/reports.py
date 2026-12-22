@@ -188,12 +188,6 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
             pdf.drawString(margin, y, chunk)
             y -= 12
         y -= 4
-    captions = (
-        tpl.get('column_caption_1') or 'TEST DESCRIPTION',
-        tpl.get('column_caption_2') or 'RESULT',
-        tpl.get('column_caption_3') or 'UNITS',
-        tpl.get('column_caption_4') or 'BIOLOGICAL REFERENCE INTERVAL',
-    )
     report_title = (tpl.get('report_title') or sample.order.test.name or '').strip()
     accent = _hex_rgb(fmt.get('accent_color') or '#0f766e')
     if report_title:
@@ -202,112 +196,11 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
         pdf.drawString(margin, y, report_title.upper()[:90])
         pdf.setFillColorRGB(0, 0, 0)
         y -= 16
-    # Five columns on every result: description, result, units, reference, method.
-    # The reference caption wraps onto a second line so it is not cut off.
-    usable = width - (2 * margin)
-    col_name = usable * 0.22
-    col_value = usable * 0.11
-    col_unit = usable * 0.13
-    col_range = usable * 0.30
-    col_method = usable - col_name - col_value - col_unit - col_range
-    value_x = margin + col_name
-    unit_x = value_x + col_value
-    range_x = unit_x + col_unit
-    method_x = range_x + col_range
-    header_size = max(7, size - 2)
-    header_bits = [
-        (margin + 2, _wrap_header(pdf, captions[0], bold, header_size, col_name - 6)),
-        (value_x, _wrap_header(pdf, captions[1], bold, header_size, col_value - 4)),
-        (unit_x, _wrap_header(pdf, captions[2], bold, header_size, col_unit - 4)),
-        (range_x, _wrap_header(pdf, captions[3], bold, header_size, col_range - 6)),
-        (method_x, _wrap_header(pdf, 'Method', bold, header_size, col_method - 4)),
-    ]
-    line_count = max((len(lines) for _x, lines in header_bits), default=1)
-    line_gap = header_size + 2
-    bar_h = 8 + (line_gap * line_count)
-    pdf.setFillColorRGB(0.945, 0.953, 0.96)
-    pdf.rect(margin, y - (bar_h - header_size), usable, bar_h, fill=1, stroke=0)
-    pdf.setFillColorRGB(*_hex_rgb(fmt.get('primary_color') or '#102033'))
-    pdf.setFont(bold, header_size)
-    for x, lines in header_bits:
-        for index, line in enumerate(lines):
-            pdf.drawString(x, y - (index * line_gap), line)
-    pdf.setFillColorRGB(0, 0, 0)
-    y -= bar_h + 4
-    pdf.setFont(font, size)
-    last_section = None
-    for row_snap, row in _ordered_result_rows(result, snap):
-        if row_snap.get('include_in_report') is False:
-            continue
-        if row is not None and row.show_on_report is False:
-            continue
-        if y < body_floor:
-            pdf.showPage()
-            y = height - margin
-            pdf.setFont(font, size)
-        subtitle = (row_snap.get('section_label') or '').strip()
-        if subtitle and subtitle != last_section:
-            pdf.setFillColorRGB(*accent)
-            pdf.setFont(bold, size)
-            pdf.drawString(margin, y, subtitle.upper()[:80])
-            pdf.setFillColorRGB(0, 0, 0)
-            y -= 16
-            last_section = subtitle
-            pdf.setFont(font, size)
-        name = row_snap.get('name') or (row.parameter.name if row else '')
-        # Avoid repeating the section title as a blank parameter row.
-        if subtitle and name and name.strip().lower() == subtitle.strip().lower() and not (
-            (row.value if row else row_snap.get('value')) or ''
-        ).strip():
-            continue
-        value = (row.value if row else row_snap.get('value')) or ''
-        flag = ((row.flag if row else row_snap.get('flag')) or '').upper()
-        unit = row_snap.get('unit') or (row.parameter.unit if row else '')
-        range_text = ''
-        if row_snap.get('show_reference_range', True):
-            from laboratory.services import plain_range_text
-            range_text = plain_range_text(
-                (row.reference_display if row else '') or row_snap.get('matched_display') or ''
-            )
-        method, _position = _row_method(row_snap, row)
-        name_font = bold if row_snap.get('parameter_in_bold') else font
-        name_size = size + (1 if row_snap.get('text_size') == 'BIG' else -1 if row_snap.get('text_size') == 'SMALL' else 0)
-        name_size = max(8, name_size)
-        pdf.setFont(name_font, name_size)
-        pdf.drawString(margin + 2, y, _fit(pdf, name, name_font, name_size, col_name - 8))
-        abnormal = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
-        value_font = bold if abnormal else font
-        pdf.setFont(value_font, size)
-        if abnormal:
-            pdf.setFillColorRGB(0.71, 0.14, 0.09)
-        shown = value
-        if flag in ('LOW', 'CRITICAL_LOW'):
-            shown = f'{shown} L'.strip()
-        elif flag in ('HIGH', 'CRITICAL_HIGH'):
-            shown = f'{shown} H'.strip()
-        pdf.drawString(value_x, y, _fit(pdf, shown, value_font, size, col_value - 6))
-        pdf.setFillColorRGB(0, 0, 0)
-        pdf.setFont(font, size)
-        pdf.drawString(unit_x, y, _fit(pdf, unit or '', font, size, col_unit - 6))
-        pdf.drawString(range_x, y, _fit(pdf, range_text, font, size, col_range - 6))
-        method_size = max(7, size - 2)
-        method_lines = _wrap_header(pdf, method, font, method_size, col_method - 4) if method else []
-        if method_lines:
-            pdf.setFillColorRGB(0.35, 0.32, 0.29)
-            pdf.setFont(font, method_size)
-            for index, line in enumerate(method_lines[:3]):
-                pdf.drawString(method_x, y - (index * (method_size + 2)), line)
-            pdf.setFillColorRGB(0, 0, 0)
-            pdf.setFont(font, size)
-        row_drop = 14
-        if len(method_lines) > 1:
-            row_drop = max(row_drop, 4 + (len(method_lines[:3]) * (method_size + 2)))
-        y -= row_drop
-        y -= 8
-        pdf.setStrokeColorRGB(0.90, 0.89, 0.86)
-        pdf.setLineWidth(0.4)
-        pdf.line(margin, y + 4, width - margin, y + 4)
-        y -= 12
+    y = _draw_result_body(
+        pdf, result, snap, tpl,
+        y=y, margin=margin, width=width, height=height,
+        font=font, bold=bold, size=size, body_floor=body_floor, accent=accent,
+    )
     from laboratory.interpretation import interpretation_html_for_result
     html_interpretation = interpretation_html_for_result(result)
     plain_interpretation = (tpl.get('interpretation') or '').strip()
@@ -408,6 +301,292 @@ def build_result_pdf(result, *, letterhead=True, preview=False):
     return apply_pdf_stationery(raw, fmt)
 
 
+def _draw_result_body(pdf, result, snap, tpl, *, y, margin, width, height, font, bold, size, body_floor, accent):
+    """LEGACY keeps four columns and prints the method beneath or beside the row.
+
+    A non-legacy profile reads stored column roles. The Method column exists only then.
+    """
+    from laboratory.profiles import columns_for, profile_of
+    from laboratory.services import plain_range_text
+
+    profile = profile_of(tpl)
+    columns = columns_for(tpl)
+    usable = width - (2 * margin)
+
+    def ensure(space):
+        nonlocal y
+        if y < body_floor + space:
+            pdf.showPage()
+            y = height - margin
+            pdf.setFont(font, size)
+
+    if columns and profile != 'KEY_VALUE':
+        y = _draw_grid(
+            pdf, result, snap, columns, profile,
+            y=y, margin=margin, width=width, height=height, usable=usable,
+            font=font, bold=bold, size=size, body_floor=body_floor, accent=accent,
+        )
+    elif profile == 'KEY_VALUE':
+        y = _draw_key_values(
+            pdf, result, snap, y=y, margin=margin, width=width, height=height,
+            font=font, bold=bold, size=size, body_floor=body_floor,
+        )
+
+    if profile in ('QUAL_GRID', 'COMPOSITE', 'QUANT_GRID', 'LEGACY'):
+        for kit in snap.get('kit_rows') or []:
+            fields = kit.get('fields') or []
+            if not fields:
+                continue
+            ensure(16)
+            label = fields[0].get('value') or kit.get('group') or ''
+            result_text = fields[1].get('value') if len(fields) > 1 else ''
+            prefix = kit.get('group') or ''
+            pdf.setFont(font, size)
+            pdf.drawString(margin + 2, y, _fit(pdf, f'{prefix} {label}'.strip(), font, size, usable * 0.55))
+            pdf.drawString(margin + usable * 0.58, y, _fit(pdf, str(result_text), font, size, usable * 0.4))
+            y -= 16
+
+    sections = (tpl or {}).get('sections') or []
+    if profile != 'LEGACY':
+        for section in sections:
+            body = (section.get('body') or '').strip()
+            title = (section.get('title') or '').strip()
+            if not body and not title:
+                continue
+            ensure(28)
+            pdf.setFont(bold, size)
+            pdf.drawString(margin, y, title[:90])
+            y -= 14
+            pdf.setFont(font, max(8, size - 1))
+            for chunk in _wrap(body, 95):
+                ensure(14)
+                pdf.drawString(margin, y, chunk)
+                y -= 12
+            y -= 6
+
+    lines = snap.get('susceptibility_lines') or []
+    if lines and profile in ('SUSCEPTIBILITY', 'COMPOSITE'):
+        ensure(36)
+        pdf.setFont(bold, max(8, size - 1))
+        pdf.drawString(margin, y, 'DRUG NAME')
+        pdf.drawString(margin + usable * 0.46, y, 'SUSCEPTIBILITY')
+        pdf.drawString(margin + usable * 0.72, y, 'MIC')
+        y -= 14
+        pdf.setFont(font, size)
+        for line in lines:
+            ensure(16)
+            drug = line.get('antibiotic') or ''
+            call = {'S': 'S', 'I': 'I', 'R': 'R'}.get(line.get('interpretation') or '', line.get('interpretation') or '')
+            organism = line.get('organism') or ''
+            pdf.drawString(margin, y, _fit(pdf, drug, font, size, usable * 0.42))
+            pdf.drawString(margin + usable * 0.46, y, call)
+            pdf.drawString(margin + usable * 0.72, y, _fit(pdf, line.get('mic') or '', font, size, usable * 0.25))
+            y -= 13
+            if organism:
+                pdf.setFont(font, max(8, size - 2))
+                pdf.drawString(margin, y, _fit(pdf, organism, font, max(8, size - 2), usable * 0.8))
+                pdf.setFont(font, size)
+                y -= 12
+        y -= 8
+    return y
+
+
+def _draw_key_values(pdf, result, snap, *, y, margin, width, height, font, bold, size, body_floor):
+    usable = width - (2 * margin)
+
+    def ensure(space):
+        nonlocal y
+        if y < body_floor + space:
+            pdf.showPage()
+            y = height - margin
+            pdf.setFont(font, size)
+
+    for row_snap, row in _ordered_result_rows(result, snap):
+        if row_snap.get('include_in_report') is False:
+            continue
+        if row is not None and row.show_on_report is False:
+            continue
+        name = row_snap.get('name') or (row.parameter.name if row else '')
+        value = (row.value if row else row_snap.get('value')) or ''
+        if not name and not value:
+            continue
+        ensure(16)
+        pdf.setFont(bold, size)
+        pdf.drawString(margin, y, _fit(pdf, name, bold, size, usable * 0.4))
+        pdf.setFont(font, size)
+        pdf.drawString(margin + usable * 0.42, y, _fit(pdf, value, font, size, usable * 0.55))
+        y -= 16
+    return y
+
+
+def _draw_grid(pdf, result, snap, columns, profile, *, y, margin, width, height, usable, font, bold, size, body_floor, accent):
+    from laboratory.services import range_print_lines
+
+    def ensure(space):
+        nonlocal y
+        if y < body_floor + space:
+            pdf.showPage()
+            y = height - margin
+            pdf.setFont(font, size)
+
+    weights = {
+        'NAME': 0.24, 'RESULT': 0.14, 'UNIT': 0.12, 'REFERENCE': 0.28, 'METHOD': 0.22, 'COMMENT': 0.16,
+    }
+    if profile == 'LEGACY':
+        weights = {'NAME': 0.32, 'RESULT': 0.16, 'UNIT': 0.14, 'REFERENCE': 0.38}
+    total = sum(weights.get(column['role'], 0.12) for column in columns) or 1
+    x = margin
+    placed = []
+    for column in columns:
+        col_w = usable * (weights.get(column['role'], 0.12) / total)
+        placed.append({**column, 'x': x, 'width': col_w})
+        x += col_w
+    header_size = max(7, size - 2)
+    header_bits = [
+        (column['x'] + 2, _wrap_header(pdf, column['caption'], bold, header_size, column['width'] - 6))
+        for column in placed
+    ]
+    line_count = max((len(lines) for _x, lines in header_bits), default=1)
+    line_gap = header_size + 2
+    bar_h = 8 + (line_gap * line_count)
+    pdf.setFillColorRGB(0.945, 0.953, 0.96)
+    pdf.rect(margin, y - (bar_h - header_size), usable, bar_h, fill=1, stroke=0)
+    pdf.setFillColorRGB(0.06, 0.13, 0.20)
+    pdf.setFont(bold, header_size)
+    for hx, lines in header_bits:
+        for index, line in enumerate(lines):
+            pdf.drawString(hx, y - (index * line_gap), line)
+    pdf.setFillColorRGB(0, 0, 0)
+    y -= bar_h + 4
+    pdf.setFont(font, size)
+    last_section = None
+    by_role = {column['role']: column for column in placed}
+    for row_snap, row in _ordered_result_rows(result, snap):
+        if row_snap.get('include_in_report') is False:
+            continue
+        if row is not None and row.show_on_report is False:
+            continue
+        ensure(18)
+        subtitle = (row_snap.get('section_label') or '').strip()
+        if subtitle and subtitle != last_section:
+            pdf.setFillColorRGB(*accent)
+            pdf.setFont(bold, size)
+            pdf.drawString(margin, y, subtitle.upper()[:80])
+            pdf.setFillColorRGB(0, 0, 0)
+            y -= 16
+            last_section = subtitle
+            pdf.setFont(font, size)
+        name = row_snap.get('name') or (row.parameter.name if row else '')
+        value = (row.value if row else row_snap.get('value')) or ''
+        if subtitle and name and name.strip().lower() == subtitle.strip().lower() and not value.strip():
+            continue
+        flag = ((row.flag if row else row_snap.get('flag')) or '').upper()
+        unit = row_snap.get('unit') or (row.parameter.unit if row else '')
+        range_text = ''
+        if row_snap.get('show_reference_range', True):
+            range_text = (row.reference_display if row else '') or row_snap.get('matched_display') or ''
+        method, position = _row_method(row_snap, row)
+        comment = (row.comment if row else row_snap.get('comment')) or ''
+        shown = value
+        if flag in ('LOW', 'CRITICAL_LOW'):
+            shown = f'{shown} L'.strip()
+        elif flag in ('HIGH', 'CRITICAL_HIGH'):
+            shown = f'{shown} H'.strip()
+        cells = {
+            'NAME': name,
+            'RESULT': shown,
+            'UNIT': unit or '',
+            'REFERENCE': range_text,
+            'METHOD': method if profile != 'LEGACY' else '',
+            'COMMENT': comment,
+        }
+        name_font = bold if row_snap.get('parameter_in_bold') else font
+        abnormal = flag in ('LOW', 'HIGH', 'CRITICAL_LOW', 'CRITICAL_HIGH')
+        ref_column = by_role.get('REFERENCE')
+        ref_size = max(8, size - 1)
+        ref_lines = []
+        if range_text and ref_column:
+            for paragraph in range_print_lines(range_text) or ['']:
+                ref_lines.extend(
+                    _wrap_header(pdf, paragraph, font, ref_size, ref_column['width'] - 6) or ['']
+                )
+            ensure(8 + (len(ref_lines) * (ref_size + 2)))
+        row_drop = 14
+        for column in placed:
+            text = cells.get(column['role'], '')
+            if column['role'] == 'METHOD' and profile == 'LEGACY':
+                continue
+            cell_font = name_font if column['role'] == 'NAME' else (bold if abnormal and column['role'] == 'RESULT' else font)
+            cell_size = size
+            if column['role'] == 'METHOD':
+                cell_size = max(7, size - 2)
+                lines = _wrap_header(pdf, text, cell_font, cell_size, column['width'] - 4) if text else []
+                if lines:
+                    pdf.setFillColorRGB(0.35, 0.32, 0.29)
+                    pdf.setFont(cell_font, cell_size)
+                    for index, line in enumerate(lines[:3]):
+                        pdf.drawString(column['x'] + 2, y - (index * (cell_size + 2)), line)
+                    pdf.setFillColorRGB(0, 0, 0)
+                    if len(lines) > 1:
+                        row_drop = max(row_drop, 4 + (len(lines[:3]) * (cell_size + 2)))
+                continue
+            if column['role'] == 'NAME' and text:
+                lines = _wrap_header(pdf, text, cell_font, cell_size, column['width'] - 6)
+                for index, line in enumerate(lines):
+                    pdf.setFont(cell_font, cell_size)
+                    pdf.drawString(column['x'] + 2, y - (index * (cell_size + 2)), line)
+                if len(lines) > 1:
+                    row_drop = max(row_drop, 4 + (len(lines) * (cell_size + 2)))
+                continue
+            if column['role'] == 'REFERENCE' and ref_lines:
+                leading = ref_size + 2
+                pdf.setFont(font, ref_size)
+                for index, line in enumerate(ref_lines):
+                    pdf.drawString(column['x'] + 2, y - (index * leading), line)
+                row_drop = max(row_drop, 4 + (len(ref_lines) * leading))
+                continue
+            if column['role'] == 'COMMENT' and text:
+                cell_size = max(8, size - 1)
+                leading = cell_size + 2
+                lines = []
+                for paragraph in range_print_lines(text) or ['']:
+                    lines.extend(_wrap_header(pdf, paragraph, cell_font, cell_size, column['width'] - 6) or [''])
+                pdf.setFont(cell_font, cell_size)
+                for index, line in enumerate(lines):
+                    pdf.drawString(column['x'] + 2, y - (index * leading), line)
+                row_drop = max(row_drop, 4 + (len(lines) * leading))
+                continue
+            if column['role'] == 'RESULT' and abnormal:
+                pdf.setFillColorRGB(0.71, 0.14, 0.09)
+            pdf.setFont(cell_font, cell_size)
+            pdf.drawString(column['x'] + 2, y, _fit(pdf, text, cell_font, cell_size, column['width'] - 6))
+            pdf.setFillColorRGB(0, 0, 0)
+        if profile == 'LEGACY' and method:
+            method_size = max(7, size - 2)
+            pdf.setFillColorRGB(0.35, 0.32, 0.29)
+            pdf.setFont(font, method_size)
+            if position == 'BESIDE' and by_role.get('REFERENCE'):
+                ref = by_role['REFERENCE']
+                pdf.drawRightString(
+                    ref['x'] + ref['width'] - 2, y,
+                    _fit(pdf, method, font, method_size, ref['width'] * 0.45),
+                )
+            else:
+                wrapped = _wrap_header(pdf, f'Method: {method}', font, method_size, usable * 0.45)
+                for index, line in enumerate(wrapped[:4]):
+                    pdf.drawString(margin + 8, y - ((index + 1) * (method_size + 2)), line)
+                row_drop = max(row_drop, 4 + ((len(wrapped[:4]) + 1) * (method_size + 2)))
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.setFont(font, size)
+        y -= row_drop
+        y -= 8
+        pdf.setStrokeColorRGB(0.90, 0.89, 0.86)
+        pdf.setLineWidth(0.4)
+        pdf.line(margin, y + 4, width - margin, y + 4)
+        y -= 12
+    return y
+
+
 def result_table(result):
     """Column captions and ordered rows from the test format frozen on the result."""
     from laboratory.interpretation import interpretation_html_for_result
@@ -434,18 +613,14 @@ def result_table(result):
             'reference_plain': plain_range_text(reference),
             'bold': bool(item.get('parameter_in_bold')),
         })
+    from laboratory.profiles import columns_for
+
     test_name = result.sample.order.test.name
     html_interpretation = interpretation_html_for_result(result)
     plain_interpretation = '' if html_interpretation else (tpl.get('interpretation') or '')
     return {
         'title': (tpl.get('report_title') or '').strip() or test_name,
-        'captions': [
-            tpl.get('column_caption_1') or 'Test',
-            tpl.get('column_caption_2') or 'Result',
-            tpl.get('column_caption_3') or 'Units',
-            tpl.get('column_caption_4') or 'Biological Reference Interval',
-            'Method',
-        ],
+        'captions': [column['caption'] for column in columns_for(tpl)],
         'header': tpl.get('report_header') or '',
         'footer': tpl.get('report_footer') or '',
         'interpretation': plain_interpretation,

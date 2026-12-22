@@ -42,7 +42,8 @@
   .re-grid-wrap { overflow: auto; max-height: 62vh; }
   .re-grid { width: 100%; border-collapse: collapse; font-size: .78rem; min-width: 960px; }
   .re-grid th { background: #f3f7f9; text-align: left; font-weight: 650; padding: .35rem .4rem; border-bottom: 1px solid #d7e3ea; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
-  .re-grid td { padding: .28rem .35rem; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
+  .re-grid td { padding: .28rem .35rem; border-bottom: 1px solid #eef2f4; vertical-align: top; }
+  .re-grid td.ref-range { white-space: pre-wrap; min-width: 16rem; max-width: 28rem; line-height: 1.35; }
   .re-grid .form-control, .re-grid .form-select { font-size: .75rem; padding: .12rem .3rem; height: 26px; }
   .re-grid textarea.form-control, .re-grid select[multiple] { height: auto; min-height: 44px; }
   .re-section { background: #fff4e5; font-weight: 650; color: #9a3412; }
@@ -303,6 +304,54 @@
             {% empty %}
               <tr><td colspan="9" class="text-muted">No catalogue parameters for {{ panel.sample.order.test.name }}.</td></tr>
             {% endfor %}
+            {% if panel.profile != 'LEGACY' %}
+              {% for group in panel.groups %}
+              <tr class="re-section"><td colspan="9">{{ group.name }} — add a row for each kit used</td></tr>
+              {% for index in "012" %}
+              <tr>
+                <td colspan="9">
+                  <input type="hidden" name="kit-{{ panel.sample.pk }}-{{ index }}-group" value="{{ group.pk }}">
+                  {% for field in group.fields.all %}
+                  <label class="small me-2">{{ field.name }}
+                    {% if field.choices %}
+                    <select class="form-select form-select-sm d-inline-block w-auto" name="kit-{{ panel.sample.pk }}-{{ index }}-{{ field.code }}">
+                      <option value="">—</option>
+                      {% for choice in field.choices %}<option value="{{ choice }}">{{ choice }}</option>{% endfor %}
+                    </select>
+                    {% else %}
+                    <input class="form-control form-control-sm d-inline-block w-auto" name="kit-{{ panel.sample.pk }}-{{ index }}-{{ field.code }}">
+                    {% endif %}
+                  </label>
+                  {% endfor %}
+                </td>
+              </tr>
+              {% endfor %}
+              {% endfor %}
+              {% for section in panel.sections %}
+              <tr class="re-section"><td colspan="9">{{ section.title }}</td></tr>
+              <tr>
+                <td colspan="9">
+                  <input type="hidden" name="section-title-{{ panel.sample.pk }}-{{ section.key }}" value="{{ section.title }}">
+                  <textarea class="form-control" name="section-{{ panel.sample.pk }}-{{ section.key }}" rows="2">{{ section.body }}</textarea>
+                </td>
+              </tr>
+              {% endfor %}
+              {% if panel.profile == 'SUSCEPTIBILITY' or panel.profile == 'COMPOSITE' %}
+              <tr class="re-section"><td colspan="9">Susceptibility — drug, S/I/R, MIC</td></tr>
+              {% for index in "0123" %}
+              <tr>
+                <td colspan="9">
+                  <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Organism" name="susc-{{ panel.sample.pk }}-{{ index }}-organism">
+                  <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Drug" name="susc-{{ panel.sample.pk }}-{{ index }}-antibiotic">
+                  <select class="form-select form-select-sm d-inline-block w-auto" name="susc-{{ panel.sample.pk }}-{{ index }}-interpretation">
+                    <option value="">—</option><option>S</option><option>I</option><option>R</option>
+                  </select>
+                  <input class="form-control form-control-sm d-inline-block w-auto" placeholder="MIC" name="susc-{{ panel.sample.pk }}-{{ index }}-mic">
+                </td>
+              </tr>
+              {% endfor %}
+              {% endif %}
+            {% endif %}
             {% empty %}
               <tr><td colspan="9" class="text-muted">Select at least one test.</td></tr>
             {% endfor %}

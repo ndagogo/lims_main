@@ -5,7 +5,6 @@ from django.db import models
 from django.db.models import Sum
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.dateparse import parse_date
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
@@ -13,7 +12,9 @@ from billing.models import Invoice, Payment
 from billing.receipt_pdf import build_receipt_pdf
 from laboratory.models import LabResult
 from patients.models import OrganisationClient, Patient, Visit
-from patients.registration import apply_notification_prefs, normalize_phone_digits, patient_is_minor
+from patients.registration import apply_notification_prefs, patient_is_minor
+from portals.access import open_patient_session
+from portals.access_views import login_failure
 from portals.models import PhysicianInvite, PortalAccessToken, PortalRequest, SupportEvent
 from portals.support import add_patient_reply, open_patient_request, types_for_patient
 from radiology.models import RadiologyReport
@@ -41,39 +42,41 @@ def _patient_from_request(request):
 
 
 def _establish_patient_session(request, patient):
-    token = PortalAccessToken.issue('PATIENT', patient=patient, hours=2)
-    request.session['portal_token'] = token.token
-    return token
+    return open_patient_session(request, patient)
+
+
+def _portal_patient(request):
+    """Return (patient, None) or (None, redirect). A temporary password cannot open results."""
+    patient = _patient_from_request(request)
+    if patient is None:
+        return None, redirect('portal-patient-login')
+    if patient.portal_password_must_change:
+        return None, redirect('portal-patient-password-change')
+    return patient, None
 
 
 @require_http_methods(['GET', 'POST'])
 def patient_login(request):
-    """UHID plus date of birth. A phone number never opens every matching record."""
-    error = None
+    """UHID plus the portal password. A phone number never opens every matching record."""
+    error = ''
     if request.method == 'POST':
         uhid = (request.POST.get('uhid') or '').strip()
-        phone_only = (request.POST.get('phone_number') or '').strip()
-        if phone_only and not uhid:
-            error = 'A phone number alone cannot open results. Enter the patient UHID and date of birth.'
-        elif not uhid:
-            error = 'Enter the patient UHID and date of birth.'
+        if (request.POST.get('phone_number') or '').strip() and not uhid:
+            error = 'A phone number alone cannot open results. Enter the patient UHID and password.'
+        elif not uhid or not (request.POST.get('password') or '').strip():
+            error = 'Enter the patient UHID and password.'
         else:
-            patient = Patient.objects.filter(uhid__iexact=uhid).first()
-            dob = parse_date(request.POST.get('date_of_birth') or '')
-            if patient is None or not patient.date_of_birth or dob != patient.date_of_birth:
-                error = 'UHID and date of birth do not match.'
-            elif patient_is_minor(patient.date_of_birth):
-                supplied = normalize_phone_digits(request.POST.get('guardian_phone') or '')
-                registered = normalize_phone_digits(patient.guardian_phone or '')
-                if not supplied or supplied != registered:
-                    error = 'This record is for a minor. Enter the registered guardian phone. A shared phone does not open other patients.'
-                else:
-                    _establish_patient_session(request, patient)
-                    return redirect('portal-patient-home')
+            result = login_failure(request, uhid, request.POST.get('password'))
+            if isinstance(result, str):
+                error = result
             else:
-                _establish_patient_session(request, patient)
+                _establish_patient_session(request, result)
+                if result.portal_password_must_change:
+                    return redirect('portal-patient-password-change')
                 return redirect('portal-patient-home')
-    return render(request, 'portals/patient_login.html', {'error': error})
+    response = render(request, 'portals/patient_login.html', {'error': error})
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @require_http_methods(['GET'])
@@ -81,16 +84,18 @@ def patient_token_access(request, access_token):
     """Short-lived link from a notification. It opens one patient, not a phone match."""
     token = PortalAccessToken.objects.filter(token=access_token, portal='PATIENT', is_active=True).select_related('patient').first()
     if not token or not token.is_valid() or not token.patient_id:
-        messages.error(request, 'This secure link has expired. Sign in with your UHID and date of birth.')
+        messages.error(request, 'This secure link has expired. Sign in with your UHID and password.')
         return redirect('portal-patient-login')
     request.session['portal_token'] = token.token
+    if token.patient.portal_password_must_change:
+        return redirect('portal-patient-password-change')
     return redirect('portal-patient-home')
 
 
 def patient_home(request):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     visits = Visit.objects.filter(patient=patient).select_related('centre').order_by('-created_at')[:20]
     invoice_qs = Invoice.objects.filter(visit__patient=patient).select_related('visit').order_by('-created_at')
     open_invoice_count = invoice_qs.filter(status__in=('UNPAID', 'PART_PAID')).count()
@@ -116,9 +121,9 @@ def patient_home(request):
 
 @require_http_methods(['POST'])
 def patient_preferences(request):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     try:
         apply_notification_prefs(patient, request.POST)
     except ValidationError as exc:
@@ -130,9 +135,9 @@ def patient_preferences(request):
 
 @require_http_methods(['POST'])
 def patient_request(request):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     message = (request.POST.get('message') or '').strip()
     if not message:
         messages.error(request, 'Describe the support request.')
@@ -154,9 +159,9 @@ def patient_request(request):
 
 @require_http_methods(['POST'])
 def patient_request_reply(request, pk):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     row = get_object_or_404(PortalRequest, pk=pk, patient=patient)
     try:
         add_patient_reply(row, request.POST.get('message') or '')
@@ -168,9 +173,9 @@ def patient_request_reply(request, pk):
 
 
 def patient_receipt_pdf(request, payment_id):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     payment = Payment.objects.select_related(
         'invoice__visit__patient', 'invoice__visit__centre',
     ).filter(
@@ -194,9 +199,9 @@ def _released_lab_result(patient, result_id):
 
 
 def patient_result(request, result_id):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     result = _released_lab_result(patient, result_id)
     from laboratory.reports import result_table
     return render(request, 'portals/patient_result.html', {
@@ -205,9 +210,9 @@ def patient_result(request, result_id):
 
 
 def patient_result_pdf(request, result_id):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     result = _released_lab_result(patient, result_id)
     from core.dispatch_desk import letterhead_for_copy
     from laboratory.reports import build_result_pdf
@@ -231,17 +236,22 @@ def _released_imaging(patient, report_id):
 
 
 def patient_imaging(request, report_id):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     report = _released_imaging(patient, report_id)
-    return render(request, 'portals/patient_imaging.html', {'patient': patient, 'report': report})
+    from radiology.report_sections import patient_visible_sections
+    return render(request, 'portals/patient_imaging.html', {
+        'patient': patient,
+        'report': report,
+        'sections': patient_visible_sections(report),
+    })
 
 
 def patient_imaging_pdf(request, report_id):
-    patient = _patient_from_request(request)
-    if patient is None:
-        return redirect('portal-patient-login')
+    patient, blocked = _portal_patient(request)
+    if blocked:
+        return blocked
     report = _released_imaging(patient, report_id)
     from core.dispatch_desk import letterhead_for_copy
     from radiology.reports import build_radiology_report_pdf

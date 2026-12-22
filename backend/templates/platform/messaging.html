@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Messaging accounts | Platform{% endblock %}
+{% block content %}
+{% include "platform/_header.html" with section_label="Notifications" title="Messaging accounts" subtitle="SMS, email, and WhatsApp credentials. Saving here does not change application code." %}
+<form method="get" class="card p-3 mb-3 row g-2 align-items-end">
+  <div class="col-md-6">
+    <label class="form-label" for="centre-scope">Whose messages</label>
+    <select id="centre-scope" name="centre" class="form-select" onchange="this.form.submit()">
+      <option value="">Organisation default — used by every centre unless a centre has its own account</option>
+      {% for centre in centres %}
+      <option value="{{ centre.pk }}" {% if selected_centre and selected_centre.pk == centre.pk %}selected{% endif %}>{{ centre.code }} — {{ centre.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-md-6 small muted">
+    One Multitexter wallet can serve every centre. A centre only needs its own credentials when it pays for its own SMS or must send from a different approved sender name.
+  </div>
+</form>
+
+<form method="post" class="row g-4" autocomplete="off">
+  {% csrf_token %}
+  <input type="hidden" name="centre" value="{% if selected_centre %}{{ selected_centre.pk }}{% endif %}">
+  {% for card in cards %}
+  <div class="col-12">
+    <div class="card p-4">
+      <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+        <h2 class="h5 mb-0">{{ card.label }}</h2>
+        {% if card.last_status %}<span class="small muted">{{ card.last_status }}{% if card.last_balance %} · balance {{ card.last_balance }}{% endif %}{% if card.last_checked_at %} · {{ card.last_checked_at }}{% endif %}</span>{% endif %}
+      </div>
+      <p class="small muted">{{ card.help }}</p>
+      <div class="row g-3">
+        <div class="col-md-3">
+          <label class="form-label">Provider</label>
+          <select name="{{ card.channel|lower }}_provider" class="form-select">
+            {% for value, label in card.providers %}
+            <option value="{{ value }}" {% if card.provider == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% if card.auth_modes %}
+        <div class="col-md-3">
+          <label class="form-label">Sign-in method</label>
+          <select name="{{ card.channel|lower }}_auth_mode" class="form-select">
+            {% for value, label in card.auth_modes %}
+            <option value="{{ value }}" {% if card.auth_mode == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <div class="col-md-3 form-check mt-4 ms-2">
+          <input class="form-check-input" type="checkbox" name="{{ card.channel|lower }}_enabled" id="{{ card.channel }}-enabled" {% if card.is_enabled %}checked{% endif %}>
+          <label class="form-check-label" for="{{ card.channel }}-enabled">Enabled</label>
+        </div>
+        {% if not organisation_scope %}
+        <div class="col-md-4 form-check mt-4">
+          <input class="form-check-input" type="checkbox" name="{{ card.channel|lower }}_use_organisation" id="{{ card.channel }}-org" {% if card.use_organisation_account %}checked{% endif %}>
+          <label class="form-check-label" for="{{ card.channel }}-org">Use the organisation account</label>
+        </div>
+        {% endif %}
+        <div class="col-md-6">
+          <label class="form-label">{% if card.channel == 'EMAIL' %}SMTP username{% else %}Account email / username{% endif %}</label>
+          <input name="{{ card.channel|lower }}_username" value="{{ card.username }}" class="form-control" autocomplete="off">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Password</label>
+          {% if card.has_password %}<div class="small text-success mb-1">Password is saved. This box stays empty so it is not shown on screen. Type a new one only to replace it.</div>{% endif %}
+          <input name="{{ card.channel|lower }}_password" type="password" class="form-control" autocomplete="new-password" placeholder="{% if card.has_password %}Saved{% else %}Password{% endif %}">
+        </div>
+        {% if card.channel != 'EMAIL' %}
+        <div class="col-md-6">
+          <label class="form-label">API key</label>
+          {% if card.uses_organisation_secret %}
+          <div class="small text-success mb-1">This centre uses the organisation API key, and that key is saved. Leave this box empty.</div>
+          {% elif card.has_api_key %}
+          <div class="small text-success mb-1">API key is saved. This box stays empty after every save so the key is not shown on screen. Type a new key only to replace it.</div>
+          {% endif %}
+          <input name="{{ card.channel|lower }}_api_key" type="password" class="form-control" autocomplete="new-password" placeholder="{% if card.has_api_key or card.uses_organisation_secret %}Saved{% else %}Paste the API key{% endif %}">
+        </div>
+        {% endif %}
+        <div class="col-md-6">
+          <label class="form-label">{% if card.channel == 'EMAIL' %}SMTP host{% else %}Send endpoint{% endif %}</label>
+          <input name="{{ card.channel|lower }}_send_endpoint" value="{{ card.send_endpoint }}" class="form-control" placeholder="{{ card.default_endpoint }}" autocomplete="off">
+        </div>
+        {% if card.channel == 'SMS' %}
+        <div class="col-md-6">
+          <label class="form-label">Balance endpoint</label>
+          <input name="{{ card.channel|lower }}_balance_endpoint" value="{{ card.balance_endpoint }}" class="form-control" placeholder="{{ card.default_balance }}" autocomplete="off">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Sender name</label>
+          <input name="sms_sender_name" value="{{ card.sender_name }}" maxlength="11" class="form-control" placeholder="HFDN">
+        </div>
+        <div class="col-md-4 form-check mt-4 ms-2">
+          <input class="form-check-input" type="checkbox" name="sms_force_dnd" id="sms-dnd" {% if card.force_dnd %}checked{% endif %}>
+          <label class="form-check-label" for="sms-dnd">Deliver to DND numbers</label>
+        </div>
+        {% endif %}
+        {% if card.channel == 'EMAIL' %}
+        <div class="col-md-3">
+          <label class="form-label">Port</label>
+          <input name="email_smtp_port" value="{{ card.smtp_port }}" class="form-control">
+        </div>
+        <div class="col-md-5">
+          <label class="form-label">From address</label>
+          <input name="email_from_address" value="{{ card.from_address }}" class="form-control" placeholder="results@yourdomain.com">
+        </div>
+        <div class="col-md-3 form-check mt-4">
+          <input class="form-check-input" type="checkbox" name="email_use_tls" id="email-tls" {% if card.use_tls %}checked{% endif %}>
+          <label class="form-check-label" for="email-tls">Use TLS</label>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+  <div class="col-12 d-flex flex-wrap gap-2">
+    <button class="btn btn-primary" type="submit" name="action" value="save">Save messaging accounts</button>
+    <button class="btn btn-outline-dark" type="submit" name="action" value="balance">Check SMS balance</button>
+    <input type="hidden" name="balance_channel" value="SMS">
+  </div>
+  <div class="col-12 card p-3">
+    <h2 class="h6">Send a test</h2>
+    <p class="small muted mb-2">Sends one message with no patient information. The channel must be enabled. Use your own phone or inbox.</p>
+    <div class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label">Channel</label>
+        <select name="test_channel" class="form-select">
+          <option value="SMS">SMS</option>
+          <option value="EMAIL">Email</option>
+          <option value="WHATSAPP">WhatsApp</option>
+        </select>
+      </div>
+      <div class="col-md-5">
+        <label class="form-label">Your phone or email</label>
+        <input name="test_recipient" class="form-control" placeholder="08030000000 or you@example.com">
+      </div>
+      <div class="col-md-3">
+        <button class="btn btn-outline-primary" type="submit" name="action" value="test">Send test</button>
+      </div>
+    </div>
+  </div>
+</form>
+{% endblock %}

@@ -110,12 +110,35 @@ def _apply_staff_profile(user, post):
         raise ValidationError('First name and last name are required.')
     if not user.phone_mobile:
         raise ValidationError('A mobile phone number is required.')
+    apply_staff_notification_prefs(user, post)
 
 
 PROFILE_FIELDS = [
     'title', 'first_name', 'other_names', 'last_name', 'display_name', 'sex', 'marital_status',
     'date_of_birth', 'phone_mobile', 'phone_work', 'address', 'staff_id', 'department', 'job_title',
+    'notify_sms', 'notify_email', 'notify_whatsapp',
 ]
+
+
+def apply_staff_notification_prefs(user, post):
+    """Same channel rules as a patient: checked routes only, SMS if none are checked."""
+    from patients.registration import normalize_phone_digits
+    prefs = {
+        'notify_sms': _checked(post, 'notify_sms'),
+        'notify_email': _checked(post, 'notify_email'),
+        'notify_whatsapp': _checked(post, 'notify_whatsapp'),
+    }
+    if not any(prefs.values()):
+        prefs['notify_sms'] = True
+    email = (post.get('email') if 'email' in post else '') or getattr(user, 'email', '') or ''
+    if prefs['notify_email'] and not str(email).strip():
+        raise ValidationError('Enter an email address when Email notifications are selected.')
+    phone = post.get('phone_mobile') if 'phone_mobile' in post else getattr(user, 'phone_mobile', '')
+    if (prefs['notify_sms'] or prefs['notify_whatsapp']) and not normalize_phone_digits(phone or ''):
+        raise ValidationError('A mobile number is required for SMS or WhatsApp notifications.')
+    for key, value in prefs.items():
+        setattr(user, key, value)
+    return prefs
 
 
 def _create_user(request):

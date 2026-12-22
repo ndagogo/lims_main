@@ -4,6 +4,16 @@ from django.test import TestCase, RequestFactory
 from rest_framework.test import APIClient
 from .models import Centre, UserCentreAccess, AuditEvent
 User=get_user_model()
+
+
+def _map_walkin_tariff(centre, tariff):
+    """Point Self and Doctor channels at the tariff this test priced."""
+    from patients.channel_seed import ensure_centre_channels
+    from patients.models import RegistrationChannel
+    ensure_centre_channels(centre)
+    RegistrationChannel.objects.filter(centre=centre, code__in=('SELF', 'DOCTOR')).update(tariff=tariff)
+
+
 class PhaseOneSecurityTests(TestCase):
     def setUp(self):
         self.client=APIClient()
@@ -48,6 +58,7 @@ class PhaseOneSecurityTests(TestCase):
         page = web.get('/account/profile/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Professional credentials')
+        self.assertContains(page, 'How should we notify')
         saved = web.post('/account/profile/', {
             'action': 'save',
             'first_name': 'Ada',
@@ -65,9 +76,14 @@ class PhaseOneSecurityTests(TestCase):
             'phone_mobile': '08030002222',
             'office_extension': '214',
             'bio': 'Cross-sectional imaging.',
+            'notify_email': '1',
+            'notify_whatsapp': '1',
         })
         self.assertEqual(saved.status_code, 302)
         self.user.refresh_from_db()
+        self.assertFalse(self.user.notify_sms)
+        self.assertTrue(self.user.notify_email)
+        self.assertTrue(self.user.notify_whatsapp)
         self.assertEqual(self.user.job_title, 'Consultant Radiologist')
         self.assertEqual(self.user.signature_title, 'Consultant Radiologist')
         self.assertEqual(self.user.staff_id, 'NWS-RAD-01')
@@ -82,6 +98,7 @@ class PhaseOneSecurityTests(TestCase):
         page = web.get('/account/profile/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Professional credentials')
+        self.assertContains(page, 'How should we notify')
         saved = web.post('/account/profile/', {
             'action': 'save',
             'first_name': 'Ada',
@@ -99,9 +116,14 @@ class PhaseOneSecurityTests(TestCase):
             'phone_mobile': '08030002222',
             'office_extension': '214',
             'bio': 'Cross-sectional imaging.',
+            'notify_email': '1',
+            'notify_whatsapp': '1',
         })
         self.assertEqual(saved.status_code, 302)
         self.user.refresh_from_db()
+        self.assertFalse(self.user.notify_sms)
+        self.assertTrue(self.user.notify_email)
+        self.assertTrue(self.user.notify_whatsapp)
         self.assertEqual(self.user.job_title, 'Consultant Radiologist')
         self.assertEqual(self.user.signature_title, 'Consultant Radiologist')
         self.assertEqual(self.user.staff_id, 'NWS-RAD-01')
@@ -165,6 +187,7 @@ class StaffWorkspaceTests(TestCase):
         priced = Test.objects.create(code='CBC', name='Complete Blood Count', service_group=group)
         tariff = Tariff.objects.create(name='Standard')
         TestPrice.objects.create(tariff=tariff, test=priced, price=Decimal('1000.00'))
+        _map_walkin_tariff(self.centre, tariff)
         opened = screen.post('/patients/register/', {
             'action': 'new_visit', 'patient': str(visible.pk), 'centre': str(self.centre.pk), 'referral_source': 'SELF',
             'tariff': str(tariff.pk), 'lab_tests': str(priced.pk),
@@ -227,6 +250,9 @@ class StaffWorkspaceTests(TestCase):
         person = User.objects.get(username='new.staff')
         self.assertEqual(person.first_name, 'Ngozi')
         self.assertEqual(person.phone_mobile, '08031112222')
+        self.assertTrue(person.notify_sms)
+        self.assertFalse(person.notify_email)
+        self.assertFalse(person.notify_whatsapp)
         self.assertEqual(person.sex, 'Female')
         self.assertEqual(person.marital_status, 'MARRIED')
         self.assertEqual(person.date_of_birth.isoformat(), '1992-03-14')
@@ -372,6 +398,7 @@ class StaffWorkspaceTests(TestCase):
         priced = Test.objects.create(code='CBC', name='Complete Blood Count', service_group=group)
         tariff = Tariff.objects.create(name='Standard')
         TestPrice.objects.create(tariff=tariff, test=priced, price=Decimal('1000.00'))
+        _map_walkin_tariff(self.centre, tariff)
         screen = Client()
         screen.force_login(self.user)
         page = screen.get('/patients/register/')
@@ -484,6 +511,10 @@ class StaffWorkspaceTests(TestCase):
         invoice = Invoice.objects.get(visit=visit)
         self.assertEqual(invoice.status, 'UNPAID')
         self.assertEqual(invoice.total, Decimal('20500.00'))
+        from core.models import CentreBank
+        bank = CentreBank.objects.create(
+            centre=self.centre, bank_name='Access Bank', account_name='NOWAS collections', account_number='0123456789',
+        )
         cashier = person('cashier.dues', 'Cashier')
         lookup = cashier.get('/accounts/', {'q': 'Ifeoma'})
         self.assertContains(lookup, 'Outstanding dues')
@@ -504,7 +535,10 @@ class StaffWorkspaceTests(TestCase):
         self.assertNotContains(phleb.get('/phlebotomy/'), 'Ifeoma')
         self.assertNotContains(radio.get('/radiology/'), 'Ifeoma')
         self.assertNotContains(lab.get('/laboratory/'), 'Ifeoma')
-        partial = cashier.post('/accounts/', {'action': 'pay', 'invoice': str(invoice.pk), 'amount': '5000.00', 'method': 'POS', 'reference': 'POS-4412'}, follow=True)
+        partial = cashier.post('/accounts/', {
+            'action': 'pay', 'invoice': str(invoice.pk), 'amount': '5000.00', 'method': 'POS',
+            'reference': 'POS-4412', 'centre_bank': str(bank.pk),
+        }, follow=True)
         self.assertEqual(partial.status_code, 200)
         self.assertContains(partial, 'Payment receipt')
         from core.organization import document_prefix
@@ -512,7 +546,7 @@ class StaffWorkspaceTests(TestCase):
         self.assertContains(partial, 'Ifeoma Dues')
         self.assertContains(partial, 'Complete Blood Count')
         self.assertContains(partial, 'Chest X-ray')
-        self.assertContains(partial, '5000.00')
+        self.assertContains(partial, '₦5,000')
         self.assertContains(partial, 'POS-4412')
         self.assertContains(partial, 'Part payment')
         receipt_url = partial.redirect_chain[-1][0]
@@ -528,9 +562,17 @@ class StaffWorkspaceTests(TestCase):
         self.assertEqual(invoice.status, 'PAID')
         self.assertContains(phleb.get('/phlebotomy/'), 'Ifeoma')
         self.assertContains(radio.get('/radiology/'), 'Ifeoma')
-        self.assertContains(lab.get('/laboratory/'), 'Ifeoma')
+        from laboratory.models import LabOrder, SampleCodeConfig
+        from rest_framework.test import APIClient
+        SampleCodeConfig.objects.get_or_create(centre=self.centre, defaults={'numeric_code': '2', 'is_active': True})
+        order = LabOrder.objects.get(visit=visit, test=priced)
+        collector = APIClient()
+        collector.force_authenticate(User.objects.get(username='phleb.dues'))
+        collected = collector.post(f'/api/lab-orders/{order.pk}/collect/', {}, format='json')
+        self.assertEqual(collected.status_code, 201, collected.content)
+        self.assertContains(lab.get('/laboratory/'), 'IFEOMA')
         cleared = cashier.get('/accounts/', {'q': 'Ifeoma'})
-        self.assertContains(cleared, 'No outstanding dues match that lookup')
+        self.assertContains(cleared, 'No invoices ready to collect')
 
     def test_recent_visits_filter_and_paginate(self):
         from django.test import Client

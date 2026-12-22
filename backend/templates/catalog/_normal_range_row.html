@@ -39,8 +39,8 @@
   <td><input class="form-control form-control-sm nr-num range-low" name="range_low" value="{% if row %}{{ row.low|default_if_none:'' }}{% endif %}"></td>
   <td><input class="form-control form-control-sm nr-num range-high" name="range_high" value="{% if row %}{{ row.high|default_if_none:'' }}{% endif %}"></td>
   <td class="nr-display">
-    <input type="hidden" class="range-display-input" name="range_display" value="{% if row %}{{ row.display_text }}{% endif %}">
-    <div class="range-display-preview" title="Double-click or Edit for rich text">{% if row and row.display_text %}{{ row.display_text|striptags|truncatechars:48 }}{% else %}—{% endif %}</div>
+    <textarea class="range-display-input" name="range_display" hidden>{% if row %}{{ row.display_text }}{% endif %}</textarea>
+    <div class="range-display-preview" title="Double-click or Edit for rich text">{% if row and row.display_text %}{{ row.display_text|striptags }}{% else %}—{% endif %}</div>
     <button class="btn btn-link btn-sm p-0 edit-normal-range" type="button">Edit</button>
   </td>
   <td>

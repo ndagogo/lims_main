@@ -72,6 +72,11 @@
     <div class="col-md-4"><label class="form-label">Passport number</label><input name="passport_number" class="form-control" value="{{ selected_patient.passport_number }}"></div>
     <div class="col-12"><button class="btn btn-primary" type="submit">Save demographics</button></div>
   </form>
+  <form method="get" action="{% url 'patient-portal-password' selected_patient.pk %}" class="mt-4">
+    <h2 class="h6">Portal password</h2>
+    <p class="muted small mb-2">Issuing a password replaces the one this patient uses today. It is sent to their phone and email. It is not printed and cannot be looked up later.</p>
+    <button class="btn btn-outline-dark btn-sm" type="submit">Issue portal password</button>
+  </form>
 </div>
 {% endif %}
 {% endblock %}

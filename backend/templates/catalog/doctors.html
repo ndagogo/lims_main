@@ -75,7 +75,11 @@
           </div>
           {% include "catalog/_active_badge.html" with is_active=selected.is_active %}
         </div>
-        {% include "catalog/_soft_actions.html" with pk_name="doctor" pk_value=selected.pk is_active=selected.is_active delete_action="delete" confirm_label=selected.doctor_code %}
+        {% if is_platform_admin %}
+          {% include "catalog/_soft_actions.html" with pk_name="doctor" pk_value=selected.pk is_active=selected.is_active delete_action="delete" confirm_label=selected.doctor_code %}
+        {% else %}
+          {% include "catalog/_soft_actions.html" with pk_name="doctor" pk_value=selected.pk is_active=selected.is_active %}
+        {% endif %}
         <form method="post" class="row g-2 mt-3">
           {% csrf_token %}
           <input type="hidden" name="action" value="update">

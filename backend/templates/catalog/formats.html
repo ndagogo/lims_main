@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Test formats | {{ org_short_name }}{% endblock %}
 {% block content %}
-{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Test formats" subtitle="A format decides how a test’s parameters, units, and reference interval are arranged on the patient result. Every test should have one format mapped to it." %}
+{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Test formats" subtitle="Each test has one format of its own. That format holds the layout and the parameters mapped for the test. Parameters come from the shared catalogue, so one parameter can be mapped onto many formats." %}
 <div class="row g-4">
   <div class="col-xl-7">
     <div class="card p-4 mb-4">
@@ -13,13 +13,12 @@
         {% if template %}<input type="hidden" name="format" value="{{ template.pk }}">{% endif %}
         <div class="row g-2">
           <div class="col-md-6">
-            <label class="form-label">Test name</label>
-            <select class="form-select" name="test" required onchange="window.location='?test='+this.value">
-              <option value="">Select a test</option>
-              {% for test in tests %}
-              <option value="{{ test.pk }}" {% if selected_test and selected_test.pk == test.pk %}selected{% endif %}>{{ test.code }} — {{ test.name }}</option>
-              {% endfor %}
-            </select>
+            <label class="form-label" for="format-test-search">Test name</label>
+            <div class="fmt-finder">
+              <input type="hidden" name="test" id="format-test-id" value="{% if selected_test %}{{ selected_test.pk }}{% endif %}">
+              <input class="form-control" id="format-test-search" type="search" placeholder="Search test name or code" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="format-test-menu" aria-autocomplete="list" value="{% if selected_test %}{{ selected_test.code }} — {{ selected_test.name }}{% endif %}" data-selected-label="{% if selected_test %}{{ selected_test.code }} — {{ selected_test.name }}{% endif %}">
+              <div class="fmt-finder-menu list-group shadow-sm" id="format-test-menu" hidden></div>
+            </div>
           </div>
           <div class="col-md-3">
             <label class="form-label">Format</label>
@@ -51,37 +50,29 @@
         </div>
 
         <h3 class="h6 mt-4">Parameters on this result</h3>
-        <p class="small muted">Sequence is the order on the printed result. Add parameters from this test. Create them first on Test parameters if the list is empty.</p>
+        <p class="small muted">Sequence is the order on the printed result. Search the shared catalogue and add as many parameters as you need. The page saves them together when you choose Save.</p>
         {% if not selected_test %}
-        <p class="muted">Select a test to arrange its parameters.</p>
+        <p class="muted">Search for a test above to arrange its parameters.</p>
         {% else %}
+        <div class="fmt-finder mb-2">
+          <label class="form-label" for="format-parameter-search">Search parameters to add</label>
+          <input class="form-control" id="format-parameter-search" type="search" placeholder="Search parameter name or code" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="format-parameter-menu" aria-autocomplete="list">
+          <div class="fmt-finder-menu list-group shadow-sm" id="format-parameter-menu" hidden></div>
+        </div>
         <div class="table-responsive">
           <table class="table table-sm align-middle">
             <thead><tr><th>Parameter</th><th>Sequence</th><th>Sub title</th><th>Gross</th><th>Remove</th></tr></thead>
-            <tbody>
+            <tbody id="format-parameter-rows">
               {% for field in fields %}
               <tr>
                 <td>{{ field.parameter.name }} <span class="muted small">{{ field.parameter.code }}</span></td>
                 <td style="width:6rem"><input class="form-control form-control-sm" name="sequence-{{ field.pk }}" value="{{ field.display_order }}"></td>
                 <td><input class="form-control form-control-sm" name="subtitle-{{ field.pk }}" value="{{ field.section_label }}"></td>
                 <td><input class="form-check-input" type="checkbox" name="gross-{{ field.pk }}" {% if field.is_gross %}checked{% endif %}></td>
-                <td><input class="form-check-input" type="checkbox" name="remove-{{ field.pk }}"></td>
+                <td><input class="form-check-input" type="checkbox" name="remove-{{ field.pk }}" aria-label="Remove {{ field.parameter.name }}"></td>
               </tr>
-              {% empty %}
-              <tr><td colspan="5" class="muted">No parameters on this format yet.</td></tr>
               {% endfor %}
-              <tr class="table-warning">
-                <td>
-                  <select class="form-select form-select-sm" name="add_parameter">
-                    <option value="">Add a parameter…</option>
-                    {% for param in available_parameters %}<option value="{{ param.pk }}">{{ param.name }} ({{ param.code }})</option>{% endfor %}
-                  </select>
-                </td>
-                <td><input class="form-control form-control-sm" name="add_sequence" placeholder="Seq"></td>
-                <td><input class="form-control form-control-sm" name="add_subtitle" placeholder="Sub title"></td>
-                <td><input class="form-check-input" type="checkbox" name="add_gross"></td>
-                <td></td>
-              </tr>
+              <tr id="format-parameters-empty"{% if fields %} hidden{% endif %}><td colspan="5" class="muted">No parameters on this format yet. Search above to add some.</td></tr>
             </tbody>
           </table>
         </div>
@@ -120,4 +111,206 @@
     </div>
   </div>
 </div>
+{{ test_finder|json_script:"format-test-finder" }}
+{{ parameter_choices|json_script:"format-parameter-choices" }}
+<style>
+  .fmt-finder { position: relative; }
+  .fmt-finder-menu {
+    position: absolute; z-index: 30; top: 100%; left: 0; right: 0;
+    max-height: 16rem; overflow: auto; margin-top: 0.2rem;
+  }
+  .fmt-finder-menu .list-group-item { font-size: 0.9rem; }
+</style>
+<script>
+(function () {
+  function bindFinder(search, menu, options) {
+    if (!search || !menu) return;
+    var matches = [];
+    var active = -1;
+    function highlight() {
+      var buttons = menu.querySelectorAll('button[data-index]');
+      buttons.forEach(function (btn, index) {
+        btn.classList.toggle('active', index === active);
+      });
+      if (buttons[active]) buttons[active].scrollIntoView({ block: 'nearest' });
+    }
+    function render(items, capped) {
+      menu.innerHTML = '';
+      matches = items;
+      active = -1;
+      if (!items.length) {
+        var empty = document.createElement('div');
+        empty.className = 'list-group-item small text-muted';
+        empty.textContent = options.emptyText;
+        menu.appendChild(empty);
+      } else {
+        items.forEach(function (row, index) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'list-group-item list-group-item-action py-2';
+          btn.setAttribute('data-index', String(index));
+          btn.textContent = options.label(row);
+          btn.addEventListener('mousedown', function (event) {
+            event.preventDefault();
+            options.choose(row);
+            menu.hidden = true;
+            search.setAttribute('aria-expanded', 'false');
+          });
+          menu.appendChild(btn);
+        });
+        if (capped) {
+          var more = document.createElement('div');
+          more.className = 'list-group-item small text-muted';
+          more.textContent = 'Showing the first 40 matches. Keep typing to narrow the list.';
+          menu.appendChild(more);
+        }
+      }
+      menu.hidden = false;
+      search.setAttribute('aria-expanded', 'true');
+      highlight();
+    }
+    function filter(raw) {
+      var q = (raw || '').trim().toLowerCase();
+      var tokens = q.split(/\s+/).filter(function (token) { return /[a-z0-9]/.test(token); });
+      var pool = options.pool();
+      if (!q) {
+        render(pool.slice(0, 40), pool.length > 40);
+        return;
+      }
+      var found = [];
+      var capped = false;
+      for (var i = 0; i < pool.length; i++) {
+        var hay = options.label(pool[i]).toLowerCase();
+        var ok = !tokens.length || tokens.every(function (token) { return hay.indexOf(token) !== -1; });
+        if (!ok) continue;
+        if (found.length === 40) { capped = true; break; }
+        found.push(pool[i]);
+      }
+      render(found, capped);
+    }
+    search.addEventListener('focus', function () { filter(search.value); });
+    search.addEventListener('input', function () { filter(search.value); });
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (menu.hidden) filter(search.value);
+        if (!matches.length) return;
+        active = Math.min(active + 1, matches.length - 1);
+        highlight();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (!matches.length) return;
+        active = Math.max(active - 1, 0);
+        highlight();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        var pick = active >= 0 ? active : 0;
+        if (!menu.hidden && matches[pick]) options.choose(matches[pick]);
+      } else if (event.key === 'Escape') {
+        menu.hidden = true;
+        search.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('click', function (event) {
+      if (!search.parentElement.contains(event.target)) {
+        menu.hidden = true;
+        search.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  var tests = [];
+  var parameters = [];
+  try { tests = JSON.parse((document.getElementById('format-test-finder') || {}).textContent || '[]'); } catch (err) { tests = []; }
+  try { parameters = JSON.parse((document.getElementById('format-parameter-choices') || {}).textContent || '[]'); } catch (err) { parameters = []; }
+
+  bindFinder(
+    document.getElementById('format-test-search'),
+    document.getElementById('format-test-menu'),
+    {
+      emptyText: 'No tests match that search.',
+      pool: function () { return tests; },
+      label: function (row) { return row.code + ' — ' + row.name; },
+      choose: function (row) {
+        var params = new URLSearchParams(window.location.search);
+        params.set('test', row.id);
+        params.delete('format');
+        params.delete('page');
+        window.location = window.location.pathname + '?' + params.toString();
+      }
+    }
+  );
+
+  var body = document.getElementById('format-parameter-rows');
+  var emptyRow = document.getElementById('format-parameters-empty');
+  var parameterSearch = document.getElementById('format-parameter-search');
+
+  function nextSequence() {
+    var max = 0;
+    if (!body) return 1;
+    body.querySelectorAll('input[name^="sequence-"], input[name^="new_sequence-"]').forEach(function (input) {
+      var value = parseInt(input.value, 10);
+      if (!isNaN(value) && value > max) max = value;
+    });
+    return max + 1;
+  }
+
+  function addParameter(row) {
+    if (!body) return;
+    parameters = parameters.filter(function (item) { return String(item.id) !== String(row.id); });
+    var tr = document.createElement('tr');
+    tr.className = 'table-warning';
+    tr.innerHTML =
+      '<td></td>' +
+      '<td style="width:6rem"><input class="form-control form-control-sm" name="new_sequence-' + row.id + '" value="' + nextSequence() + '"></td>' +
+      '<td><input class="form-control form-control-sm" name="new_subtitle-' + row.id + '" placeholder="Sub title"></td>' +
+      '<td><input class="form-check-input" type="checkbox" name="new_gross-' + row.id + '" aria-label="Gross"></td>' +
+      '<td><button class="btn btn-sm btn-outline-danger" type="button">Remove</button></td>';
+    var name = document.createElement('span');
+    name.textContent = row.name + ' ';
+    var code = document.createElement('span');
+    code.className = 'muted small';
+    code.textContent = row.code;
+    var hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = 'new_parameter';
+    hidden.value = String(row.id);
+    tr.children[0].appendChild(name);
+    tr.children[0].appendChild(code);
+    tr.children[0].appendChild(hidden);
+    tr.querySelector('button').addEventListener('click', function () {
+      tr.remove();
+      parameters.push(row);
+      parameters.sort(function (a, b) { return a.name.localeCompare(b.name); });
+      if (emptyRow && body.querySelectorAll('tr').length === 1) emptyRow.hidden = false;
+    });
+    if (emptyRow) {
+      body.insertBefore(tr, emptyRow);
+      emptyRow.hidden = true;
+    } else {
+      body.appendChild(tr);
+    }
+    if (parameterSearch) {
+      parameterSearch.value = '';
+      parameterSearch.focus();
+    }
+  }
+
+  bindFinder(
+    parameterSearch,
+    document.getElementById('format-parameter-menu'),
+    {
+      emptyText: 'No parameters match that search.',
+      pool: function () { return parameters; },
+      label: function (row) { return row.name + ' (' + row.code + ')'; },
+      choose: function (row) {
+        addParameter(row);
+        var menu = document.getElementById('format-parameter-menu');
+        if (menu) menu.hidden = true;
+        if (parameterSearch) parameterSearch.setAttribute('aria-expanded', 'false');
+      }
+    }
+  );
+})();
+</script>
 {% endblock %}

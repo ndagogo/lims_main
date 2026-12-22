@@ -1,9 +1,12 @@
 from datetime import date
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase, override_settings
+
+from portals.access import issue_portal_password
 
 from core.models import Centre, UserCentreAccess
 from laboratory.models import LabOrder, LabResult, Sample, SampleCodeConfig, ServiceGroup, Test
@@ -12,8 +15,10 @@ from billing.models import Invoice, Payment
 from portals.models import PortalRequest
 
 
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
 class PatientPortalTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = Client()
         self.centre = Centre.objects.create(code='NWS', name='NOWAS')
         SampleCodeConfig.objects.create(centre=self.centre, numeric_code='2')
@@ -42,9 +47,14 @@ class PatientPortalTests(TestCase):
         other_order = LabOrder.objects.create(visit=other_visit, test=test, price='10')
         other_sample = Sample.objects.create(order=other_order, centre=self.centre, status='RELEASED')
         self.other_result = LabResult.objects.create(sample=other_sample, status='RELEASED', narrative='Secret other patient')
+        self.passwords = {}
+        for patient in (self.adult, self.shared, self.minor):
+            self.passwords[patient.pk] = issue_portal_password(patient)
+            patient.portal_password_must_change = False
+            patient.save(update_fields=['portal_password_must_change'])
 
     def _login(self, patient, **extra):
-        data = {'uhid': patient.uhid, 'date_of_birth': patient.date_of_birth.isoformat()}
+        data = {'uhid': patient.uhid, 'password': self.passwords[patient.pk]}
         data.update(extra)
         return self.client.post('/portals/patient/login/', data)
 
@@ -74,10 +84,8 @@ class PatientPortalTests(TestCase):
         self.assertEqual(asked.status_code, 302)
         self.assertTrue(PortalRequest.objects.filter(patient=self.adult, kind='CORRECTION').exists())
 
-    def test_minor_requires_the_registered_guardian_phone(self):
-        rejected = self._login(self.minor)
-        self.assertContains(rejected, 'registered guardian phone')
-        accepted = self._login(self.minor, guardian_phone='8099999999')
+    def test_minor_signs_in_with_the_portal_password(self):
+        accepted = self._login(self.minor)
         self.assertEqual(accepted.status_code, 302)
         home = self.client.get('/portals/patient/')
         self.assertContains(home, self.minor.uhid)
@@ -121,3 +129,56 @@ class PatientPortalTests(TestCase):
         export = staff.get('/support/export/?fmt=csv')
         self.assertEqual(export.status_code, 200)
         self.assertIn(row.reference.encode(), export.content)
+
+
+class ImagingReportDisplayTests(SimpleTestCase):
+    def test_composed_html_is_split_and_empty_impression_is_omitted(self):
+        from types import SimpleNamespace
+        from radiology.report_sections import patient_visible_sections
+        findings = (
+            '<p><strong>FINDINGS:</strong></p>Ultrasound as indicated<p></p>'
+            '<p><strong>CLINICAL INFORMATION:</strong></p>Clinical history not provided.<p></p>'
+            '<p><strong>TECHNIQUE:</strong></p>Real-time ultrasound with greyscale.<p></p>'
+            'Findings:<p></p> Impression:<p></p>'
+            '<p><strong>COMPARISON:</strong></p>No prior studies available for comparison.<p></p>'
+        )
+        report = SimpleNamespace(
+            extra_values={
+                'report_sections': [
+                    {'key': 'impression', 'label': 'Impression', 'html': 'Impression:<p></p><p></p>'},
+                    {'key': 'findings', 'label': 'Findings', 'html': findings},
+                ],
+            },
+            findings=findings,
+            impression='Impression:<p></p><p></p>',
+            indication='',
+            technique='',
+            recommendations='',
+            addendum='',
+        )
+        sections = patient_visible_sections(report)
+        labels = [row['label'] for row in sections]
+        self.assertEqual(labels, ['Findings', 'Clinical Information', 'Technique', 'Comparison'])
+        joined = ' '.join(row['html'] for row in sections)
+        self.assertIn('<p>', joined)
+        self.assertNotIn('&lt;p&gt;', joined)
+        self.assertIn('Ultrasound as indicated', joined)
+        self.assertNotIn('Impression:', joined)
+        self.assertNotIn('Findings:', joined)
+
+    def test_script_tags_are_not_rendered(self):
+        from types import SimpleNamespace
+        from radiology.report_sections import patient_visible_sections
+        report = SimpleNamespace(
+            extra_values={},
+            findings='<p>Clear study.</p><script>alert(1)</script>',
+            impression='No acute finding.',
+            indication='',
+            technique='',
+            recommendations='',
+            addendum='',
+        )
+        sections = {row['label']: row['html'] for row in patient_visible_sections(report)}
+        self.assertIn('Clear study.', sections['Findings'])
+        self.assertNotIn('script', sections['Findings'].lower())
+        self.assertIn('No acute finding.', sections['Impression'])

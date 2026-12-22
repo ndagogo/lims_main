@@ -113,11 +113,30 @@ def approve_radiology_report(user, report, request=None):
     report.approved_at = timezone.now()
     report.approved_by = user
     report.save(update_fields=['status', 'approved_at', 'approved_by', 'updated_at'])
+    _notify_radiology_approved(report, user)
     _write(
         'APPROVE', 'RADIOLOGY', visit, 'RadiologyReport', report.pk, user,
         summary=f'{visit.visit_id} approved for dispatch', request=request,
     )
     return report
+
+
+def _notify_radiology_approved(report, user):
+    """Same result-ready message the laboratory sends on release. Dispatch can send again later."""
+    try:
+        from communications.messaging import EVENT_RESULT_READY, notify_patient
+        visit = report.exam.order.visit
+        modality = getattr(report.exam.order, 'modality', None)
+        notify_patient(
+            event_key=EVENT_RESULT_READY,
+            visit=visit,
+            user=user,
+            idempotency_key=f'result-ready:radiology:{report.pk}',
+            extra={'test_name': modality.name if modality is not None else 'Radiology'},
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('Radiology approval notice failed')
 
 
 def dispatch_radiology_report(user, report, request=None):

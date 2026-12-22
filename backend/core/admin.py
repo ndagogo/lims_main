@@ -39,7 +39,8 @@ class PlatformUserAdmin(UserAdmin):
             'display_name', 'title', 'other_names', 'date_of_birth', 'sex', 'marital_status', 'address',
             'avatar', 'job_title', 'staff_id', 'department', 'specialty',
             'qualifications', 'license_number', 'license_authority',
-            'phone_work', 'phone_mobile', 'office_extension', 'bio',
+            'phone_work', 'phone_mobile', 'notify_sms', 'notify_email', 'notify_whatsapp',
+            'office_extension', 'bio',
             'signature', 'signature_title',
             'must_change_password', 'failed_login_count', 'last_password_change',
         )},
@@ -52,7 +53,9 @@ class CentreAdmin(admin.ModelAdmin):
         'code', 'name', 'address', 'phone', 'email', 'logo', 'timezone',
         'receipt_footer', 'show_centre_name_on_receipt', 'require_patient_form',
         'allow_same_user_result_lifecycle', 'allow_same_user_radiology_approval',
-        'allow_part_paid_processing', 'is_active',
+        'allow_part_paid_processing',
+        'allow_histopathology', 'allow_cytopathology', 'allow_microbiology',
+        'is_active',
     )
     inlines = [CentrePhoneInline, CentreBankInline]
 @admin.register(CentrePhone)

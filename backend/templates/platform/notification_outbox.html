@@ -3,8 +3,10 @@
 {% block content %}
 {% include "platform/_header.html" with section_label="Notifications" title="Notification outbox" subtitle="Queued and sent patient messages." %}
 <form method="get" class="card p-3 mb-3 row g-2">
-  <div class="col-md-4"><select name="status" class="form-select"><option value="">All statuses</option>{% for v,l in statuses %}<option value="{{ v }}" {% if status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><select name="channel" class="form-select"><option value="">All channels</option>{% for v,l in channels %}<option value="{{ v }}" {% if channel == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><select name="status" class="form-select"><option value="">All queue statuses</option>{% for v,l in statuses %}<option value="{{ v }}" {% if status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
   <div class="col-md-2"><button class="btn btn-outline-dark" type="submit">Filter</button></div>
+  <div class="col-md-4 text-md-end"><a href="{% url 'platform-delivery-reports' %}">Open delivery reports</a></div>
 </form>
 <div class="card p-3">
   <table class="table align-middle"><thead><tr><th>When</th><th>Channel</th><th>Recipient</th><th>Status</th><th>Centre</th><th></th></tr></thead>
@@ -14,7 +16,7 @@
         <td class="small">{{ row.created_at }}</td>
         <td>{{ row.channel }}</td>
         <td>{{ row.recipient }}<div class="small muted">{{ row.subject }}</div></td>
-        <td>{{ row.get_status_display }}</td>
+        <td>{{ row.actual_status|title }}{% if row.provider_message_id %}<div class="small muted">{{ row.provider_message_id }}</div>{% endif %}{% if row.last_error %}<div class="small text-danger">{{ row.last_error }}</div>{% endif %}</td>
         <td>{{ row.centre.code }}</td>
         <td>
           {% if row.status == 'QUEUED' or row.status == 'SENDING' or row.status == 'FAILED' %}

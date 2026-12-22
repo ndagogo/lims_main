@@ -111,6 +111,23 @@
           <div class="form-text">Off: phlebotomy, radiology, and the laboratory see a bill only after it is paid in full. On: a part-paid bill registered at this centre can be collected and worked. Result release and dispatch still wait for the balance. Cashiers cannot change this per patient.</div>
         </div>
         <div class="col-12">
+          <input type="hidden" name="discipline_desks_submitted" value="1">
+          <div class="form-label">Department desks</div>
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="allow_histopathology" id="create-histo" checked>
+            <label class="form-check-label" for="create-histo">Histopathology</label>
+          </div>
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="allow_cytopathology" id="create-cyto" checked>
+            <label class="form-check-label" for="create-cyto">Cytopathology</label>
+          </div>
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" name="allow_microbiology" id="create-micro" checked>
+            <label class="form-check-label" for="create-micro">Microbiology</label>
+          </div>
+          <div class="form-text">On: staff working at this centre see that desk on the laboratory page. Off: the desk is hidden and its address does not open for this centre.</div>
+        </div>
+        <div class="col-12">
           <div class="form-check form-switch">
             <input class="form-check-input" type="checkbox" name="require_patient_form" id="create-require-patient-form" checked>
             <label class="form-check-label" for="create-require-patient-form">Patient form upload required</label>
@@ -215,6 +232,23 @@
               <label class="form-check-label" for="edit-part-paid">Allow processing of part-paid bills</label>
             </div>
             <div class="form-text">Off: phlebotomy, radiology, and the laboratory see a bill only after it is paid in full. On: a part-paid bill registered at this centre can be collected and worked. Result release and dispatch still wait for the balance. Cashiers cannot change this per patient.</div>
+          </div>
+          <div class="col-12">
+            <input type="hidden" name="discipline_desks_submitted" value="1">
+            <div class="form-label">Department desks</div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="allow_histopathology" id="edit-histo" {% if selected.allow_histopathology %}checked{% endif %}>
+              <label class="form-check-label" for="edit-histo">Histopathology</label>
+            </div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="allow_cytopathology" id="edit-cyto" {% if selected.allow_cytopathology %}checked{% endif %}>
+              <label class="form-check-label" for="edit-cyto">Cytopathology</label>
+            </div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" name="allow_microbiology" id="edit-micro" {% if selected.allow_microbiology %}checked{% endif %}>
+              <label class="form-check-label" for="edit-micro">Microbiology</label>
+            </div>
+            <div class="form-text">On: staff working at this centre see that desk on the laboratory page. Off: the desk is hidden and its address does not open for this centre.</div>
           </div>
           <div class="col-12">
             <div class="form-check form-switch">

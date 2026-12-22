@@ -87,6 +87,10 @@ class Test(TimeStampedModel):
     name = models.CharField(max_length=160)
     department = models.CharField(max_length=80, default='PATHOLOGY')
     department_code = models.CharField(max_length=1, default='1')
+    discipline = models.CharField(
+        max_length=32, default='GENERAL',
+        help_text='Desk this test belongs on. GENERAL stays on the existing chemistry worklists.',
+    )
     service_group = models.ForeignKey(
         ServiceGroup, on_delete=models.PROTECT, related_name='tests',
     )
@@ -159,6 +163,9 @@ class Test(TimeStampedModel):
             self.code = allocate_test_code(self.name)
             self.code_locked = True
         super().save(*args, **kwargs)
+        if self.default_template_id is None:
+            from laboratory.formats import ensure_test_format
+            ensure_test_format(self)
 
     def __str__(self): return f'{self.code} — {self.name}'
 
@@ -497,7 +504,10 @@ class TestParameter(TimeStampedModel):
         ('COMMENT', 'Comment / specimen note'),
         ('SECTION', 'Approved report section heading'),
     ]
-    test = models.ForeignKey(Test, on_delete=models.PROTECT, related_name='parameters')
+    test = models.ForeignKey(
+        Test, null=True, blank=True, on_delete=models.PROTECT, related_name='parameters',
+        help_text='Left empty. A parameter is shared catalogue data and is mapped onto formats.',
+    )
     code = models.CharField(max_length=40)
     name = models.CharField(max_length=100)
     result_type = models.CharField(max_length=12, choices=RESULT_TYPES, default='NUMBER')
@@ -559,10 +569,22 @@ class TestParameter(TimeStampedModel):
 
     class Meta:
         ordering = ['display_order', 'name']
-        constraints = [models.UniqueConstraint(fields=['test', 'code'], name='uniq_test_parameter_code')]
+        constraints = [models.UniqueConstraint(Lower('code'), name='uniq_parameter_code_ci')]
+
+    def format_test_codes(self):
+        codes = []
+        seen = set()
+        for field in self.template_fields.all():
+            test = getattr(getattr(field, 'template', None), 'test', None)
+            if test is not None and test.code not in seen:
+                seen.add(test.code)
+                codes.append(test.code)
+        if not codes and self.test_id and self.test.code not in seen:
+            codes.append(self.test.code)
+        return codes
 
     def __str__(self):
-        return f'{self.test.code} / {self.name}'
+        return f'{self.code} / {self.name}'
 
 
 class ResultTemplate(TimeStampedModel):
@@ -575,6 +597,10 @@ class ResultTemplate(TimeStampedModel):
     name = models.CharField(max_length=120)
     version = models.PositiveIntegerField(default=1)
     status = models.CharField(max_length=12, choices=STATUS, default='DRAFT')
+    report_profile = models.CharField(
+        max_length=20, default='LEGACY',
+        help_text='LEGACY keeps the current entry form and the current print. Any other profile is opt-in.',
+    )
     instructions = models.TextField(blank=True)
     format_code = models.CharField(max_length=20, unique=True, blank=True, default='')
     report_title = models.CharField(max_length=160, blank=True, default='')
@@ -638,8 +664,165 @@ class ResultTemplateField(TimeStampedModel):
         ]
 
     def clean(self):
-        if self.parameter_id and self.template_id and self.parameter.test_id != self.template.test_id:
-            raise ValidationError({'parameter': 'Parameter must belong to the same test as the template.'})
+        return None
+
+
+class ResultTemplateColumn(TimeStampedModel):
+    """Ordered print column. Read only when the format profile is not LEGACY."""
+    ROLES = [
+        ('NAME', 'Parameter name'),
+        ('RESULT', 'Result'),
+        ('UNIT', 'Unit'),
+        ('REFERENCE', 'Reference'),
+        ('METHOD', 'Method'),
+        ('COMMENT', 'Comment'),
+    ]
+    template = models.ForeignKey(ResultTemplate, on_delete=models.CASCADE, related_name='columns')
+    display_order = models.PositiveSmallIntegerField(default=0)
+    role = models.CharField(max_length=16, choices=ROLES)
+    caption = models.CharField(max_length=80, blank=True, default='')
+
+    class Meta:
+        ordering = ['display_order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['template', 'display_order'], name='uniq_template_column_order'),
+        ]
+
+
+class ResultTemplateSection(TimeStampedModel):
+    """Narrative block on a format: significance, limitations, gross, microscopy, diagnosis, comment."""
+    template = models.ForeignKey(ResultTemplate, on_delete=models.CASCADE, related_name='sections')
+    key = models.CharField(max_length=40)
+    title = models.CharField(max_length=120)
+    body = models.TextField(blank=True, default='')
+    display_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['template', 'key'], name='uniq_template_section_key'),
+        ]
+
+
+class ParameterHelpValue(TimeStampedModel):
+    """Coded help list for a qualitative parameter."""
+    parameter = models.ForeignKey(TestParameter, on_delete=models.CASCADE, related_name='help_values')
+    code = models.CharField(max_length=40)
+    printed_text = models.CharField(max_length=120)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_expected = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['sort_order', 'code']
+        constraints = [
+            models.UniqueConstraint(fields=['parameter', 'code'], name='uniq_parameter_help_code'),
+        ]
+
+
+class ReferenceBand(TimeStampedModel):
+    """Category band beside the numeric interval, such as eGFR G1–G5 or HbA1c."""
+    parameter = models.ForeignKey(TestParameter, on_delete=models.CASCADE, related_name='reference_bands')
+    label = models.CharField(max_length=80)
+    low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    display_text = models.CharField(max_length=255, blank=True, default='')
+    flag = models.CharField(max_length=20, blank=True, default='')
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['sort_order', 'label']
+        constraints = [
+            models.UniqueConstraint(fields=['parameter', 'label'], name='uniq_parameter_band_label'),
+        ]
+
+
+class ParameterGroup(TimeStampedModel):
+    """Repeatable group on a test, such as one HIV kit."""
+    test = models.ForeignKey(Test, on_delete=models.CASCADE, related_name='parameter_groups')
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=120)
+    display_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['display_order', 'name']
+        constraints = [
+            models.UniqueConstraint(fields=['test', 'code'], name='uniq_parameter_group_code'),
+        ]
+
+
+class ParameterGroupField(TimeStampedModel):
+    group = models.ForeignKey(ParameterGroup, on_delete=models.CASCADE, related_name='fields')
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=80)
+    choices = models.JSONField(default=list, blank=True)
+    display_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['display_order', 'name']
+        constraints = [
+            models.UniqueConstraint(fields=['group', 'code'], name='uniq_group_field_code'),
+        ]
+
+
+class ResultGroupRow(TimeStampedModel):
+    """One entered repeat of a parameter group (one kit used on this sample)."""
+    result = models.ForeignKey('LabResult', on_delete=models.CASCADE, related_name='group_rows')
+    group = models.ForeignKey(ParameterGroup, on_delete=models.PROTECT, related_name='rows')
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    values = models.JSONField(default=dict, blank=True)
+    show_on_report = models.BooleanField(default=True)
+
+
+class ResultSectionText(TimeStampedModel):
+    result = models.ForeignKey('LabResult', on_delete=models.CASCADE, related_name='section_texts')
+    key = models.CharField(max_length=40)
+    title = models.CharField(max_length=120, blank=True, default='')
+    body = models.TextField(blank=True, default='')
+    display_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['result', 'key'], name='uniq_result_section_key'),
+        ]
+
+
+class Organism(TimeStampedModel):
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class Antibiotic(TimeStampedModel):
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=160)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class SusceptibilityLine(TimeStampedModel):
+    INTERPRETATIONS = [('S', 'Sensitive'), ('I', 'Intermediate'), ('R', 'Resistant')]
+    result = models.ForeignKey('LabResult', on_delete=models.CASCADE, related_name='susceptibility_lines')
+    organism = models.ForeignKey(Organism, null=True, blank=True, on_delete=models.PROTECT, related_name='lines')
+    organism_name = models.CharField(max_length=160, blank=True, default='')
+    antibiotic = models.ForeignKey(Antibiotic, null=True, blank=True, on_delete=models.PROTECT, related_name='lines')
+    antibiotic_name = models.CharField(max_length=160, blank=True, default='')
+    interpretation = models.CharField(max_length=1, blank=True, default='', choices=INTERPRETATIONS)
+    mic = models.CharField(max_length=40, blank=True, default='')
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    show_on_report = models.BooleanField(default=True)
 
 
 class LabResult(TimeStampedModel):

@@ -71,7 +71,7 @@
         <div class="col-md-4"><label class="form-label">Channel</label><select name="channel" class="form-select">{% for v,l in channels %}<option value="{{ v }}" {% if row.channel == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
         <div class="col-12"><label class="form-label">Subject</label><input name="subject_template" class="form-control" value="{{ row.subject_template }}"></div>
         <div class="col-12"><label class="form-label">Body</label><textarea name="body_template" class="form-control" rows="3">{{ row.body_template }}</textarea></div>
-        <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="nt-{{ row.pk }}" {% if row.is_active %}checked{% endif %}><label class="form-check-label" for="nt-{{ row.pk }}">Active</label></div></div>
+        <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="nt-{{ row.pk }}" {% if row.is_active %}checked{% endif %}><label class="form-check-label" for="nt-{{ row.pk }}">Active</label></div><div class="form-text">Only an active template is sent on this channel. Save with this unchecked to hold it.</div></div>
         <div class="col-md-6 text-md-end"><button class="btn btn-sm btn-outline-dark" type="submit">Save</button></div>
       </form>
     </div>

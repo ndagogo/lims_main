@@ -145,4 +145,4 @@ class CatalogWorkflowAndLetterheadTests(TestCase):
         self.assertEqual(response['Content-Type'], 'application/pdf')
         self.assertTrue(response.content.startswith(b'%PDF'))
         screen = self.client.get('/platform/workflows/')
-        self.assertContains(screen, 'Download guide (PDF)')
+        self.assertContains(screen, 'Guide (PDF)')

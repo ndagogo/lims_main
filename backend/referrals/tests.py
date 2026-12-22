@@ -28,9 +28,15 @@ class CommissionAccrualTests(TestCase):
         test = Test.objects.create(code='GLU', name='Glucose', service_group=group)
         invoice = Invoice.objects.create(visit=visit, created_by=user, status='UNPAID')
         InvoiceItem.objects.create(invoice=invoice, test=test, unit_price=Decimal('10000.00'))
+        from core.models import CentreBank
+        bank = CentreBank.objects.create(
+            centre=centre, bank_name='Access Bank', account_name='NOWAS collections', account_number='0123456789',
+        )
         client = APIClient()
         client.force_authenticate(user)
-        paid = client.post('/api/payments/', {'invoice': str(invoice.pk), 'amount': '10000.00', 'method': 'TRANSFER'}, format='json')
+        paid = client.post('/api/payments/', {
+            'invoice': str(invoice.pk), 'amount': '10000.00', 'method': 'TRANSFER', 'centre_bank': str(bank.pk),
+        }, format='json')
         self.assertEqual(paid.status_code, 201)
         accrual = CommissionLedgerEntry.objects.get(entry_type='ACCRUAL')
         self.assertEqual(accrual.amount, Decimal('1000.00'))

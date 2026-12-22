@@ -55,6 +55,13 @@ def dispatch_one(note):
         note.save(update_fields=['status', 'last_error', 'updated_at'])
         return note
     except Exception as exc:
+        from .delivery import ProviderError
+        if isinstance(exc, ProviderError):
+            note.status = 'FAILED' if note.attempts >= 5 else 'QUEUED'
+            note.last_error = str(exc)[:1000]
+            note.save(update_fields=['status', 'last_error', 'updated_at'])
+            logger.warning('Notification %s was not accepted', note.pk)
+            return note
         note.status = 'FAILED' if note.attempts >= 5 else 'QUEUED'
         note.last_error = type(exc).__name__[:1000]
         note.save(update_fields=['status', 'last_error', 'updated_at'])
@@ -69,6 +76,13 @@ def dispatch_one(note):
 
 
 def _handoff(note):
+    from .delivery import ProviderError, deliver
+    try:
+        provider_id = deliver(note)
+    except ProviderError:
+        raise
+    if provider_id is not None:
+        return provider_id
     if note.channel == 'EMAIL':
         if settings.EMAIL_HOST or 'console' in settings.EMAIL_BACKEND or 'locmem' in settings.EMAIL_BACKEND:
             from core.organization import organization_short_name

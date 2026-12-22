@@ -95,7 +95,7 @@ def dedupe_duplicate_test_names(*, dry_run: bool = False) -> list[dict]:
             Test.objects.filter(name__iexact=key)
             .annotate(
                 order_count=Count('laborder', distinct=True),
-                param_count=Count('parameters', distinct=True),
+                param_count=Count('default_template__fields', distinct=True),
                 price_count=Count('testprice', distinct=True),
             )
             .order_by('pk')

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ desk_title }} | {{ org_short_name }}{% endblock %}
+{% block content %}
+<div class="hero-band">
+  <div class="muted small mb-1">DEPARTMENT DESK</div>
+  <h1 class="h3 mb-1">{{ desk_title }}</h1>
+  <p class="muted mb-0">Samples whose test discipline is {{ desk_code }}. Chemistry worklists are unchanged.</p>
+  <a class="btn btn-outline-dark btn-sm mt-3" href="{% url 'laboratory-workspace' %}">Laboratory</a>
+</div>
+<ul class="nav nav-pills flex-wrap gap-2 my-3">
+  {% for item in counts %}
+  <li class="nav-item">
+    <a class="nav-link {% if active_stage == item.key %}active{% endif %}" href="?stage={{ item.key }}">{{ item.label }} <span class="badge">{{ item.count }}</span></a>
+  </li>
+  {% endfor %}
+</ul>
+<div class="card p-3">
+  <table class="table table-sm mb-0">
+    <thead><tr><th>Sample</th><th>Test</th><th>Patient</th><th>Status</th><th>Centre</th></tr></thead>
+    <tbody>
+      {% for sample in rows %}
+      <tr>
+        <td class="font-monospace">{{ sample.sample_id }}</td>
+        <td>{{ sample.order.test.name }}</td>
+        <td>{{ sample.order.visit.patient }}</td>
+        <td>{{ sample.get_status_display }}</td>
+        <td>{{ sample.centre.code }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="5" class="text-muted">No samples on this stage.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

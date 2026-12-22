@@ -631,7 +631,7 @@ def compose_dispatch(user, post, request=None, files=None):
             local_only += 1
         elif note:
             queued.append(note)
-    if not queued and not local_only and recipient_mode == 'self':
+    if not queued and not local_only and not targets and recipient_mode == 'self':
         from communications.messaging import notify_patient
         queued = notify_patient(
             event_key=EVENT_RESULT_READY, visit=visit, user=user,
@@ -731,7 +731,7 @@ def _outbox_queue_rows(qs, *, status_label=None, when_attr='updated_at'):
     rows = []
     for row in qs[:500]:
         when = getattr(row, when_attr, None)
-        label = status_label
+        label = row.actual_status if status_label == 'ACTUAL' else status_label
         if label is None and when_attr == 'scheduled_for' and row.scheduled_for:
             label = f'Scheduled {timezone.localtime(row.scheduled_for):%d %b %H:%M}'
         elif label is None:
@@ -806,7 +806,10 @@ def build_dispatch_context(request):
     elif tab == 'scheduled':
         queue_rows = _outbox_queue_rows(scheduled_qs.order_by('scheduled_for'), when_attr='scheduled_for')
     elif tab == 'sent':
-        queue_rows = _outbox_queue_rows(sent_qs.order_by('-sent_at'), status_label='Sent', when_attr='sent_at')
+        sent_rows = list(sent_qs.order_by('-sent_at')[:500])
+        from communications.delivery_reports import refresh_sms_delivery
+        refresh_sms_delivery(sent_rows)
+        queue_rows = _outbox_queue_rows(sent_rows, status_label='ACTUAL', when_attr='sent_at')
     else:
         queue_rows = ready_items
 
@@ -885,11 +888,10 @@ def build_dispatch_context(request):
         preview_url = selected.get('preview_url') or ''
         preview_blocked = bool(selected.get('preview_blocked'))
         preview_blocked_message = selected.get('preview_blocked_message') or PREVIEW_BLOCKED_MESSAGE
-        delivery_log = paginate(
-            request,
-            NotificationOutbox.objects.filter(visit=visit).order_by('-created_at'),
-            'dpage',
-        )
+        visit_notes = list(NotificationOutbox.objects.filter(visit=visit).order_by('-created_at'))
+        from communications.delivery_reports import refresh_sms_delivery
+        refresh_sms_delivery(visit_notes)
+        delivery_log = paginate(request, visit_notes, 'dpage')
         context = build_patient_context(visit, {
             'result_link': '{{result_link}}',
         })

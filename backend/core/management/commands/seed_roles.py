@@ -72,6 +72,9 @@ ROLE_PERMISSIONS = {
         'view_patient', 'view_visit', 'finalize_report', 'modify_result', 'override_report',
         'add_report_addendum', 'authorize_reporting_substitute',
     ],
+    'Marketer': [
+        'manage_referral_doctors', 'view_commissionledgerentry', 'view_daily_collections',
+    ],
     'Referral Doctor': [],
     'Auditor': [
         'view_auditevent', 'view_sensitive_audit_details', 'view_patient', 'view_visit',

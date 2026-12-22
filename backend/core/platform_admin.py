@@ -777,7 +777,7 @@ def build_qc_runs_context(request):
     return {
         'directory': paginate(request, rows, 'page'),
         'materials': QcMaterial.objects.filter(is_active=True).select_related('test', 'centre').order_by('name'),
-        'parameters': TestParameter.objects.filter(is_active=True).select_related('test').order_by('test__code', 'display_order'),
+        'parameters': TestParameter.objects.filter(is_active=True).order_by('display_order', 'name'),
         'page_sizes': PAGE_SIZES,
     }
 
@@ -823,7 +823,7 @@ def build_result_template_builder_context(request, pk):
         pk=pk,
     )
     used_ids = set(template.fields.values_list('parameter_id', flat=True))
-    available = template.test.parameters.filter(is_active=True).exclude(pk__in=used_ids).order_by('display_order', 'name')
+    available = TestParameter.objects.filter(is_active=True).exclude(pk__in=used_ids).order_by('name')
     fields = template.fields.select_related('parameter').order_by('display_order', 'parameter__name')
     next_order = (fields.order_by('-display_order').values_list('display_order', flat=True).first() or 0) + 10
     centres = Centre.objects.filter(is_active=True).order_by('name')
@@ -853,22 +853,15 @@ def handle_result_templates_post(request):
         if not name:
             messages.error(request, 'Template name is required.')
             return redirect('platform-result-templates')
-        try:
-            version = _int(request.POST, 'version', 1)
-            row = ResultTemplate.objects.create(
-                test=test, name=name, version=version, status='DRAFT',
-                instructions=_text(request.POST, 'instructions'),
-                report_header=_text(request.POST, 'report_header'),
-                report_footer=_text(request.POST, 'report_footer'),
-                is_active=True,
-            )
-        except (ValidationError, IntegrityError) as exc:
-            messages.error(request, str(exc) if not isinstance(exc, IntegrityError) else 'That template name/version already exists for this test.')
-            return redirect('platform-result-templates')
-        # Seed fields from all current test parameters (CBC-style starter).
-        for idx, param in enumerate(test.parameters.filter(is_active=True).order_by('display_order', 'name')):
-            ResultTemplateField.objects.create(template=row, parameter=param, display_order=idx * 10)
-        _audit(request, 'RESULT_TEMPLATE_CREATED', row, {'test': test.code, 'name': name})
+        from laboratory.formats import ensure_test_format
+        row = ensure_test_format(test)
+        row.instructions = _text(request.POST, 'instructions') or row.instructions
+        row.report_header = _text(request.POST, 'report_header') or row.report_header
+        row.report_footer = _text(request.POST, 'report_footer') or row.report_footer
+        if row.name == 'Standard' and name:
+            row.name = name
+        row.save()
+        _audit(request, 'RESULT_TEMPLATE_CREATED', row, {'test': test.code, 'name': row.name})
         messages.success(request, f'Result template {name} v{row.version} created. Configure fields next.')
         return redirect('platform-result-template-builder', pk=row.pk)
     if action == 'toggle':
@@ -938,16 +931,7 @@ def handle_result_template_builder_post(request, pk):
         messages.success(request, 'Field updated.')
         return redirect('platform-result-template-builder', pk=template.pk)
     if action == 'import_all':
-        existing = set(template.fields.values_list('parameter_id', flat=True))
-        order = template.fields.count() * 10
-        added = 0
-        for param in template.test.parameters.filter(is_active=True).order_by('display_order', 'name'):
-            if param.pk in existing:
-                continue
-            order += 10
-            ResultTemplateField.objects.create(template=template, parameter=param, display_order=order)
-            added += 1
-        messages.success(request, f'Imported {added} parameter(s).')
+        messages.success(request, 'Map parameters from the shared catalogue onto this test format.')
         return redirect('platform-result-template-builder', pk=template.pk)
     if action == 'publish':
         if not template.fields.exists():
@@ -1043,7 +1027,7 @@ def build_analyzer_mappings_context(request):
         'directory': paginate(request, rows, 'page'),
         'analyzers': Analyzer.objects.filter(is_active=True).select_related('centre').order_by('name'),
         'tests': Test.objects.filter(is_active=True).order_by('code'),
-        'parameters': TestParameter.objects.filter(is_active=True).select_related('test').order_by('test__code', 'code'),
+        'parameters': TestParameter.objects.filter(is_active=True).order_by('code'),
         'page_sizes': PAGE_SIZES,
     }
 
@@ -1459,13 +1443,23 @@ def handle_notification_templates_post(request):
 
 
 def build_notification_outbox_context(request):
+    from communications.delivery_reports import refresh_sms_delivery
     status = _text(request.GET, 'status')
+    channel = _text(request.GET, 'channel').upper()
     rows = NotificationOutbox.objects.select_related('centre', 'visit', 'created_by').order_by('-created_at')
     if status:
         rows = rows.filter(status=status)
+    if channel in dict(NotificationOutbox.CHANNELS):
+        rows = rows.filter(channel=channel)
+    else:
+        channel = ''
+    directory = paginate(request, rows, 'page')
+    refresh_sms_delivery([row for row in directory.object_list if row.channel == 'SMS'])
     return {
-        'directory': paginate(request, rows, 'page'),
+        'directory': directory,
         'status': status,
+        'channel': channel,
+        'channels': NotificationOutbox.CHANNELS,
         'statuses': NotificationOutbox.STATUSES,
         'page_sizes': PAGE_SIZES,
     }
@@ -1688,6 +1682,14 @@ def build_organization_context(request):
     }
 
 
+def _result_link_hours(request):
+    raw = (request.POST.get('result_link_hours') or '2').strip()
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return raw
+
+
 def handle_organization_post(request):
     raw_idle = (request.POST.get('idle_timeout_minutes') or '10').strip()
     try:
@@ -1702,6 +1704,7 @@ def handle_organization_post(request):
         'tagline': (request.POST.get('tagline') or '').strip(),
         'ops_alert_email': (request.POST.get('ops_alert_email') or '').strip(),
         'idle_timeout_minutes': idle_minutes,
+        'result_link_hours': _result_link_hours(request),
     }
     try:
         profile = save_organization_profile(**fields)
@@ -1731,6 +1734,7 @@ def handle_organization_post(request):
             'short_name': profile.short_name,
             'document_prefix': profile.document_prefix,
             'idle_timeout_minutes': profile.idle_timeout_minutes,
+            'result_link_hours': profile.result_link_hours,
         },
     )
     messages.success(

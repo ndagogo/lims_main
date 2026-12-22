@@ -118,6 +118,12 @@ class ResultApprovalTests(TestCase):
         self.assertEqual(approved.status_code, 302)
         self.report.refresh_from_db()
         self.assertEqual(self.report.status, 'APPROVED')
+        from communications.models import NotificationOutbox
+        self.assertTrue(
+            NotificationOutbox.objects.filter(
+                visit=self.visit, body__contains='/portals/patient/access/',
+            ).exists()
+        )
         self.web.force_login(self.dispatcher)
         PatientDocument.objects.create(
             visit=self.visit, document_type='REGISTRATION',

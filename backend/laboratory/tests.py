@@ -159,7 +159,9 @@ class ResultControlTests(TestCase):
         self.assertEqual(released.status_code, 200)
         self.sample.refresh_from_db(); self.result.refresh_from_db()
         self.assertEqual(self.sample.status, 'RELEASED')
-        self.assertTrue(NotificationOutbox.objects.filter(subject=f'result-ready:{self.result.pk}').exists())
+        self.assertTrue(
+            NotificationOutbox.objects.filter(idempotency_key=f'result-ready:{self.result.pk}:SMS').exists()
+        )
         amended=self.client.post(f'/api/lab-results/{self.result.pk}/amend/', {'reason': 'Corrected a transcription'}, format='json')
         self.assertEqual(amended.status_code, 200)
         self.result.refresh_from_db(); self.sample.refresh_from_db()

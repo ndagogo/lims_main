@@ -34,12 +34,10 @@ class ParameterAndFormatSetupTests(TestCase):
         page = self.client.get('/catalog/parameters/')
         self.assertContains(page, 'Test parameters')
         self.assertContains(page, 'g/dL')
-        self.assertContains(page, 'id="test-search"')
-        self.assertContains(page, 'Search test name or code')
-        self.assertContains(page, 'Complete Blood Count')
+        self.assertNotContains(page, 'Also place on a test format')
+        self.assertNotContains(page, 'id="test-search"')
         saved = self.client.post('/catalog/parameters/', {
             'action': 'save_parameter',
-            'test': self.test.pk,
             'param_name': 'Haemoglobin',
             'result_type': 'NUMBER',
             'unit_of_measure': unit.pk,
@@ -53,15 +51,18 @@ class ParameterAndFormatSetupTests(TestCase):
             'high': '16',
         })
         self.assertEqual(saved.status_code, 302)
-        param = TestParameter.objects.get(test=self.test, name='Haemoglobin')
-        self.assertTrue(param.code.startswith('LPCO'))
+        param = TestParameter.objects.get(name='Haemoglobin')
+        self.assertIsNone(param.test_id)
+        self.assertTrue(param.code.startswith('LPHA'))
+        self.assertFalse(self.test.default_template.fields.filter(parameter=param).exists())
         self.assertEqual(param.unit, 'g/dL')
         tests_page = self.client.get(f'/catalog/tests/?test={self.test.pk}')
         self.assertNotContains(tests_page, 'Parameters (structured result fields)')
         self.assertContains(tests_page, 'Test parameters')
         found = self.client.get('/catalog/parameters/?q=Haemoglobin')
         self.assertContains(found, 'Haemoglobin')
-        self.assertContains(found, self.test.code)
+        self.assertContains(found, param.code)
+        self.assertNotContains(found, 'No parameters match that search.')
         missed = self.client.get('/catalog/parameters/?q=ZZZ-not-a-test')
         self.assertContains(missed, 'No parameters match that search.')
 
@@ -87,6 +88,28 @@ class ParameterAndFormatSetupTests(TestCase):
         desk = self.client.get(f'/catalog/formats/?test={self.test.pk}')
         self.assertContains(desk, template.format_code)
         self.assertContains(desk, 'Haemoglobin')
+        self.assertContains(desk, 'id="format-test-search"')
+        self.assertContains(desk, 'Search test name or code')
+        self.assertContains(desk, 'id="format-parameter-search"')
+        self.assertContains(desk, 'Search parameters to add')
+        extra_a = TestParameter.objects.create(code='WBC', name='White cells', unit='10^9/L')
+        extra_b = TestParameter.objects.create(code='PLT', name='Platelets', unit='10^9/L')
+        both = self.client.post('/catalog/formats/', {
+            'action': 'save_format',
+            'test': self.test.pk,
+            'format': template.pk,
+            'report_title': 'Complete blood count',
+            'new_parameter': [str(extra_a.pk), str(extra_b.pk)],
+            f'new_sequence-{extra_a.pk}': '2',
+            f'new_sequence-{extra_b.pk}': '3',
+            f'new_subtitle-{extra_a.pk}': 'Count',
+        })
+        self.assertEqual(both.status_code, 302)
+        self.assertEqual(
+            set(template.fields.values_list('parameter__code', flat=True)),
+            {param.code, 'WBC', 'PLT'},
+        )
+        self.assertEqual(template.fields.get(parameter=extra_a).section_label, 'Count')
 
     def test_normal_ranges_grid_and_gender_master(self):
         unit = UnitOfMeasure.objects.get(symbol='ng/mL') if UnitOfMeasure.objects.filter(symbol='ng/mL').exists() else UnitOfMeasure.objects.create(
@@ -146,7 +169,7 @@ class ParameterAndFormatSetupTests(TestCase):
             'range_population': ['Adult female'],
         })
         self.assertEqual(created.status_code, 302, created.content)
-        param = TestParameter.objects.get(test=self.test, name='Prolactin')
+        param = TestParameter.objects.get(name='Prolactin')
         self.assertTrue(param.uses_normal_ranges)
         row = ReferenceRange.objects.get(parameter=param, is_active=True)
         self.assertEqual(row.gender_id, gender.pk)
@@ -165,9 +188,12 @@ class ParameterAndFormatSetupTests(TestCase):
         from laboratory.services import plain_range_text
         self.assertIn('Premenopausal', plain_range_text(row.display_text))
         self.assertIsNotNone(row.age_min_years)
-        page = self.client.get('/catalog/parameters/')
+        page = self.client.get(f'/catalog/parameters/?parameter={param.pk}')
+        self.assertContains(page, 'Premenopausal')
         self.assertContains(page, 'contenteditable="true"')
         self.assertContains(page, 'data-cmd="bold"')
+        self.assertContains(page, 'function showDialog')
+        self.assertNotContains(page, 'bootstrap.Modal')
 
     def test_used_parameter_is_removed_from_the_test_and_kept_on_the_result(self):
         param = TestParameter.objects.create(test=self.test, code='ALT', name='ALT', unit='IU/L')

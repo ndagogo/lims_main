@@ -38,6 +38,13 @@
         <div class="col-md-4"><label class="form-label">Code</label><input class="form-control" value="Auto on save" readonly tabindex="-1"><div class="form-text">2 letters of name + 2 of org/centre + 5 digits. Immutable.</div></div>
         <div class="col-md-8"><label class="form-label">Name</label><input class="form-control" name="name" id="create-test-name" required autocomplete="off"></div>
         <div class="col-md-5"><label class="form-label">Department</label><input class="form-control" name="department" value="PATHOLOGY"></div>
+        <div class="col-md-5">
+          <label class="form-label">Discipline desk</label>
+          <select class="form-select" name="discipline">
+            {% for code in disciplines %}<option value="{{ code }}" {% if code == 'GENERAL' %}selected{% endif %}>{{ code }}</option>{% endfor %}
+          </select>
+          <div class="form-text">GENERAL stays on the chemistry worklists. Histopathology, cytopathology, and microbiology open those desks.</div>
+        </div>
         <div class="col-md-2"><label class="form-label">Dept digit</label><input class="form-control" name="department_code" value="1" maxlength="1"></div>
         <div class="col-md-5">
           <label class="form-label">Service group</label>
@@ -99,6 +106,12 @@
           <div class="col-md-4"><label class="form-label">Code</label><input class="form-control" value="{{ selected.code }}" readonly tabindex="-1"><div class="form-text">Immutable auto code.</div></div>
           <div class="col-md-8"><label class="form-label">Name</label><input class="form-control" name="name" id="update-test-name" value="{{ selected.name }}" required autocomplete="off"></div>
           <div class="col-md-6"><label class="form-label">Department</label><input class="form-control" name="department" value="{{ selected.department }}"></div>
+          <div class="col-md-6">
+            <label class="form-label">Discipline desk</label>
+            <select class="form-select" name="discipline">
+              {% for code in disciplines %}<option value="{{ code }}" {% if selected.discipline == code %}selected{% endif %}>{{ code }}</option>{% endfor %}
+            </select>
+          </div>
           <div class="col-md-3"><label class="form-label">Dept digit</label><input class="form-control" name="department_code" value="{{ selected.department_code }}" maxlength="1"></div>
           <div class="col-md-3 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="is_active" id="edit-test-active" {% if selected.is_active %}checked{% endif %}><label class="form-check-label" for="edit-test-active">Active</label></div></div>
           <div class="col-12">

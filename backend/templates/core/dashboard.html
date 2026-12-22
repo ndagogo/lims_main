@@ -107,11 +107,17 @@
         {% if is_platform_admin %}
           <a class="btn btn-primary" href="{% url 'catalog-hub' %}"><i class="bi bi-journal-bookmark me-1"></i>Open catalog</a>
         {% endif %}
+        {% if can_manage_referral_doctors and not is_platform_admin %}
+          <a class="btn btn-primary" href="{% url 'catalog-doctors' %}"><i class="bi bi-person-badge me-1"></i>Referral doctors</a>
+        {% endif %}
+        {% if can_view_daily_sales %}
+          <a class="btn btn-outline-light" href="{% url 'daily-collections' %}"><i class="bi bi-cash-stack me-1"></i>Daily sales</a>
+        {% endif %}
       </div>
     </div>
   </div>
 
-  {% if not allowed_workspaces and not is_platform_admin %}
+  {% if not allowed_workspaces and not is_platform_admin and not can_manage_referral_doctors and not can_manage_referrals and not can_view_daily_sales %}
     <div class="dash-panel"><p class="mb-0">Your account has no staff workspace yet. A platform administrator assigns a role before a dashboard opens.</p></div>
   {% endif %}
 

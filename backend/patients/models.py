@@ -38,6 +38,15 @@ class Patient(TimeStampedModel):
     phone_number=models.CharField(max_length=30,db_index=True)
     alt_phone=models.CharField(max_length=30,blank=True,default='')
     email=models.EmailField(blank=True)
+    portal_password=models.CharField(
+        max_length=256, blank=True, default='',
+        help_text='Salted hash of the patient portal password. Empty until a password is issued. The password itself is never stored.',
+    )
+    portal_password_must_change=models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text='The current password was issued by the centre and must be replaced before results open.',
+    )
     notify_sms=models.BooleanField(default=True, help_text='Patient consents to SMS notifications.')
     notify_email=models.BooleanField(default=False, help_text='Patient consents to email notifications.')
     notify_whatsapp=models.BooleanField(default=False, help_text='Patient consents to WhatsApp notifications.')

@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Test parameters | {{ org_short_name }}{% endblock %}
 {% block content %}
-{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Test parameters" subtitle="Create the result fields for a test. The parameter code is generated automatically and is the code used when mapping an analyser." %}
+{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Test parameters" subtitle="Parameters are a shared catalogue. Create them here, then map them onto a test from Test formats. The parameter code is generated automatically and is the code used when mapping an analyser." %}
 <div class="row g-4">
   <div class="col-xl-7">
     <div class="card p-4 mb-4">
       <div class="d-flex justify-content-between align-items-center mb-3">
         <h2 class="h5 mb-0">{% if editing %}Edit parameter{% else %}Parameter setup{% endif %}</h2>
-        {% if editing %}<a class="btn btn-outline-dark btn-sm" href="?test={{ editing.test_id }}">New parameter</a>{% endif %}
+        {% if editing %}<a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-parameters' %}">New parameter</a>{% endif %}
       </div>
       {% with source=editing|default:copy_from %}
       <form method="post" class="row g-2">
@@ -15,18 +15,9 @@
         <input type="hidden" name="action" value="save_parameter">
         {% if editing %}<input type="hidden" name="parameter" value="{{ editing.pk }}">{% endif %}
         <div class="col-md-6">
-          <label class="form-label" for="test-search">Test</label>
-          <div class="test-finder">
-            <input type="hidden" name="test" id="parameter-test-id" value="{% if selected_test %}{{ selected_test.pk }}{% elif source %}{{ source.test_id }}{% endif %}">
-            <input class="form-control" id="test-search" type="search" placeholder="Search test name or code" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="test-finder-menu" aria-autocomplete="list" value="{% if selected_test %}{{ selected_test.code }} — {{ selected_test.name }}{% elif source %}{{ source.test.code }} — {{ source.test.name }}{% endif %}" data-selected-label="{% if selected_test %}{{ selected_test.code }} — {{ selected_test.name }}{% elif source %}{{ source.test.code }} — {{ source.test.name }}{% endif %}">
-            <div class="test-finder-menu list-group shadow-sm" id="test-finder-menu" hidden></div>
-          </div>
-          <div class="form-text">Type a name or code, then choose the test. Its parameters load below.</div>
-        </div>
-        <div class="col-md-6">
           <label class="form-label">Parameter code</label>
-          <input class="form-control" value="{% if editing %}{{ editing.code }}{% else %}{{ preview_code|default:'Select a test' }}{% endif %}" readonly>
-          <div class="form-text">LP + first two letters of the test name + day, month, and year. Extra parameters the same day add 02, 03…</div>
+          <input class="form-control" value="{% if editing %}{{ editing.code }}{% else %}{{ preview_code|default:'Assigned on save' }}{% endif %}" readonly>
+          <div class="form-text">LP + first two letters of the parameter name + day, month, and year. Extra parameters the same day add 02, 03…</div>
         </div>
         <div class="col-md-8">
           <label class="form-label">Parameter display name</label>
@@ -34,9 +25,9 @@
         </div>
         <div class="col-md-4">
           <label class="form-label">Copy from parameter</label>
-          <select class="form-select" onchange="if(this.value){ window.location='?test={{ selected_test.pk|default:'' }}&copy='+this.value }">
+          <select class="form-select" onchange="if(this.value){ window.location='?copy='+this.value }">
             <option value="">—</option>
-            {% for row in copy_choices %}<option value="{{ row.pk }}">{{ row.test.code }} · {{ row.name }}</option>{% endfor %}
+            {% for row in copy_choices %}<option value="{{ row.pk }}">{{ row.code }} · {{ row.name }}</option>{% endfor %}
           </select>
         </div>
         <div class="col-md-4">
@@ -169,6 +160,163 @@
       {% endwith %}
     </div>
 
+    {% if editing %}
+    <div class="card p-4 mb-4">
+      <h2 class="h6">Help values</h2>
+      <p class="small muted">Coded answers for this parameter, such as Reactive and Non-Reactive. Mark one as the expected result. The entry screen lists the printed text.</p>
+      <table class="table table-sm align-middle">
+        <thead><tr><th>Code</th><th>Printed text</th><th>Order</th><th>Expected</th><th></th></tr></thead>
+        <tbody>
+          {% for row in editing_help %}
+          <tr>
+            <td colspan="5">
+              <form method="post" class="row g-2 align-items-center">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_help">
+                <input type="hidden" name="parameter" value="{{ editing.pk }}">
+                <input type="hidden" name="help" value="{{ row.pk }}">
+                <div class="col-md-2"><input class="form-control form-control-sm" name="help_code" value="{{ row.code }}" required></div>
+                <div class="col-md-4"><input class="form-control form-control-sm" name="help_text" value="{{ row.printed_text }}" required></div>
+                <div class="col-md-2"><input class="form-control form-control-sm" name="help_order" type="number" value="{{ row.sort_order }}"></div>
+                <div class="col-md-2"><label class="form-check"><input class="form-check-input" type="checkbox" name="help_expected" {% if row.is_expected %}checked{% endif %}>Expected</label></div>
+                <div class="col-md-2"><button class="btn btn-sm btn-outline-dark" type="submit">Update</button></div>
+              </form>
+              <form method="post" class="mt-1">{% csrf_token %}<input type="hidden" name="action" value="delete_help"><input type="hidden" name="help" value="{{ row.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Remove</button></form>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="muted">No help values yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <form method="post" class="row g-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_help">
+        <input type="hidden" name="parameter" value="{{ editing.pk }}">
+        <div class="col-md-2"><input class="form-control form-control-sm" name="help_code" placeholder="Code" required></div>
+        <div class="col-md-4"><input class="form-control form-control-sm" name="help_text" placeholder="Printed text" required></div>
+        <div class="col-md-2"><input class="form-control form-control-sm" name="help_order" type="number" placeholder="Order" value="0"></div>
+        <div class="col-md-2"><label class="form-check mt-1"><input class="form-check-input" type="checkbox" name="help_expected">Expected</label></div>
+        <div class="col-md-2"><button class="btn btn-sm btn-primary" type="submit">Add help value</button></div>
+      </form>
+    </div>
+    <div class="card p-4 mb-4">
+      <h2 class="h6">Reference bands</h2>
+      <p class="small muted">Category bands beside the normal-range intervals, such as eGFR G1–G5 or HbA1c. Leave a bound empty when the band is open-ended.</p>
+      <table class="table table-sm align-middle">
+        <thead><tr><th>Label</th><th>Low</th><th>High</th><th>Printed text</th><th>Flag</th><th>Order</th><th></th></tr></thead>
+        <tbody>
+          {% for row in editing_bands %}
+          <tr>
+            <td colspan="7">
+              <form method="post" class="row g-2 align-items-center">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_band">
+                <input type="hidden" name="parameter" value="{{ editing.pk }}">
+                <input type="hidden" name="band" value="{{ row.pk }}">
+                <div class="col-md-2"><input class="form-control form-control-sm" name="band_label" value="{{ row.label }}" required></div>
+                <div class="col-md-1"><input class="form-control form-control-sm" name="band_low" value="{{ row.low|default_if_none:'' }}"></div>
+                <div class="col-md-1"><input class="form-control form-control-sm" name="band_high" value="{{ row.high|default_if_none:'' }}"></div>
+                <div class="col-md-3"><input class="form-control form-control-sm" name="band_text" value="{{ row.display_text }}"></div>
+                <div class="col-md-2">
+                  <select class="form-select form-select-sm" name="band_flag">
+                    <option value="" {% if not row.flag %}selected{% endif %}>—</option>
+                    <option value="NORMAL" {% if row.flag == 'NORMAL' %}selected{% endif %}>Normal</option>
+                    <option value="LOW" {% if row.flag == 'LOW' %}selected{% endif %}>Low</option>
+                    <option value="HIGH" {% if row.flag == 'HIGH' %}selected{% endif %}>High</option>
+                    <option value="CRITICAL_LOW" {% if row.flag == 'CRITICAL_LOW' %}selected{% endif %}>Critical low</option>
+                    <option value="CRITICAL_HIGH" {% if row.flag == 'CRITICAL_HIGH' %}selected{% endif %}>Critical high</option>
+                  </select>
+                </div>
+                <div class="col-md-1"><input class="form-control form-control-sm" name="band_order" type="number" value="{{ row.sort_order }}"></div>
+                <div class="col-md-2"><button class="btn btn-sm btn-outline-dark" type="submit">Update</button></div>
+              </form>
+              <form method="post" class="mt-1">{% csrf_token %}<input type="hidden" name="action" value="delete_band"><input type="hidden" name="band" value="{{ row.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Remove</button></form>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="7" class="muted">No bands yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <form method="post" class="row g-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_band">
+        <input type="hidden" name="parameter" value="{{ editing.pk }}">
+        <div class="col-md-2"><input class="form-control form-control-sm" name="band_label" placeholder="G1" required></div>
+        <div class="col-md-1"><input class="form-control form-control-sm" name="band_low" placeholder="Low"></div>
+        <div class="col-md-1"><input class="form-control form-control-sm" name="band_high" placeholder="High"></div>
+        <div class="col-md-3"><input class="form-control form-control-sm" name="band_text" placeholder="Printed text"></div>
+        <div class="col-md-2">
+          <select class="form-select form-select-sm" name="band_flag">
+            <option value="">—</option>
+            <option value="NORMAL">Normal</option>
+            <option value="LOW">Low</option>
+            <option value="HIGH">High</option>
+            <option value="CRITICAL_LOW">Critical low</option>
+            <option value="CRITICAL_HIGH">Critical high</option>
+          </select>
+        </div>
+        <div class="col-md-1"><input class="form-control form-control-sm" name="band_order" type="number" value="0"></div>
+        <div class="col-md-2"><button class="btn btn-sm btn-primary" type="submit">Add band</button></div>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="card p-4 mb-4">
+      <h2 class="h6">Kit groups</h2>
+      <p class="small muted">A repeatable row on result entry, such as one HIV kit. Choose the test, add the group, then add each field. Choices are separated by commas.</p>
+      <form method="get" class="row g-2 align-items-end mb-3">
+        <div class="col-md-8">
+          <label class="form-label">Test</label>
+          <select class="form-select form-select-sm" name="test" onchange="this.form.submit()">
+            <option value="">Select a test</option>
+            {% for test in kit_tests %}
+            <option value="{{ test.pk }}" {% if selected_test and selected_test.pk == test.pk %}selected{% endif %}>{{ test.code }} — {{ test.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </form>
+      {% if selected_test %}
+      {% for group in kit_groups %}
+      <div class="border rounded p-2 mb-2">
+        <div class="d-flex justify-content-between">
+          <strong>{{ group.name }}</strong>
+          <form method="post" class="m-0">{% csrf_token %}<input type="hidden" name="action" value="delete_kit_group"><input type="hidden" name="group" value="{{ group.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Remove group</button></form>
+        </div>
+        <ul class="small mb-2">
+          {% for field in group.fields.all %}
+          <li>{{ field.name }} ({{ field.code }}) {% if field.choices %}— {{ field.choices|join:", " }}{% endif %}
+            <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="delete_kit_field"><input type="hidden" name="field" value="{{ field.pk }}"><button class="btn btn-link btn-sm p-0" type="submit">Remove</button></form>
+          </li>
+          {% empty %}<li class="muted">No fields yet.</li>{% endfor %}
+        </ul>
+        <form method="post" class="row g-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_kit_field">
+          <input type="hidden" name="group" value="{{ group.pk }}">
+          <div class="col-md-3"><input class="form-control form-control-sm" name="field_name" placeholder="Field name" required></div>
+          <div class="col-md-2"><input class="form-control form-control-sm" name="field_code" placeholder="Code"></div>
+          <div class="col-md-4"><input class="form-control form-control-sm" name="field_choices" placeholder="Reactive, Non-Reactive"></div>
+          <div class="col-md-1"><input class="form-control form-control-sm" name="field_order" type="number" value="0"></div>
+          <div class="col-md-2"><button class="btn btn-sm btn-outline-dark" type="submit">Add field</button></div>
+        </form>
+      </div>
+      {% endfor %}
+      <form method="post" class="row g-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_kit_group">
+        <input type="hidden" name="test" value="{{ selected_test.pk }}">
+        <div class="col-md-5"><input class="form-control form-control-sm" name="group_name" placeholder="Group name, for example HIV kit" required></div>
+        <div class="col-md-3"><input class="form-control form-control-sm" name="group_code" placeholder="Code"></div>
+        <div class="col-md-2"><input class="form-control form-control-sm" name="group_order" type="number" value="1"></div>
+        <div class="col-md-2"><button class="btn btn-sm btn-primary" type="submit">Add kit group</button></div>
+      </form>
+      {% else %}
+      <p class="muted mb-0">Select a test to add its kit groups.</p>
+      {% endif %}
+    </div>
+
     <div class="card p-4">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
         <h2 class="h5 mb-0">Parameters list</h2>
@@ -178,7 +326,7 @@
         {% if editing %}<input type="hidden" name="parameter" value="{{ editing.pk }}">{% endif %}
         <div class="col-md-8">
           <label class="form-label" for="parameter-search">Search</label>
-          <input class="form-control" id="parameter-search" name="q" value="{{ query }}" placeholder="Test name, test code, or parameter">
+          <input class="form-control" id="parameter-search" name="q" value="{{ query }}" placeholder="Parameter name, code, or a test it is mapped to">
         </div>
         <div class="col-md-4">
           <button class="btn btn-outline-dark w-100" type="submit">Search</button>
@@ -187,14 +335,14 @@
       <div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
           <thead>
-            <tr><th>Code</th><th>Parameter</th><th>Test</th><th>Type</th><th>Unit</th><th>Decimals</th><th></th></tr>
+            <tr><th>Code</th><th>Parameter</th><th>Formats</th><th>Type</th><th>Unit</th><th>Decimals</th><th></th></tr>
           </thead>
           <tbody>
             {% for row in directory %}
             <tr>
               <td class="fw-semibold font-monospace">{{ row.code }}</td>
-              <td><a href="?test={{ row.test_id }}&parameter={{ row.pk }}">{{ row.name }}</a></td>
-              <td class="small">{{ row.test.code }}</td>
+              <td><a href="?parameter={{ row.pk }}">{{ row.name }}</a></td>
+              <td class="small">{% for code in row.format_test_codes %}{{ code }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
               <td class="small">{{ row.get_result_type_display }}</td>
               <td>{{ row.unit|default:"—" }}</td>
               <td>{{ row.decimal_places|default_if_none:"—" }}</td>
@@ -207,7 +355,7 @@
               </td>
             </tr>
             {% empty %}
-            <tr><td colspan="7" class="muted">{% if query %}No parameters match that search.{% else %}No parameters yet. Search for a test above and save the first field.{% endif %}</td></tr>
+            <tr><td colspan="7" class="muted">{% if query %}No parameters match that search.{% else %}No parameters yet. Save the first catalogue field.{% endif %}</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -318,14 +466,7 @@
   {% include "catalog/_normal_range_row.html" with row=None %}
 </template>
 
-{{ test_finder|json_script:"parameter-test-finder" }}
 <style>
-  .test-finder { position: relative; }
-  .test-finder-menu {
-    position: absolute; z-index: 30; top: 100%; left: 0; right: 0;
-    max-height: 16rem; overflow: auto; margin-top: 0.2rem;
-  }
-  .test-finder-menu .list-group-item { font-size: 0.9rem; }
   .normal-ranges-scroll { max-height: 22rem; overflow: auto; border: 1px solid var(--bs-border-color); }
   .normal-ranges-table { font-size: 0.78rem; min-width: 96rem; }
   .normal-ranges-table th {
@@ -338,9 +479,10 @@
   .normal-ranges-table .nr-num { min-width: 3.4rem; max-width: 4.5rem; }
   .normal-ranges-table .nr-display { min-width: 10rem; }
   .normal-ranges-table .range-display-preview {
-    min-width: 8rem; max-width: 12rem; font-size: 0.72rem; color: #475569; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; cursor: pointer; background: #fff; border: 1px solid #dee2e6;
-    border-radius: 0.25rem; padding: 0.2rem 0.35rem; min-height: 1.7rem;
+    min-width: 16rem; max-width: 28rem; max-height: 12rem; overflow: auto;
+    font-size: 0.78rem; color: #1c1917; white-space: pre-wrap;
+    cursor: pointer; background: #fff; border: 1px solid #dee2e6;
+    border-radius: 0.25rem; padding: 0.25rem 0.4rem; min-height: 1.7rem; line-height: 1.35;
   }
   .normal-ranges-table .form-select-sm,
   .normal-ranges-table .form-control-sm { padding: 0.15rem 0.3rem; min-height: 1.7rem; font-size: 0.78rem; }
@@ -358,8 +500,8 @@
   .nr-rte-toolbar select { font-size: 0.75rem; height: 1.7rem; border: 1px solid #cbd5e1; border-radius: 4px; }
   .nr-rte-toolbar input[type="color"] { width: 1.45rem; height: 1.45rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
   .nr-rte-editor {
-    min-height: 14rem; max-height: 50vh; overflow: auto; border: 1px solid #cbd5e1; border-radius: 6px;
-    padding: 0.85rem 1rem; outline: none; line-height: 1.5; background: #fff;
+    min-height: 22rem; max-height: 70vh; overflow: auto; border: 1px solid #cbd5e1; border-radius: 6px;
+    padding: 0.85rem 1rem; outline: none; line-height: 1.5; background: #fff; white-space: pre-wrap;
   }
   .nr-rte-editor:empty:before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
   .nr-rte-status {
@@ -371,7 +513,7 @@
 </style>
 
 <div class="modal fade" id="normal-range-modal" tabindex="-1" aria-labelledby="normal-range-modal-title" aria-hidden="true">
-  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
         <h2 class="modal-title h5" id="normal-range-modal-title">Normal Range</h2>
@@ -423,154 +565,6 @@
 
 <script>
 (function () {
-  var search = document.getElementById('test-search');
-  var menu = document.getElementById('test-finder-menu');
-  var hidden = document.getElementById('parameter-test-id');
-  var dataEl = document.getElementById('parameter-test-finder');
-  var tests = [];
-  var matches = [];
-  var active = -1;
-  var armed = false;
-  try { tests = JSON.parse((dataEl && dataEl.textContent) || '[]'); } catch (err) { tests = []; }
-
-  function labelOf(row) { return row.code + ' — ' + row.name; }
-
-  function highlight() {
-    var buttons = menu.querySelectorAll('button[data-index]');
-    buttons.forEach(function (btn, index) {
-      btn.classList.toggle('active', index === active);
-    });
-    if (buttons[active]) buttons[active].scrollIntoView({ block: 'nearest' });
-  }
-
-  function choose(row) {
-    hidden.value = String(row.id);
-    search.value = labelOf(row);
-    search.dataset.selectedLabel = labelOf(row);
-    menu.hidden = true;
-    search.setAttribute('aria-expanded', 'false');
-    var params = new URLSearchParams(window.location.search);
-    params.set('test', row.id);
-    params.delete('parameter');
-    params.delete('copy');
-    params.delete('page');
-    params.delete('q');
-    window.location = window.location.pathname + '?' + params.toString();
-  }
-
-  function render(items, capped) {
-    menu.innerHTML = '';
-    matches = items;
-    active = -1;
-    if (!items.length) {
-      var empty = document.createElement('div');
-      empty.className = 'list-group-item small text-muted';
-      empty.textContent = 'No tests match that search.';
-      menu.appendChild(empty);
-    } else {
-      items.forEach(function (row, index) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'list-group-item list-group-item-action py-2';
-        btn.setAttribute('data-index', String(index));
-        btn.textContent = labelOf(row);
-        btn.addEventListener('mousedown', function (event) {
-          event.preventDefault();
-          choose(row);
-        });
-        menu.appendChild(btn);
-      });
-      if (capped) {
-        var more = document.createElement('div');
-        more.className = 'list-group-item small text-muted';
-        more.textContent = 'Showing the first 40 matches. Keep typing to narrow the list.';
-        menu.appendChild(more);
-      }
-    }
-    menu.hidden = false;
-    search.setAttribute('aria-expanded', 'true');
-    highlight();
-  }
-
-  function filter(raw) {
-    var q = (raw || '').trim().toLowerCase();
-    var selectedLabel = (search.dataset.selectedLabel || '').trim().toLowerCase();
-    var tokens = q.split(/\s+/).filter(function (token) { return /[a-z0-9]/.test(token); });
-    if (!q || q === selectedLabel) {
-      render(tests.slice(0, 40), tests.length > 40);
-      return;
-    }
-    var found = [];
-    var capped = false;
-    for (var i = 0; i < tests.length; i++) {
-      var hay = (tests[i].code + ' ' + tests[i].name).toLowerCase();
-      var ok = !tokens.length || tokens.every(function (token) { return hay.indexOf(token) !== -1; });
-      if (!ok) continue;
-      if (found.length === 40) {
-        capped = true;
-        break;
-      }
-      found.push(tests[i]);
-    }
-    render(found, capped);
-  }
-
-  if (search && menu && hidden) {
-    search.addEventListener('focus', function () {
-      armed = false;
-      filter(search.value);
-      search.select();
-    });
-    search.addEventListener('input', function () {
-      search.setCustomValidity('');
-      var selectedLabel = search.dataset.selectedLabel || '';
-      if (selectedLabel && search.value !== selectedLabel) hidden.value = '';
-      armed = search.value.trim().toLowerCase() !== selectedLabel.trim().toLowerCase() && search.value.trim() !== '';
-      filter(search.value);
-    });
-    search.addEventListener('keydown', function (event) {
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        if (menu.hidden) filter(search.value);
-        if (!matches.length) return;
-        armed = true;
-        active = Math.min(active + 1, matches.length - 1);
-        highlight();
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        if (!matches.length) return;
-        armed = true;
-        active = Math.max(active - 1, 0);
-        highlight();
-      } else if (event.key === 'Enter') {
-        var pick = active >= 0 ? active : 0;
-        if (armed && !menu.hidden && matches[pick]) {
-          event.preventDefault();
-          choose(matches[pick]);
-        }
-      } else if (event.key === 'Escape') {
-        menu.hidden = true;
-        search.setAttribute('aria-expanded', 'false');
-      }
-    });
-    document.addEventListener('click', function (event) {
-      if (!event.target.closest('.test-finder')) {
-        menu.hidden = true;
-        search.setAttribute('aria-expanded', 'false');
-      }
-    });
-    var form = search.closest('form');
-    if (form) {
-      form.addEventListener('submit', function (event) {
-        if (hidden.value) return;
-        event.preventDefault();
-        search.setCustomValidity('Select a test from the search results.');
-        search.reportValidity();
-        search.focus();
-      });
-    }
-  }
-
   var toggle = document.getElementById('uses-normal-ranges');
   var panel = document.getElementById('normal-ranges-panel');
   var body = document.getElementById('normal-ranges-body');
@@ -582,7 +576,6 @@
   var modalEl = document.getElementById('normal-range-modal');
   var activeInput = null;
   var activePreview = null;
-  var modal = null;
   var OP_LABEL = {'<': '<', '<=': '< or =', '>': '>', '>=': '> or =', '=': '=', 'BETWEEN': ''};
 
   function syncPanel() {
@@ -598,8 +591,9 @@
 
   function plainPreview(html) {
     var tmp = document.createElement('div');
-    tmp.innerHTML = html || '';
-    var text = (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    tmp.innerHTML = (html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n');
+    var text = (tmp.textContent || tmp.innerText || '').replace(/\u00a0/g, ' ');
+    text = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     return text || '—';
   }
 
@@ -619,20 +613,50 @@
     return div.innerHTML.replace(/\n/g, '<br>');
   }
 
+  function showDialog() {
+    if (!modalEl) return;
+    if (modalEl.parentElement !== document.body) document.body.appendChild(modalEl);
+    modalEl.classList.add('show');
+    modalEl.style.display = 'block';
+    modalEl.removeAttribute('aria-hidden');
+    modalEl.setAttribute('aria-modal', 'true');
+    document.body.classList.add('modal-open');
+    if (!document.getElementById('normal-range-backdrop')) {
+      var backdrop = document.createElement('div');
+      backdrop.id = 'normal-range-backdrop';
+      backdrop.className = 'modal-backdrop fade show';
+      document.body.appendChild(backdrop);
+      backdrop.addEventListener('click', hideDialog);
+    }
+  }
+
+  function hideDialog() {
+    if (!modalEl) return;
+    modalEl.classList.remove('show');
+    modalEl.style.display = 'none';
+    modalEl.setAttribute('aria-hidden', 'true');
+    modalEl.removeAttribute('aria-modal');
+    document.body.classList.remove('modal-open');
+    var backdrop = document.getElementById('normal-range-backdrop');
+    if (backdrop) backdrop.remove();
+  }
+
   function openEditor(input) {
+    if (!input) return;
+    var row = input.closest('.normal-range-row');
+    if (row && !(input.value || '').trim()) composeDisplay(row);
     activeInput = input;
-    activePreview = input && input.closest('.nr-display')
+    activePreview = input.closest('.nr-display')
       ? input.closest('.nr-display').querySelector('.range-display-preview')
       : null;
-    if (editor) {
-      editor.innerHTML = toEditorHtml(input.value || '');
+    var html = toEditorHtml(input.value || '');
+    showDialog();
+    requestAnimationFrame(function () {
+      if (!editor) return;
+      editor.innerHTML = html;
       updateCounts();
-    }
-    if (window.bootstrap && modalEl) {
-      modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-      modal.show();
-      setTimeout(function () { if (editor) editor.focus(); }, 200);
-    }
+      editor.focus();
+    });
   }
 
   function applyEditor() {
@@ -737,13 +761,33 @@
       });
     }
   }
+  if (modalEl) {
+    modalEl.querySelectorAll('[data-bs-dismiss="modal"]').forEach(function (btn) {
+      btn.addEventListener('click', hideDialog);
+    });
+  }
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && modalEl && modalEl.classList.contains('show')) hideDialog();
+  });
   if (okBtn) {
     okBtn.addEventListener('click', function () {
       applyEditor();
-      if (modal) modal.hide();
+      hideDialog();
     });
   }
   syncPanel();
+  if (body) {
+    body.querySelectorAll('.normal-range-row').forEach(function (row) {
+      var display = row.querySelector('.range-display-input');
+      var preview = row.querySelector('.range-display-preview');
+      if (display && (display.value || '').trim()) {
+        display.dataset.manual = '1';
+        if (preview) preview.textContent = plainPreview(display.value);
+      } else {
+        composeDisplay(row);
+      }
+    });
+  }
 })();
 </script>
 {% endblock %}

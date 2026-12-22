@@ -13,7 +13,10 @@ class PatientTitleAdmin(admin.ModelAdmin):
     search_fields = ('code', 'label')
     ordering = ('sort_order', 'label')
 @admin.register(Patient)
-class PatientAdmin(admin.ModelAdmin): list_display=('uhid','first_name','last_name','phone_number','created_at'); search_fields=('uhid','first_name','last_name','phone_number')
+class PatientAdmin(admin.ModelAdmin):
+    list_display=('uhid','first_name','last_name','phone_number','created_at')
+    search_fields=('uhid','first_name','last_name','phone_number')
+    exclude=('portal_password', 'portal_password_must_change')
 @admin.register(Visit)
 class VisitAdmin(admin.ModelAdmin): list_display=('visit_id','patient','centre','status','created_at'); search_fields=('visit_id','patient__uhid')
 admin.site.register(PatientDocument)
