@@ -70,6 +70,12 @@ def detach_parameters(apps, schema_editor):
     TestParameter.objects.exclude(test_id=None).update(test=None)
 
 
+def flush_deferred_constraints(apps, schema_editor):
+    """PostgreSQL queues FK checks until commit. ALTER TABLE cannot run while those checks are pending."""
+    if schema_editor.connection.vendor == 'postgresql':
+        schema_editor.execute('SET CONSTRAINTS ALL IMMEDIATE')
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -79,6 +85,7 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(share_parameters, migrations.RunPython.noop),
+        migrations.RunPython(flush_deferred_constraints, migrations.RunPython.noop),
         migrations.AlterField(
             model_name='testparameter',
             name='test',
@@ -91,6 +98,7 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(detach_parameters, migrations.RunPython.noop),
+        migrations.RunPython(flush_deferred_constraints, migrations.RunPython.noop),
         migrations.RemoveConstraint(
             model_name='testparameter',
             name='uniq_test_parameter_code',
