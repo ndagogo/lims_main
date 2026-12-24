@@ -2,7 +2,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -74,6 +74,77 @@ def result_modify(request):
             missing=missing,
         ),
     )
+
+
+@login_required
+def modify_record(request, pk):
+    """Original PDF and the corrected version for one Modified Approval return."""
+    _guard(request, user_can_open_modify)
+    from core.models import ResultLedger, ResultVersionArchive, UserCentreAccess
+    row = get_object_or_404(
+        ResultLedger.objects.select_related('visit__patient', 'visit__centre', 'actor'),
+        pk=pk, kind='MODIFY',
+    )
+    allowed = request.user.is_superuser or UserCentreAccess.objects.filter(
+        user=request.user, centre=row.visit.centre, centre__is_active=True, can_view=True,
+    ).exists()
+    if not allowed:
+        raise Http404()
+    from core.result_control import ensure_laboratory_archive
+    if row.service == 'LABORATORY':
+        from laboratory.models import LabResult
+        current = LabResult.objects.filter(pk=row.object_id).select_related(
+            'sample__order__test', 'sample__order__visit',
+        ).first()
+        if current is not None:
+            ensure_laboratory_archive(current, request.user)
+    else:
+        from radiology.models import RadiologyReport
+        current = RadiologyReport.objects.filter(pk=row.object_id).select_related(
+            'exam__order__visit', 'exam__order__modality', 'exam__order__procedure',
+        ).first()
+    archive = ResultVersionArchive.objects.filter(ledger=row).first()
+    current_pdf = ''
+    current_label = ''
+    if row.service == 'LABORATORY' and current is not None:
+        current_label = f'{current.sample.order.test.name} · {current.get_status_display()} · v{current.version}'
+        if current.status in ('AUTHENTICATED', 'RELEASED', 'AMENDED'):
+            current_pdf = f'/api/lab-results/{current.pk}/pdf/'
+        elif current.status == 'REVIEWED':
+            current_pdf = f'/api/lab-results/{current.pk}/pdf/?preview=1'
+    elif row.service == 'RADIOLOGY' and current is not None:
+        procedure = getattr(current.exam.order, 'procedure', None)
+        name = procedure.name if procedure else current.exam.order.modality.name
+        current_label = f'{name} · {current.get_status_display()} · v{current.version}'
+        if current.status in ('FINAL', 'APPROVED', 'RELEASED', 'AMENDED'):
+            current_pdf = reverse('radiology-report-preview', args=[current.pk])
+    return render(request, 'results/modify_record.html', {
+        'row': row,
+        'archive': archive,
+        'current': current,
+        'current_label': current_label,
+        'current_pdf': current_pdf,
+        'original_pdf': reverse('modify-record-pdf', args=[row.pk]) if archive and archive.pdf else '',
+    })
+
+
+@login_required
+@xframe_options_sameorigin
+def modify_record_pdf(request, pk):
+    _guard(request, user_can_open_modify)
+    from core.models import ResultLedger, ResultVersionArchive, UserCentreAccess
+    row = get_object_or_404(ResultLedger.objects.select_related('visit__centre'), pk=pk, kind='MODIFY')
+    allowed = request.user.is_superuser or UserCentreAccess.objects.filter(
+        user=request.user, centre=row.visit.centre, centre__is_active=True, can_view=True,
+    ).exists()
+    archive = ResultVersionArchive.objects.filter(ledger=row).first()
+    if not allowed or archive is None or not archive.pdf:
+        raise Http404()
+    payload = archive.pdf.open('rb').read()
+    response = HttpResponse(payload, content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="previous-{row.visit.visit_id}-v{archive.version}.pdf"'
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @login_required

@@ -216,7 +216,11 @@ def assert_transition(lab_order, action, *, user=None, payload=None, note='', en
         if instance is None:
             return None
     if instance.completed:
-        raise ValidationError('This order workflow is already completed.')
+        from core.result_control import reopen_completed_workflow_for_modification
+        instance = reopen_completed_workflow_for_modification(lab_order, user=user) or instance
+        instance.refresh_from_db()
+        if instance.completed:
+            raise ValidationError('This order workflow is already completed.')
 
     transition = WorkflowTransition.objects.filter(
         workflow=instance.workflow,
@@ -281,6 +285,35 @@ def assert_transition(lab_order, action, *, user=None, payload=None, note='', en
             note=note or '',
             detail={'payload_keys': sorted(payload.keys()), 'workflow_version': instance.bound_version},
         )
+    return instance
+
+
+def reopen_lab_workflow(lab_order, *, step_code, user=None, note=''):
+    """Move a completed or later-step order back so a modified result can run again."""
+    instance = OrderWorkflowInstance.objects.filter(lab_order=lab_order).select_related(
+        'current_step', 'workflow',
+    ).first()
+    if instance is None:
+        return None
+    target = WorkflowStep.objects.filter(workflow=instance.workflow, code=step_code).first()
+    if target is None:
+        target = WorkflowStep.objects.filter(workflow=instance.workflow, code='RESULT_ENTRY').first()
+    if target is None:
+        return instance
+    if instance.current_step_id != target.pk or instance.completed:
+        OrderWorkflowEvent.objects.create(
+            instance=instance,
+            from_step=instance.current_step,
+            to_step=target,
+            action='modify_reopen',
+            actor=user if getattr(user, 'is_authenticated', False) else None,
+            note=(note or 'Returned for modification')[:500],
+            detail={'workflow_version': instance.bound_version, 'step': target.code},
+        )
+        instance.current_step = target
+    instance.completed = False
+    instance.completed_at = None
+    instance.save(update_fields=['current_step', 'completed', 'completed_at', 'updated_at'])
     return instance
 
 

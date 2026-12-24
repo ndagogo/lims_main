@@ -33,6 +33,8 @@
   .fr-grid .form-control, .fr-grid .form-select { font-size: .72rem; padding: .1rem .28rem; height: 25px; }
   .fr-section { background: #e7f2fb; font-weight: 650; color: #1d4e89; }
   .fr-abnormal { color: #b42318; font-weight: 700; }
+  .fr-comment-preview { white-space: pre-wrap; line-height: 1.35; }
+  .fr-comment-preview p, .fr-comment-preview div { margin: 0; }
   .fr-alarm { color: #b42318; font-weight: 650; }
   .fr-badge { display: inline-block; font-size: .65rem; font-weight: 700; padding: .05rem .3rem; border-radius: 3px; }
   .fr-badge-sub { background: #dbeafe; color: #1e40af; }
@@ -285,12 +287,13 @@
                     {% for choice in field.choices %}<option value="{{ choice }}" {% if field.saved_value == choice %}selected{% endif %}>{{ choice }}</option>{% endfor %}
                   </select>
                   {% elif field.widget == 'textarea' %}
-                  <textarea class="form-control {% if field.is_abnormal %}fr-abnormal{% endif %}" form="fr-entry-{{ panel.result.pk }}" name="param-{{ field.parameter.pk }}" rows="2">{{ field.saved_value }}</textarea>
+                  <input type="hidden" form="fr-entry-{{ panel.result.pk }}" name="param-{{ field.parameter.pk }}" value="{{ field.saved_value }}">
+                  <div class="fr-comment-preview {% if field.is_abnormal %}fr-abnormal{% endif %}">{% if field.value_html %}{{ field.value_html|safe }}{% else %}—{% endif %}</div>
                   {% else %}
                   <input class="form-control {% if field.is_abnormal %}fr-abnormal{% endif %}" form="fr-entry-{{ panel.result.pk }}" name="param-{{ field.parameter.pk }}" value="{{ field.saved_value }}">
                   {% endif %}
                 {% else %}
-                  <span class="{% if field.is_abnormal %}fr-abnormal{% endif %}">{{ field.saved_value|default:"—" }}</span>
+                  <span class="{% if field.is_abnormal %}fr-abnormal{% endif %}">{% if field.value_html %}{{ field.value_html|safe }}{% else %}{{ field.saved_value|default:"—" }}{% endif %}</span>
                 {% endif %}
               </td>
               <td>{{ field.unit }}</td>

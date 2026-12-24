@@ -40,7 +40,10 @@ from core.catalog import (
 )
 from core.money import format_naira
 from core.lab_configuration import (
-    build_formats_context, build_parameters_context, handle_formats_post, handle_parameters_post,
+    build_formats_context, build_multiple_value_editor_context, build_multiple_values_context,
+    build_parameter_configurations_context, build_parameters_context,
+    handle_formats_post, handle_parameter_configurations_post, handle_parameters_post,
+    save_multiple_value_set,
 )
 from core.models import AuditEvent, Centre, UserCentreAccess
 from core.paging import PAGE_SIZES, paginate
@@ -324,6 +327,60 @@ def catalog_parameters(request):
     if request.method == 'POST':
         return handle_parameters_post(request)
     return render(request, 'catalog/parameters.html', build_parameters_context(request))
+
+
+@login_required
+def catalog_parameter_configurations(request):
+    platform_admin_only(request)
+    if request.method == 'POST':
+        return handle_parameter_configurations_post(request)
+    return render(
+        request,
+        'catalog/parameter_configurations.html',
+        build_parameter_configurations_context(request),
+    )
+
+
+@login_required
+def catalog_multiple_values(request):
+    platform_admin_only(request)
+    return render(request, 'catalog/multiple_values.html', build_multiple_values_context(request))
+
+
+@login_required
+def catalog_multiple_value_new(request):
+    platform_admin_only(request)
+    if request.method == 'POST':
+        try:
+            value_set = save_multiple_value_set(request)
+        except ValidationError as exc:
+            messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
+            return render(request, 'catalog/multiple_value_edit.html', build_multiple_value_editor_context(request))
+        return redirect('catalog-multiple-value-edit', pk=value_set.pk)
+    return render(request, 'catalog/multiple_value_edit.html', build_multiple_value_editor_context(request))
+
+
+@login_required
+def catalog_multiple_value_edit(request, pk):
+    platform_admin_only(request)
+    from laboratory.models import ParameterMultipleValueSet
+    value_set = get_object_or_404(ParameterMultipleValueSet, pk=pk, is_active=True)
+    if request.method == 'POST':
+        try:
+            value_set = save_multiple_value_set(request, value_set)
+        except ValidationError as exc:
+            messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
+            return render(
+                request,
+                'catalog/multiple_value_edit.html',
+                build_multiple_value_editor_context(request, value_set),
+            )
+        return redirect('catalog-multiple-value-edit', pk=value_set.pk)
+    return render(
+        request,
+        'catalog/multiple_value_edit.html',
+        build_multiple_value_editor_context(request, value_set),
+    )
 
 
 @login_required

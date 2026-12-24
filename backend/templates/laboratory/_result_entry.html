@@ -73,6 +73,16 @@
   }
   .re-note-editor:empty:before { content: attr(data-placeholder); color: #94a3b8; }
   .re-note-foot { display: flex; justify-content: flex-end; gap: .4rem; margin-top: .75rem; }
+  .re-comment-box {
+    display: block; width: 100%; min-width: 7.5rem; min-height: 44px; text-align: left;
+    border: 1px solid #ced4da; border-radius: 4px; background: #fff; padding: .2rem .35rem;
+    cursor: pointer; font-size: .75rem; line-height: 1.3; color: #1e293b;
+  }
+  .re-comment-box:hover, .re-comment-box:focus { border-color: #1f6f8b; outline: none; }
+  .re-comment-preview { display: block; white-space: pre-wrap; }
+  .re-comment-preview p, .re-comment-preview div { margin: 0; }
+  .re-comment-preview sup, .re-comment-preview sub { line-height: 0; }
+  .re-note-status { display: flex; justify-content: space-between; gap: .75rem; margin-top: .4rem; color: #64748b; font-size: .72rem; }
   .re-hint { font-size: .72rem; color: #64748b; padding: 0 .75rem .45rem; }
   @media (max-width: 1100px) { .re-shell { grid-template-columns: 1fr; } .re-banner { grid-template-columns: 1fr 1fr; } }
 </style>
@@ -265,7 +275,10 @@
                       {% endfor %}
                     </select>
                   {% elif field.widget == 'textarea' %}
-                    <textarea class="form-control" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" rows="2" {% if field.is_required %}required{% endif %}>{{ field.saved_value }}</textarea>
+                    <input type="hidden" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" id="comment-value-{{ panel.sample.pk }}-{{ field.parameter.pk }}" value="{{ field.saved_value }}" {% if field.is_required %}data-required-comment="1"{% endif %}>
+                    <button type="button" class="re-comment-box" data-comment-target="comment-value-{{ panel.sample.pk }}-{{ field.parameter.pk }}" data-comment-title="{{ field.parameter.name }}" title="Open the comment editor">
+                      <span class="re-comment-preview" id="comment-preview-{{ panel.sample.pk }}-{{ field.parameter.pk }}">{% if field.value_html %}{{ field.value_html|safe }}{% else %}—{% endif %}</span>
+                    </button>
                   {% else %}
                     <input class="form-control" name="param-{{ panel.sample.pk }}-{{ field.parameter.pk }}" value="{{ field.saved_value }}" {% if field.widget == 'number' %}inputmode="decimal"{% endif %} {% if field.is_required %}required{% endif %}>
                   {% endif %}
@@ -481,7 +494,8 @@
       <button type="button" data-cmd="undo" title="Undo">↶</button>
       <button type="button" data-cmd="redo" title="Redo">↷</button>
     </div>
-    <div class="re-note-editor" id="re-note-editor" contenteditable="true" role="textbox" data-placeholder="Type the parameter note…"></div>
+    <div class="re-note-editor" id="re-note-editor" contenteditable="true" role="textbox" data-placeholder="Type the comment. Use the toolbar for superscripts, and type <, >, or ^ as needed."></div>
+    <div class="re-note-status"><span>Rich text editor</span><span id="re-note-counts">CHARS: 0 WORDS: 0</span></div>
     <div class="re-note-foot">
       <button type="button" class="btn btn-sm btn-outline-secondary" id="re-note-cancel">Cancel</button>
       <button type="button" class="btn btn-sm btn-primary" id="re-note-ok">OK</button>
@@ -591,6 +605,10 @@
       form.querySelectorAll('input[name^="param-"], textarea[name^="param-"]').forEach(function (el) {
         if (el.readOnly) return;
         el.value = '';
+        if (el.id && el.id.indexOf('comment-value-') === 0) {
+          var preview = document.getElementById(el.id.replace('comment-value-', 'comment-preview-'));
+          if (preview) preview.textContent = '—';
+        }
       });
       form.querySelectorAll('input[name^="comment-"]').forEach(function (el) {
         el.value = '';
@@ -607,7 +625,9 @@
   var dialog = document.getElementById('re-note-dialog');
   var editor = document.getElementById('re-note-editor');
   var titleEl = document.getElementById('re-note-dialog-title');
+  var countsEl = document.getElementById('re-note-counts');
   var activeInput = null;
+  var activeMode = 'note';
   if (!dialog || !editor) return;
 
   function plainPreview(html) {
@@ -617,11 +637,33 @@
     return text || '—';
   }
 
-  function openNote(inputId, label) {
+  function toEditorHtml(raw) {
+    raw = raw || '';
+    if (!raw) return '';
+    if (/<[a-z][\s\S]*>/i.test(raw)) return raw;
+    var div = document.createElement('div');
+    div.textContent = raw;
+    return div.innerHTML.replace(/\n/g, '<br>');
+  }
+
+  function updateCounts() {
+    if (!countsEl) return;
+    var text = (editor.innerText || '').replace(/\u00a0/g, ' ').trim();
+    var words = text ? text.split(/\s+/).length : 0;
+    countsEl.textContent = 'CHARS: ' + text.length + ' WORDS: ' + words;
+  }
+
+  function openEditor(inputId, label, mode) {
     activeInput = document.getElementById(inputId);
     if (!activeInput) return;
-    titleEl.textContent = label ? ('Parameter Note · ' + label) : 'Parameter Note';
-    editor.innerHTML = activeInput.value || '';
+    activeMode = mode || 'note';
+    if (activeMode === 'comment') {
+      titleEl.textContent = label || 'Comment';
+    } else {
+      titleEl.textContent = label ? ('Parameter Note · ' + label) : 'Parameter Note';
+    }
+    editor.innerHTML = toEditorHtml(activeInput.value || '');
+    updateCounts();
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', 'open');
     editor.focus();
@@ -635,16 +677,50 @@
 
   function applyNote() {
     if (!activeInput) return closeNote();
-    activeInput.value = editor.innerHTML || '';
-    var preview = document.getElementById(activeInput.id.replace('note-', 'note-preview-'));
-    if (preview) preview.textContent = plainPreview(activeInput.value);
+    var html = editor.innerHTML || '';
+    if (html === '<br>' || html === '<div><br></div>') html = '';
+    activeInput.value = html;
+    if (activeMode === 'comment') {
+      var commentPreview = document.getElementById(activeInput.id.replace('comment-value-', 'comment-preview-'));
+      if (commentPreview) {
+        if (html) commentPreview.innerHTML = html;
+        else commentPreview.textContent = '—';
+      }
+    } else {
+      var preview = document.getElementById(activeInput.id.replace('note-', 'note-preview-'));
+      if (preview) preview.textContent = plainPreview(activeInput.value);
+    }
     closeNote();
   }
 
   root.querySelectorAll('[data-note-target]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      openNote(btn.getAttribute('data-note-target'), btn.getAttribute('data-note-title') || '');
+      openEditor(btn.getAttribute('data-note-target'), btn.getAttribute('data-note-title') || '', 'note');
     });
+  });
+  root.querySelectorAll('[data-comment-target]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      openEditor(btn.getAttribute('data-comment-target'), btn.getAttribute('data-comment-title') || 'Comment', 'comment');
+    });
+  });
+  var entryForm = document.getElementById('result-entry-form');
+  if (entryForm) {
+    entryForm.addEventListener('submit', function (event) {
+      var boxes = entryForm.querySelectorAll('[data-required-comment="1"]');
+      for (var i = 0; i < boxes.length; i += 1) {
+        var tmp = document.createElement('div');
+        tmp.innerHTML = boxes[i].value || '';
+        if (!(tmp.textContent || '').trim()) {
+          event.preventDefault();
+          var opener = entryForm.querySelector('[data-comment-target="' + boxes[i].id + '"]');
+          if (opener) opener.click();
+          return;
+        }
+      }
+    });
+  }
+  ['input', 'keyup', 'blur'].forEach(function (evt) {
+    editor.addEventListener(evt, updateCounts);
   });
   document.getElementById('re-note-ok').addEventListener('click', applyNote);
   document.getElementById('re-note-cancel').addEventListener('click', closeNote);

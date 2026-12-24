@@ -89,7 +89,7 @@
 <section class="pp-hello">
   <div class="eyebrow">Your health record</div>
   <h1>Hello, {{ patient.first_name }}</h1>
-  <p class="muted mb-0">Released laboratory and imaging reports, visits, and bills for this record. Results still being prepared are not shown.</p>
+  <p class="muted mb-0">Ready laboratory and imaging reports, visits, and bills for this record. Results still being prepared are not shown.</p>
   <div class="pp-meta">
     <span class="pp-chip">UHID {{ patient.uhid }}</span>
     {% if patient.date_of_birth %}<span class="pp-chip">Born {{ patient.date_of_birth|date:"d M Y" }}</span>{% endif %}
@@ -109,7 +109,7 @@
   <div class="col-lg-8">
     <section class="pp-panel" id="results">
       <h2>Results</h2>
-      <p class="muted small mb-0">Only reports the centre has released for this UHID.</p>
+      <p class="muted small mb-0">Only reports the centre has made ready for this UHID.</p>
       {% for r in results %}
       <div class="pp-row">
         <div>
@@ -128,7 +128,7 @@
       <div class="pp-row">
         <div>
           <h3>{{ report.exam.order.procedure.name|default:"Imaging report" }}</h3>
-          <div class="small muted">Imaging{% if report.updated_at %} · {{ report.updated_at|date:"d M Y" }}{% endif %}</div>
+          <div class="small muted">Imaging · Visit {{ report.exam.order.visit.visit_id }}{% if report.released_at %} · {{ report.released_at|date:"d M Y" }}{% elif report.approved_at %} · {{ report.approved_at|date:"d M Y" }}{% endif %}</div>
         </div>
         <div class="pp-actions">
           <a class="is-primary" href="{% url 'portal-patient-imaging' report.pk %}">View</a>

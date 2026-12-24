@@ -3,7 +3,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import ResultLedger, UserCentreAccess
+from django.core.files.base import ContentFile
+
+from core.models import ResultLedger, ResultVersionArchive, UserCentreAccess
 
 
 REASON_LABEL = 'Reason For Modification'
@@ -176,6 +178,151 @@ def dispatch_radiology_report(user, report, request=None):
     return report
 
 
+def _lab_snapshot(result):
+    return {
+        'status': result.status,
+        'version': result.version,
+        'narrative': result.narrative,
+        'remarks': result.remarks,
+        'configuration_snapshot': result.configuration_snapshot or {},
+        'values': [
+            {
+                'parameter_id': str(row.parameter_id),
+                'code': getattr(row.parameter, 'code', ''),
+                'name': getattr(row.parameter, 'name', ''),
+                'value': row.value,
+                'flag': row.flag,
+                'comment': row.comment,
+                'reference_display': row.reference_display,
+            }
+            for row in result.values.select_related('parameter')
+        ],
+    }
+
+
+def _radiology_snapshot(report):
+    return {
+        'status': report.status,
+        'version': report.version,
+        'indication': report.indication,
+        'technique': report.technique,
+        'findings': report.findings,
+        'impression': report.impression,
+        'recommendations': report.recommendations,
+        'extra_values': dict(report.extra_values or {}),
+        'addendum': report.addendum,
+        'configuration_snapshot': report.configuration_snapshot or {},
+    }
+
+
+def _store_archive(*, ledger, service, visit, object_type, object_id, version, snapshot, pdf_bytes, actor):
+    archive = ResultVersionArchive.objects.create(
+        ledger=ledger,
+        service=service,
+        visit=visit,
+        object_type=object_type,
+        object_id=str(object_id),
+        version=version,
+        snapshot=snapshot or {},
+        actor=actor,
+    )
+    if pdf_bytes:
+        archive.pdf.save(
+            f'{service.lower()}-{object_id}-v{version}.pdf',
+            ContentFile(pdf_bytes),
+            save=True,
+        )
+    return archive
+
+
+def archive_laboratory_result(result, ledger, user, *, version=None):
+    pdf_bytes = b''
+    try:
+        from laboratory.reports import build_result_pdf
+        pdf_bytes = build_result_pdf(result, letterhead=True)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('Could not freeze the laboratory PDF before modification')
+    return _store_archive(
+        ledger=ledger,
+        service='LABORATORY',
+        visit=result.sample.order.visit,
+        object_type='LabResult',
+        object_id=result.pk,
+        version=result.version if version is None else version,
+        snapshot=_lab_snapshot(result),
+        pdf_bytes=pdf_bytes,
+        actor=user,
+    )
+
+
+def archive_radiology_report(report, ledger, user):
+    pdf_bytes = b''
+    try:
+        from radiology.reports import build_radiology_report_pdf
+        pdf_bytes = build_radiology_report_pdf(report, letterhead=True)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('Could not freeze the radiology PDF before modification')
+    return _store_archive(
+        ledger=ledger,
+        service='RADIOLOGY',
+        visit=report.exam.order.visit,
+        object_type='RadiologyReport',
+        object_id=report.pk,
+        version=report.version,
+        snapshot=_radiology_snapshot(report),
+        pdf_bytes=pdf_bytes,
+        actor=user,
+    )
+
+
+def _workflow_step_for_result(result):
+    return {
+        'DRAFT': 'RESULT_ENTRY',
+        'SUBMITTED': 'REVIEW',
+        'REVIEWED': 'REVIEW',
+        'AUTHENTICATED': 'AUTHENTICATED',
+    }.get(result.status, 'RESULT_ENTRY')
+
+
+def reopen_completed_workflow_for_modification(lab_order, user=None):
+    """Reopen a completed order when its result is back in the modification lifecycle."""
+    from laboratory.models import LabResult
+    from workflows.services import reopen_lab_workflow
+
+    result = LabResult.objects.filter(sample__order=lab_order).select_related('sample').first()
+    if result is None or result.status in ('RELEASED', 'AMENDED'):
+        return None
+    returned = ResultLedger.objects.filter(
+        kind='MODIFY', object_type='LabResult', object_id=str(result.pk),
+    ).exists()
+    if not returned and result.version <= 1:
+        return None
+    ensure_laboratory_archive(result, user)
+    return reopen_lab_workflow(
+        lab_order,
+        step_code=_workflow_step_for_result(result),
+        user=user,
+        note='Reopened for modified approval',
+    )
+
+
+def ensure_laboratory_archive(result, user=None):
+    """Keep a previous-version copy for a result already returned before archives existed."""
+    if ResultVersionArchive.objects.filter(service='LABORATORY', object_id=str(result.pk)).exists():
+        return None
+    ledger = ResultLedger.objects.filter(
+        kind='MODIFY', object_type='LabResult', object_id=str(result.pk),
+    ).order_by('-created_at').first()
+    if ledger is None:
+        return None
+    version = result.version
+    if result.status not in ('AUTHENTICATED', 'RELEASED', 'AMENDED') and version > 1:
+        version -= 1
+    return archive_laboratory_result(result, ledger, user or ledger.actor, version=version)
+
+
 def return_radiology_for_modification(user, report, reason, request=None):
     if not user_can_modify_radiology(user):
         raise PermissionDenied('You do not have the right to modify a radiology result.')
@@ -187,7 +334,24 @@ def return_radiology_for_modification(user, report, reason, request=None):
         raise ValidationError('Only a reported result can be returned for modification.')
     previous = report.status
     with transaction.atomic():
+        from radiology.models import RadiologyReportRevision
+        RadiologyReportRevision.objects.get_or_create(
+            report=report,
+            version=report.version,
+            defaults={
+                'change_type': 'AMENDMENT',
+                'snapshot': _radiology_snapshot(report),
+                'changed_by': user,
+                'reason': text,
+            },
+        )
+        ledger = _write(
+            'MODIFY', 'RADIOLOGY', visit, 'RadiologyReport', report.pk, user,
+            summary=f'{visit.visit_id} returned from {previous}', reason=text, request=request,
+        )
+        archive_radiology_report(report, ledger, user)
         report.status = 'DRAFT'
+        report.version += 1
         report.finalized_at = None
         report.finalized_by = None
         report.approved_at = None
@@ -195,17 +359,13 @@ def return_radiology_for_modification(user, report, reason, request=None):
         report.released_at = None
         report.released_by = None
         report.save(update_fields=[
-            'status', 'finalized_at', 'finalized_by', 'approved_at', 'approved_by',
+            'status', 'version', 'finalized_at', 'finalized_by', 'approved_at', 'approved_by',
             'released_at', 'released_by', 'updated_at',
         ])
         order = report.exam.order
         if order.status == 'COMPLETED':
             order.status = 'IN_PROGRESS'
             order.save(update_fields=['status', 'updated_at'])
-        _write(
-            'MODIFY', 'RADIOLOGY', visit, 'RadiologyReport', report.pk, user,
-            summary=f'{visit.visit_id} returned from {previous}', reason=text, request=request,
-        )
     return report
 
 
@@ -251,25 +411,35 @@ def return_laboratory_for_modification(user, result, reason, request=None):
         ResultReview.objects.create(
             result=result, action='AMENDED', reviewer=user,
             note=f'{REASON_LABEL}: {text}',
-            snapshot={'status': previous, 'narrative': result.narrative, 'version': result.version},
+            snapshot=_lab_snapshot(result),
         )
+        ledger = _write(
+            'MODIFY', 'LABORATORY', visit, 'LabResult', result.pk, user,
+            summary=f'{visit.visit_id} returned from {previous}', reason=text, request=request,
+        )
+        archive_laboratory_result(result, ledger, user)
         result.status = 'DRAFT'
         result.version += 1
         result.released_at = None
         result.released_by = None
-        result.save(update_fields=['status', 'version', 'released_at', 'released_by', 'updated_at'])
+        result.authenticated_at = None
+        result.authenticated_by = None
+        result.reviewed_at = None
+        result.reviewed_by = None
+        result.save(update_fields=[
+            'status', 'version', 'released_at', 'released_by',
+            'authenticated_at', 'authenticated_by', 'reviewed_at', 'reviewed_by', 'updated_at',
+        ])
         sample = result.sample
-        if sample.status in ('AUTHENTICATED', 'RELEASED'):
+        if sample.status in ('AUTHENTICATED', 'RELEASED', 'UNDER_REVIEW'):
             sample.status = 'RESULT_ENTERED'
             sample.save(update_fields=['status', 'updated_at'])
         order = sample.order
         if order.status == 'COMPLETED':
             order.status = 'IN_PROGRESS'
             order.save(update_fields=['status', 'updated_at'])
-        _write(
-            'MODIFY', 'LABORATORY', visit, 'LabResult', result.pk, user,
-            summary=f'{visit.visit_id} returned from {previous}', reason=text, request=request,
-        )
+        from workflows.services import reopen_lab_workflow
+        reopen_lab_workflow(order, step_code='RESULT_ENTRY', user=user, note=text)
     return result
 
 
@@ -282,6 +452,9 @@ def visit_results(user, visit_id):
     visit = Visit.objects.filter(visit_id__iexact=number).select_related('patient', 'centre').first()
     if visit is None or not _sees_centre(user, visit.centre):
         return None, [], []
+    returned_ids = set(
+        ResultLedger.objects.filter(kind='MODIFY', visit=visit).values_list('object_id', flat=True)
+    )
     reports = []
     if user_can_modify_radiology(user):
         reports = list(
@@ -290,12 +463,22 @@ def visit_results(user, visit_id):
             .exclude(status='DRAFT')
             .order_by('-updated_at')
         )
+        reports.extend(
+            RadiologyReport.objects.select_related('exam__order__modality', 'exam__order__procedure', 'author')
+            .filter(exam__order__visit=visit, status='DRAFT', pk__in=returned_ids)
+            .order_by('-updated_at')
+        )
     results = []
     if user_can_modify_laboratory(user):
         results = list(
             LabResult.objects.select_related('sample__order__test')
             .filter(sample__order__visit=visit)
             .exclude(status='DRAFT')
+            .order_by('-updated_at')
+        )
+        results.extend(
+            LabResult.objects.select_related('sample__order__test')
+            .filter(sample__order__visit=visit, status='DRAFT', pk__in=returned_ids)
             .order_by('-updated_at')
         )
     return visit, reports, results

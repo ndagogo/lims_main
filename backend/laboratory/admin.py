@@ -4,6 +4,7 @@ from .models import (
     SampleBarcodePrint, SampleBatch, BatchSample, SampleProcessing, TestParameter, ResultTemplate,
     ResultTemplateField, LabResult, ResultValue, ResultReview, ReferenceRange,
     QcMaterial, QcRun, QcTarget, TatEscalation, TatPause, TatPauseReason, TatRule, UnitOfMeasure,
+    ParameterMultipleValueSet,
 )
 
 
@@ -83,6 +84,13 @@ class ParameterGenderAdmin(admin.ModelAdmin):
     list_display = ('code', 'name', 'match_sex', 'sort_order', 'is_active')
     search_fields = ('code', 'name')
     list_filter = ('is_active', 'match_sex')
+
+
+@admin.register(ParameterMultipleValueSet)
+class ParameterMultipleValueSetAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'description', 'is_active')
+    search_fields = ('code', 'name', 'description')
+    list_filter = ('is_active',)
 
 
 @admin.register(UnitOfMeasure)

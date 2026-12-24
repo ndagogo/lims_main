@@ -248,6 +248,30 @@ class ResultApprovalTests(TestCase):
         self.assertEqual(saved.status_code, 302)
         result.refresh_from_db()
         self.assertEqual(result.status, 'DRAFT')
+        self.assertEqual(result.version, 2)
+        from core.models import ResultVersionArchive
+        from workflows.management.commands.seed_workflows import Command as SeedCommand
+        from workflows.models import OrderWorkflowInstance
+        from workflows.services import bind_workflow
+        SeedCommand().handle()
+        instance = bind_workflow(order)
+        instance.current_step = instance.workflow.steps.get(code='RELEASED')
+        instance.completed = True
+        instance.save(update_fields=['current_step', 'completed', 'updated_at'])
+        from core.result_control import reopen_completed_workflow_for_modification
+        reopen_completed_workflow_for_modification(order, user=self.manager)
+        instance.refresh_from_db()
+        self.assertFalse(instance.completed)
+        self.assertEqual(instance.current_step.code, 'RESULT_ENTRY')
+        archive = ResultVersionArchive.objects.get(object_id=str(result.pk))
+        self.assertTrue(archive.pdf)
+        page = self.web.get(f'/results/modify/history/{archive.ledger_id}/')
+        self.assertContains(page, 'Previous result')
+        self.assertContains(page, 'Modified version')
+        pdf = self.web.get(f'/results/modify/history/{archive.ledger_id}/original.pdf')
+        self.assertEqual(pdf.status_code, 200)
+        self.assertTrue(pdf.content.startswith(b'%PDF'))
+        self.assertEqual(pdf.get('X-Frame-Options'), 'SAMEORIGIN')
 
     def test_worklist_filters_request_form_and_stats_export(self):
         PatientDocument.objects.create(

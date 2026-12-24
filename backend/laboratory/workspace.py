@@ -1313,6 +1313,7 @@ def _build_auth_context(request, results, centre_rows):
                 row = saved.get(field['parameter'].pk)
                 flag = row.flag if row else ''
                 field['saved_value'] = row.value if row else ''
+                field['value_html'] = _rich_result_html(field['saved_value'])
                 field['saved_flag'] = flag
                 field['saved_comment'] = row.comment if row else ''
                 field['saved_show'] = row.show_on_report if row else field['include_in_report']
@@ -1422,6 +1423,15 @@ def _build_auth_context(request, results, centre_rows):
     }
 
 
+def _rich_result_html(value):
+    """Safe HTML for a text or comment result, including older plain wording."""
+    from laboratory.interpretation import sanitize_interpretation
+    try:
+        return sanitize_interpretation(value or '')
+    except Exception:
+        return ''
+
+
 def _entry_panel_for_sample(sample, *, preferred_template=None):
     """Build one test panel (fields + saved values) for the result-entry grid."""
     from laboratory.templates_svc import entry_fields_for_sample
@@ -1437,6 +1447,7 @@ def _entry_panel_for_sample(sample, *, preferred_template=None):
     for field in fields:
         row = saved.get(field['parameter'].pk)
         field['saved_value'] = row.value if row else ''
+        field['value_html'] = _rich_result_html(field['saved_value'])
         field['saved_choices'] = [part.strip() for part in (row.value or '').split(',') if part.strip()] if row else []
         field['saved_flag'] = row.flag if row else ''
         field['saved_comment'] = row.comment if row else ''
@@ -1932,6 +1943,7 @@ def _build_review_context(request, results, centre_rows):
                 row = saved.get(field['parameter'].pk)
                 flag = row.flag if row else ''
                 field['saved_value'] = row.value if row else ''
+                field['value_html'] = _rich_result_html(field['saved_value'])
                 field['saved_flag'] = flag
                 field['saved_comment'] = row.comment if row else ''
                 field['saved_show'] = row.show_on_report if row else field['include_in_report']

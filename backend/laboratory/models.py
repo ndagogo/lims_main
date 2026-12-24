@@ -454,6 +454,24 @@ class UnitOfMeasure(TimeStampedModel):
         return f'{self.symbol} — {self.name}'
 
 
+class ParameterMultipleValueSet(TimeStampedModel):
+    """Shared list of allowed result values. Parameters can pick one set."""
+    code = models.CharField(max_length=20, unique=True)
+    name = models.CharField(max_length=120)
+    description = models.CharField(max_length=255, blank=True, default='')
+    values = models.JSONField(default=list, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['name', 'code']
+
+    def __str__(self):
+        return f'{self.code} — {self.name}'
+
+    def values_text(self):
+        return ','.join(str(item) for item in (self.values or []))
+
+
 class AnalyticalMethod(TimeStampedModel):
     """Laboratory analytical method. Parameters pick one; the name is copied onto the parameter."""
     code = models.CharField(max_length=20, unique=True)
@@ -499,6 +517,7 @@ class TestParameter(TimeStampedModel):
         ('MULTI_CHOICE', 'Multi-select'),
         ('BOOLEAN', 'Yes / No'),
         ('QUALITATIVE', 'Qualitative (e.g. Positive/Negative)'),
+        ('VALUE_SET', 'Multiple Value Set'),
         ('CALCULATED', 'Calculated parameter'),
         ('TABLE', 'Table / differential row'),
         ('COMMENT', 'Comment / specimen note'),
@@ -543,9 +562,14 @@ class TestParameter(TimeStampedModel):
         max_length=120, blank=True,
         help_text='Legacy display fallback. Prefer age/sex ReferenceRange rows.',
     )
+    multiple_value_set = models.ForeignKey(
+        'ParameterMultipleValueSet', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='parameters',
+        help_text='Shared multiple-value set. Its values are copied onto choices.',
+    )
     choices = models.JSONField(
         default=list, blank=True,
-        help_text='Allowed values for CHOICE / MULTI_CHOICE / QUALITATIVE, e.g. ["Positive","Negative"].',
+        help_text='Allowed values for CHOICE / MULTI_CHOICE / QUALITATIVE / VALUE_SET, e.g. ["Positive","Negative"].',
     )
     calculation = models.CharField(
         max_length=255, blank=True,

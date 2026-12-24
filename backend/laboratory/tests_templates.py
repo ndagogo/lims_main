@@ -203,6 +203,55 @@ class TemplateRequirementsTests(TestCase):
         self.assertIn('Microscopy', text)
         self.assertNotIn('…', text)
 
+    def test_interpretation_and_specimen_notes_print_in_full(self):
+        from laboratory.reports import build_result_pdf
+
+        interpretation = (
+            'This is a minimal film review. Red cells are normocytic and the platelet estimate agrees with the count.'
+        )
+        notes = (
+            'I want to test that the specimen note prints in full, including the later words about the EDTA sample.'
+        )
+        result = LabResult.objects.create(sample=self.sample, status='RELEASED', entered_by=self.user)
+        result.configuration_snapshot = {
+            'format': {'show_authenticator_signature': False, 'margin_mm': 16, 'body_font_size': 10},
+            'template': {
+                'report_title': 'COMPLETE BLOOD COUNT',
+                'report_profile': 'QUANT_GRID',
+                'column_caption_1': 'Test',
+                'column_caption_2': 'Result',
+                'column_caption_3': 'Units',
+                'column_caption_4': 'Biological Reference Interval',
+            },
+            'parameters': [
+                {
+                    'name': 'Interpretation',
+                    'result_type': 'TEXT',
+                    'value': interpretation,
+                    'include_in_report': True,
+                    'show_reference_range': False,
+                },
+                {
+                    'name': 'Specimen notes',
+                    'result_type': 'COMMENT',
+                    'value': notes,
+                    'include_in_report': True,
+                    'show_reference_range': False,
+                },
+            ],
+        }
+        result.save(update_fields=['configuration_snapshot', 'updated_at'])
+        import io
+        from pypdf import PdfReader
+        text = ' '.join(
+            (page.extract_text() or '').replace('\n', ' ')
+            for page in PdfReader(io.BytesIO(build_result_pdf(result, letterhead=False))).pages
+        )
+        text = ' '.join(text.split())
+        self.assertIn('platelet estimate agrees with the count', text)
+        self.assertIn('later words about the EDTA sample', text)
+        self.assertNotIn('…', text)
+
     def test_a_long_reference_interval_is_printed_in_full(self):
         from laboratory.reports import build_result_pdf
 

@@ -9,7 +9,8 @@ from portals.access_views import patient_portal_password, patient_portal_passwor
 from portals.support_views import support_case, support_desk, support_export, support_types
 from communications.inbox_views import notification_feed, notification_inbox, notification_open, notification_read_all
 from core.result_views import (
-    dispatch_history_export, download_collector_id, modify_history_export, radiology_report_preview,
+    dispatch_history_export, download_collector_id, modify_history_export, modify_record, modify_record_pdf,
+    radiology_report_preview,
     radiology_stats_export, result_dispatch, result_modify,
 )
 from core.views import (
@@ -21,7 +22,7 @@ from core.views import (
     phlebotomy_workspace, radiology_workspace, radiology_performance, radiology_templates, radiology_template_builder, healthz,
     login_page, logout_page, password_change, account_profile, account_signature, download_patient_document, download_settlement_proof,
     user_management, role_management, catalog_hub,
-    catalog_tests, catalog_parameters, catalog_formats, catalog_microbiology, catalog_lab_templates, catalog_lab_template_preview,
+    catalog_tests, catalog_parameters, catalog_parameter_configurations, catalog_multiple_values, catalog_multiple_value_new, catalog_multiple_value_edit, catalog_formats, catalog_microbiology, catalog_lab_templates, catalog_lab_template_preview,
     catalog_receipt_preview, catalog_service_groups, catalog_doctors, catalog_imaging, catalog_centres,
     centre_payment_policy,
 )
@@ -110,6 +111,10 @@ urlpatterns=[
     path('catalog/', catalog_hub, name='catalog-hub'),
     path('catalog/tests/', catalog_tests, name='catalog-tests'),
     path('catalog/parameters/', catalog_parameters, name='catalog-parameters'),
+    path('catalog/parameters/configurations/', catalog_parameter_configurations, name='catalog-parameter-configurations'),
+    path('catalog/parameters/multiple-values/', catalog_multiple_values, name='catalog-multiple-values'),
+    path('catalog/parameters/multiple-values/new/', catalog_multiple_value_new, name='catalog-multiple-value-new'),
+    path('catalog/parameters/multiple-values/<int:pk>/', catalog_multiple_value_edit, name='catalog-multiple-value-edit'),
     path('catalog/formats/', catalog_formats, name='catalog-formats'),
     path('catalog/microbiology/', catalog_microbiology, name='catalog-microbiology'),
     path('catalog/lab-result-templates/', catalog_lab_templates, name='catalog-lab-templates'),
@@ -200,6 +205,8 @@ urlpatterns=[
     path('radiology/performance/', radiology_performance, name='radiology-performance'),
     path('results/modify/', result_modify, name='result-modify'),
     path('results/modify/history/export/', modify_history_export, name='modify-history-export'),  # CSV / PDF / Excel
+    path('results/modify/history/<int:pk>/', modify_record, name='modify-record'),
+    path('results/modify/history/<int:pk>/original.pdf', modify_record_pdf, name='modify-record-pdf'),
     path('results/dispatch/', result_dispatch, name='result-dispatch'),
     path('results/dispatch/history/export/', dispatch_history_export, name='dispatch-history-export'),
     path('results/dispatch/history/<int:pk>/identification/', download_collector_id, name='dispatch-collector-id'),

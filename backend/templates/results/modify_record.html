@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Modified result {{ row.visit.visit_id }} | {{ org_short_name }}{% endblock %}
+{% block content %}
+<div class="modify-desk">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+    <div>
+      <div class="eyebrow">Modified approvals</div>
+      <h1>{{ row.visit.visit_id }}</h1>
+      <p class="muted mb-0">{{ row.visit.patient.first_name }} {{ row.visit.patient.last_name }} · {{ row.get_service_display }} · returned {{ row.created_at|date:"d M Y H:i" }}</p>
+    </div>
+    <a class="btn btn-outline-dark btn-sm" href="{% url 'result-modify' %}?visit_id={{ row.visit.visit_id }}">Back to desk</a>
+  </div>
+  <p class="small">Reason: {{ row.reason|default:"—" }}</p>
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <section class="card modify-panel">
+        <div class="modify-panel-head d-flex justify-content-between align-items-center">
+          <h2 class="h5 mb-0">Previous result</h2>
+          {% if archive %}<span class="small muted">Version {{ archive.version }}</span>{% endif %}
+        </div>
+        <div class="modify-panel-body">
+          {% if original_pdf %}
+          <p><a class="btn btn-sm btn-primary" target="_blank" rel="noopener" href="{{ original_pdf }}">Open previous PDF</a></p>
+          <iframe title="Previous result PDF" src="{{ original_pdf }}" style="width:100%;height:34rem;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe>
+          {% else %}
+          <p class="muted mb-0">The previous PDF was not stored for this return.</p>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+    <div class="col-lg-6">
+      <section class="card modify-panel">
+        <div class="modify-panel-head">
+          <h2 class="h5 mb-0">Modified version</h2>
+          {% if current_label %}<div class="small muted">{{ current_label }}</div>{% endif %}
+        </div>
+        <div class="modify-panel-body">
+          {% if current_pdf %}
+          <p><a class="btn btn-sm btn-primary" target="_blank" rel="noopener" href="{{ current_pdf }}">Open modified PDF</a></p>
+          <iframe title="Modified result PDF" src="{{ current_pdf }}" style="width:100%;height:34rem;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe>
+          {% elif current %}
+          <p class="mb-2">This corrected version is still moving through re-entry, first review, authentication, and release.</p>
+          {% if row.service == 'LABORATORY' %}
+          <a class="btn btn-sm btn-outline-dark" href="{% url 'laboratory-workspace' %}?stage=entry">Continue in Laboratory</a>
+          {% else %}
+          <a class="btn btn-sm btn-outline-dark" href="{% url 'radiology-workspace' %}">Continue in Radiology</a>
+          {% endif %}
+          {% else %}
+          <p class="muted mb-0">The corrected result is no longer on file.</p>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<style>
+  .modify-panel { overflow: hidden; }
+  .modify-panel-head { padding: .85rem 1rem; border-bottom: 1px solid var(--line); background: #faf8f4; }
+  .modify-panel-body { padding: 1rem; }
+</style>
+{% endblock %}

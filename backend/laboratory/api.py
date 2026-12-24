@@ -472,9 +472,12 @@ class SampleViewSet(viewsets.ReadOnlyModelViewSet):
                 if parameter.result_type == 'SECTION':
                     continue
                 raw_value = str(row.get('value', '')).strip()
+                if parameter.result_type in ('TEXT', 'COMMENT') and raw_value:
+                    from laboratory.interpretation import sanitize_interpretation
+                    raw_value = sanitize_interpretation(raw_value)
                 if parameter.result_type in ('NUMBER', 'TABLE', 'CALCULATED') and raw_value:
                     raw_value = format_numeric(raw_value, parameter.decimal_places)
-                if parameter.result_type in ('CHOICE', 'QUALITATIVE', 'BOOLEAN'):
+                if parameter.result_type in ('CHOICE', 'QUALITATIVE', 'BOOLEAN', 'VALUE_SET'):
                     allowed = {str(c) for c in (parameter.choices or [])}
                     for help_row in parameter.help_values.filter(is_active=True):
                         allowed.add(help_row.code)
@@ -1072,6 +1075,7 @@ class LabResultViewSet(viewsets.ReadOnlyModelViewSet):
         response=HttpResponse(payload, content_type='application/pdf')
         suffix = '-preview' if preview and result.status == 'REVIEWED' else ''
         response['Content-Disposition']=f'inline; filename="{result.sample.sample_id}{suffix}.pdf"'
+        response['X-Frame-Options'] = 'SAMEORIGIN'
         return response
     @action(detail=True,methods=['get'])
     def timeline(self,request,pk=None):

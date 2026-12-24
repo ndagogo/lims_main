@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Parameter multiple values | {{ org_short_name }}{% endblock %}
+{% block content %}
+{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Parameter multiple values" subtitle="Shared value sets for parameters. Open a code to update the name, description, or values." %}
+<div class="d-flex flex-wrap justify-content-end gap-2 mb-3">
+  <a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-parameter-configurations' %}">Parameters setup configurations</a>
+  <a class="btn btn-primary btn-sm" href="{% url 'catalog-multiple-value-new' %}">New set</a>
+</div>
+<div class="card p-4">
+  <form method="get" class="row g-2 align-items-end mb-3">
+    {% if letter %}<input type="hidden" name="letter" value="{{ letter }}">{% endif %}
+    <div class="col-md-3">
+      <label class="form-label" for="mv-name">Name</label>
+      <input class="form-control" id="mv-name" name="name" value="{{ name }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label" for="mv-code">Code</label>
+      <input class="form-control" id="mv-code" name="code" value="{{ code }}">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="mv-desc">Desc</label>
+      <input class="form-control" id="mv-desc" name="description" value="{{ description }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label" for="mv-values">Multiple values</label>
+      <input class="form-control" id="mv-values" name="values" value="{{ values }}">
+    </div>
+    <div class="col-md-2">
+      <button class="btn btn-primary w-100" type="submit">Search</button>
+    </div>
+  </form>
+  <div class="d-flex flex-wrap gap-1 mb-3">
+    {% for item in alphabet %}
+    <a class="btn btn-sm {% if letter == item %}btn-primary{% else %}btn-outline-dark{% endif %}" href="?letter={{ item }}{% if name %}&name={{ name|urlencode }}{% endif %}{% if code %}&code={{ code|urlencode }}{% endif %}{% if description %}&description={{ description|urlencode }}{% endif %}{% if values %}&values={{ values|urlencode }}{% endif %}">{{ item }}</a>
+    {% endfor %}
+    <a class="btn btn-sm {% if not letter %}btn-primary{% else %}btn-outline-dark{% endif %}" href="?{% if name %}name={{ name|urlencode }}&{% endif %}{% if code %}code={{ code|urlencode }}&{% endif %}{% if description %}description={{ description|urlencode }}&{% endif %}{% if values %}values={{ values|urlencode }}{% endif %}">All</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr><th>Name</th><th>Code</th><th>Desc</th><th>Multiple values</th></tr>
+      </thead>
+      <tbody>
+        {% for row in directory %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td><a class="fw-semibold" href="{% url 'catalog-multiple-value-edit' row.pk %}">{{ row.code }}</a></td>
+          <td>{{ row.description|default:row.name }}</td>
+          <td>{{ row.values_text }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="muted">{% if name or code or description or values or letter %}No multiple-value sets match that search.{% else %}No multiple-value sets yet. Create the first set.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "includes/pagination.html" with page=directory %}
+</div>
+{% endblock %}

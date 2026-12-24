@@ -20,6 +20,9 @@ from portals.support import add_patient_reply, open_patient_request, types_for_p
 from radiology.models import RadiologyReport
 from referrals.models import CommissionLedgerEntry, ReferralDoctor
 
+# Approval already tells the patient the radiology result is ready and sends the portal link.
+PATIENT_VISIBLE_IMAGING = ('APPROVED', 'RELEASED', 'AMENDED')
+
 
 def _token_from_request(request):
     raw = request.session.get('portal_token') or request.GET.get('token') or ''
@@ -105,8 +108,8 @@ def patient_home(request):
         sample__order__visit__patient=patient, status__in=('RELEASED', 'AMENDED'),
     ).select_related('sample__order__test').order_by('-released_at')[:20]
     imaging = RadiologyReport.objects.filter(
-        exam__order__visit__patient=patient, status__in=('RELEASED', 'AMENDED'),
-    ).select_related('exam__order__procedure').order_by('-updated_at')[:20]
+        exam__order__visit__patient=patient, status__in=PATIENT_VISIBLE_IMAGING,
+    ).select_related('exam__order__procedure', 'exam__order__visit').order_by('-updated_at')
     requests = patient.portal_requests.select_related('request_type').prefetch_related(
         models.Prefetch('events', queryset=SupportEvent.objects.filter(visible_to_patient=True).order_by('created_at')),
     )[:10]
@@ -228,7 +231,7 @@ def patient_result_pdf(request, result_id):
 
 def _released_imaging(patient, report_id):
     report = RadiologyReport.objects.filter(
-        pk=report_id, exam__order__visit__patient=patient, status__in=('RELEASED', 'AMENDED'),
+        pk=report_id, exam__order__visit__patient=patient, status__in=PATIENT_VISIBLE_IMAGING,
     ).select_related('exam__order__procedure').first()
     if report is None:
         raise Http404

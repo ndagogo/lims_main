@@ -89,6 +89,16 @@ class MultitexterDeliveryTests(TestCase):
         self.assertNotIn('password', captured['body'])
         self.assertNotIn('org-key', note.last_error)
 
+    def test_centre_credentials_are_used_when_the_organisation_account_was_never_saved(self):
+        from communications.delivery import open_gateway
+        row = self._gateway(
+            centre=self.centre, use_organisation_account=True, sender_name='DIGIMG',
+            api_key_cipher=encrypt_secret('centre-key'),
+        )
+        resolved = open_gateway(row)
+        self.assertEqual(resolved.api_key, 'centre-key')
+        self.assertEqual(resolved.sender_name, 'DIGIMG')
+
     def test_centre_can_keep_its_sender_name_on_the_organisation_account(self):
         self._gateway()
         self._gateway(centre=self.centre, use_organisation_account=True, sender_name='NOWAS', api_key_cipher='')
@@ -194,6 +204,31 @@ class MessagingScreenTests(TestCase):
         row = MessagingGateway.objects.get(centre__isnull=True, channel='SMS')
         self.assertEqual(decrypt_secret(row.api_key_cipher), 'first-key')
         self.assertEqual(row.sender_name, 'HFDN LAB')
+
+    def test_centre_credentials_become_the_organisation_account_when_that_account_is_empty(self):
+        from communications.delivery import open_gateway
+        response = self.client.post('/platform/messaging/', {
+            'action': 'save',
+            'centre': str(self.centre.pk),
+            'sms_provider': 'multitexter',
+            'sms_auth_mode': 'api_key',
+            'sms_enabled': 'on',
+            'sms_use_organisation': 'on',
+            'sms_username': 'ops@hfdn.test',
+            'sms_api_key': 'centre-wallet-key',
+            'sms_sender_name': 'DIGIMG',
+            'email_provider': 'smtp',
+            'whatsapp_provider': 'whatsapp_cloud',
+            'email_smtp_port': '587',
+        })
+        self.assertEqual(response.status_code, 302)
+        organisation = MessagingGateway.objects.get(centre__isnull=True, channel='SMS')
+        centre_row = MessagingGateway.objects.get(centre=self.centre, channel='SMS')
+        self.assertTrue(organisation.is_enabled)
+        self.assertEqual(decrypt_secret(organisation.api_key_cipher), 'centre-wallet-key')
+        resolved = open_gateway(centre_row)
+        self.assertEqual(resolved.api_key, 'centre-wallet-key')
+        self.assertEqual(resolved.sender_name, 'DIGIMG')
 
     def test_http_endpoint_is_rejected(self):
         response = self.client.post('/platform/messaging/', {

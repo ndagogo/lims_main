@@ -25,6 +25,18 @@
   </form>
 </div>
 
+<div class="card p-3 mb-4">
+  <form method="get" class="row g-2 align-items-end">
+    <input type="hidden" name="mode" value="edit">
+    <div class="col-lg-8">
+      <label class="form-label" for="tariff-test-search">Search tests</label>
+      <input class="form-control" id="tariff-test-search" name="q" value="{{ query }}" placeholder="Test name, code, service group, or imaging modality" autocomplete="off">
+    </div>
+    <div class="col-lg-2"><button class="btn btn-primary w-100" type="submit">Search</button></div>
+    <div class="col-lg-2">{% if query %}<a class="btn btn-outline-dark w-100" href="?mode=edit">Clear</a>{% else %}<span class="small muted d-block pb-2">Search works without choosing a group or modality.</span>{% endif %}</div>
+  </form>
+</div>
+
 <div class="row g-4">
   <div class="col-lg-3">
     <div class="card p-3">
@@ -58,7 +70,78 @@
   </div>
   <div class="col-lg-9">
     <div class="card p-4">
-      {% if selected_group %}
+      {% if query %}
+      <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+        <div>
+          <h2 class="h5 mb-1">Search results</h2>
+          <p class="small muted mb-0">{{ search_count }} match{{ search_count|pluralize }} for “{{ query }}” across laboratory tests and imaging procedures.</p>
+        </div>
+      </div>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_search_prices">
+        <input type="hidden" name="q" value="{{ query }}">
+        {% if search_lab_rows %}
+        <h3 class="h6">Laboratory tests</h3>
+        <div class="table-responsive mb-3">
+          <table class="table align-middle table-sm">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="check-all-search-lab" checked title="All"></th>
+                <th>Code</th><th>Test name</th><th>Old price</th><th>Price</th><th>%</th><th>Outsource</th><th>Service group</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in search_lab_rows %}
+              <tr>
+                <td><input class="form-check-input row-check-search-lab" type="checkbox" name="selected_tests" value="{{ row.test.pk }}" checked></td>
+                <td class="small fw-semibold">{{ row.test.code }}</td>
+                <td>{{ row.test.name }}</td>
+                <td class="small muted">{% if row.old_price != None %}{{ row.old_price|naira }}{% else %}—{% endif %}</td>
+                <td style="min-width:7rem"><input class="form-control form-control-sm" name="price_{{ row.test.pk }}" value="{{ row.current_price }}" required></td>
+                <td style="min-width:5rem"><input class="form-control form-control-sm" name="percentage_{{ row.test.pk }}" value="{{ row.percentage }}"></td>
+                <td style="min-width:7rem"><input class="form-control form-control-sm" name="outsource_{{ row.test.pk }}" value="{{ row.outsource }}"></td>
+                <td class="small">{{ row.test.service_group.name }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+        {% if search_imaging_rows %}
+        <h3 class="h6">Imaging procedures</h3>
+        <div class="table-responsive mb-3">
+          <table class="table align-middle table-sm">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="check-all-search-img" checked title="All"></th>
+                <th>Code</th><th>Procedure</th><th>Old price</th><th>Price</th><th>%</th><th>Outsource</th><th>Modality</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in search_imaging_rows %}
+              <tr>
+                <td><input class="form-check-input row-check-search-img" type="checkbox" name="selected_procedures" value="{{ row.procedure.pk }}" checked></td>
+                <td class="small fw-semibold">{{ row.procedure.code }}</td>
+                <td>{{ row.procedure.name }}</td>
+                <td class="small muted">{% if row.old_price != None %}{{ row.old_price|naira }}{% else %}—{% endif %}</td>
+                <td style="min-width:7rem"><input class="form-control form-control-sm" name="img_price_{{ row.procedure.pk }}" value="{{ row.current_price }}" required></td>
+                <td style="min-width:5rem"><input class="form-control form-control-sm" name="img_percentage_{{ row.procedure.pk }}" value="{{ row.percentage }}"></td>
+                <td style="min-width:7rem"><input class="form-control form-control-sm" name="img_outsource_{{ row.procedure.pk }}" value="{{ row.outsource }}"></td>
+                <td class="small">{{ row.procedure.get_modality_type_display }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+        {% if search_count %}
+        <button class="btn btn-primary" type="submit">Save selected prices</button>
+        {% else %}
+        <p class="muted mb-0">No laboratory test or imaging procedure matches that search.</p>
+        {% endif %}
+      </form>
+      {% elif selected_group %}
       <h2 class="h5 mb-3">Laboratory test details · {{ selected_group.name }}</h2>
       <form method="post">
         {% csrf_token %}
@@ -132,24 +215,23 @@
       </form>
       {% else %}
       <h2 class="h5 mb-3">Test details</h2>
-      <p class="muted mb-0">Select a laboratory service group or an imaging modality on the left to assign prices.</p>
+      <p class="muted mb-0">Search for a test above, or select a laboratory service group or an imaging modality on the left to assign prices.</p>
       {% endif %}
     </div>
     <div class="card p-4 mt-4">
       <h2 class="h6">Activity history</h2>
       <div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
-          <thead><tr><th>When</th><th>Action</th><th>By</th><th>Detail</th></tr></thead>
+          <thead><tr><th>When</th><th>Action</th><th>By</th></tr></thead>
           <tbody>
             {% for row in activities %}
             <tr>
               <td class="small">{{ row.created_at|date:"d M Y H:i" }}</td>
               <td>{{ row.get_action_display }}</td>
               <td class="small">{{ row.actor|default:"—" }}</td>
-              <td class="small muted">{{ row.detail }}</td>
             </tr>
             {% empty %}
-            <tr><td colspan="4" class="muted text-center">No activity yet.</td></tr>
+            <tr><td colspan="3" class="muted text-center">No activity yet.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -169,6 +251,18 @@
   if (allImg) {
     allImg.addEventListener('change', function () {
       document.querySelectorAll('.row-check-img').forEach(function (box) { box.checked = allImg.checked; });
+    });
+  }
+  var allSearchLab = document.getElementById('check-all-search-lab');
+  if (allSearchLab) {
+    allSearchLab.addEventListener('change', function () {
+      document.querySelectorAll('.row-check-search-lab').forEach(function (box) { box.checked = allSearchLab.checked; });
+    });
+  }
+  var allSearchImg = document.getElementById('check-all-search-img');
+  if (allSearchImg) {
+    allSearchImg.addEventListener('change', function () {
+      document.querySelectorAll('.row-check-search-img').forEach(function (box) { box.checked = allSearchImg.checked; });
     });
   }
 })();

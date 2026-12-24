@@ -71,9 +71,19 @@ def open_gateway(row):
     if row.centre_id:
         platform_row = MessagingGateway.objects.filter(centre__isnull=True, channel=row.channel).first()
     if row.use_organisation_account:
-        if platform_row is None:
-            raise ProviderError(f'{row.channel} is set to use the organisation account, and that account is not saved.')
-        source = platform_row
+        org_ready = platform_row is not None and (platform_row.api_key_cipher or platform_row.password_cipher)
+        centre_ready = bool(row.api_key_cipher or row.password_cipher)
+        if org_ready:
+            source = platform_row
+        elif centre_ready:
+            # The centre page accepted credentials while "use the organisation account" was on,
+            # and the organisation account itself was never saved.
+            source = row
+        else:
+            raise ProviderError(
+                f'{row.channel} is set to use the organisation account, and that account is not saved. '
+                'Choose Organisation default, save the credentials, then try again.'
+            )
     else:
         source = row
     sender = (row.sender_name or (platform_row.sender_name if platform_row else '') or '')[:11]

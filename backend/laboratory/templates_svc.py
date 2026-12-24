@@ -99,6 +99,7 @@ def _widget_for(result_type: str) -> str:
         'MULTI_CHOICE': 'multiselect',
         'BOOLEAN': 'select',
         'QUALITATIVE': 'select',
+        'VALUE_SET': 'select',
         'CALCULATED': 'calculated',
         'TABLE': 'number',
         'COMMENT': 'textarea',

@@ -61,6 +61,8 @@ def build_messaging_context(request):
         row = rows.get(channel)
         organisation = organisation_rows.get(channel)
         uses_organisation_secret = bool(centre and row and row.use_organisation_account and organisation and organisation.api_key_cipher)
+        uses_org = bool(centre and row and row.use_organisation_account)
+        secret_row = organisation if uses_org and organisation else row
         cards.append({
             'channel': channel,
             'label': label,
@@ -70,10 +72,11 @@ def build_messaging_context(request):
             'provider': row.provider if row else spec['provider'],
             'is_enabled': row.is_enabled if row else False,
             'use_organisation_account': row.use_organisation_account if row else bool(centre),
-            'auth_mode': row.auth_mode if row else 'api_key',
-            'username': row.username if row else '',
-            'has_password': bool(row and row.password_cipher),
-            'has_api_key': bool(row and row.api_key_cipher),
+            'auth_mode': (secret_row.auth_mode if uses_org and secret_row else None) or (row.auth_mode if row else 'api_key'),
+            'username': (secret_row.username if uses_org and secret_row and secret_row.username else '') or (row.username if row else ''),
+            'has_password': bool(secret_row and secret_row.password_cipher) if uses_org else bool(row and row.password_cipher),
+            'has_api_key': bool(secret_row and secret_row.api_key_cipher) if uses_org else bool(row and row.api_key_cipher),
+            'organisation_account_missing': bool(uses_org and not (organisation and (organisation.api_key_cipher or organisation.password_cipher))),
             'uses_organisation_secret': uses_organisation_secret,
             'send_endpoint': row.send_endpoint if row else '',
             'balance_endpoint': row.balance_endpoint if row else '',
@@ -176,7 +179,34 @@ def _save_channel(request, centre, channel):
     if api_key.strip():
         row.api_key_cipher = encrypt_secret(api_key)
     row.save()
+    _adopt_organisation_account(row)
     return row
+
+
+def _adopt_organisation_account(row):
+    """A centre that enters the shared wallet while the organisation account is empty saves that wallet."""
+    if not row.centre_id or not row.use_organisation_account:
+        return
+    if not (row.api_key_cipher or row.password_cipher):
+        return
+    organisation = MessagingGateway.objects.filter(centre__isnull=True, channel=row.channel).first()
+    if organisation is not None and (organisation.api_key_cipher or organisation.password_cipher):
+        return
+    if organisation is None:
+        organisation = MessagingGateway(centre=None, channel=row.channel, provider=row.provider)
+    organisation.provider = row.provider
+    organisation.auth_mode = row.auth_mode
+    organisation.username = row.username
+    organisation.password_cipher = row.password_cipher
+    organisation.api_key_cipher = row.api_key_cipher
+    organisation.send_endpoint = row.send_endpoint
+    organisation.balance_endpoint = row.balance_endpoint
+    organisation.is_enabled = True
+    organisation.use_organisation_account = False
+    organisation.force_dnd = row.force_dnd
+    if not organisation.sender_name:
+        organisation.sender_name = row.sender_name
+    organisation.save()
 
 
 def _require_ready(request, row, channel, provider, endpoint, sender):

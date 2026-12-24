@@ -75,6 +75,41 @@ class ResultEntryMultiSelectTests(TestCase):
         self.assertContains(page, f'param-{b.pk}-{self.params[1].pk}')
         self.assertContains(page, 'data-note-target')
 
+    def test_comment_result_opens_the_rich_text_editor(self):
+        sample = self.samples[0]
+        comment = TestParameter.objects.create(
+            test=self.tests[0], code='MPNOTE', name='Comment', result_type='COMMENT',
+            is_required=True, display_order=2,
+        )
+        from laboratory.formats import ensure_test_format, map_parameter
+        template = ensure_test_format(self.tests[0])
+        map_parameter(template, self.params[0], display_order=1)
+        map_parameter(template, comment, display_order=2, is_required=True)
+        page = self.screen.get(f'/laboratory/?stage=entry&esel={sample.pk}&emulti={sample.pk}')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, f'data-comment-target="comment-value-{sample.pk}-{comment.pk}"')
+        self.assertContains(page, 'Rich text editor')
+        self.assertContains(page, 'data-cmd="superscript"')
+        saved = self.screen.post('/laboratory/', {
+            'action': 'enter_results',
+            'stage': 'entry',
+            'sample': str(sample.pk),
+            'esel': str(sample.pk),
+            'sample_ids': [str(sample.pk)],
+            f'param-{sample.pk}-{self.params[0].pk}': '5.2',
+            f'param-{sample.pk}-{comment.pk}': '<p>Count &lt; 10<sup>3</sup> &gt; cutoff ^^</p><script>alert(1)</script>',
+            f'flag-{sample.pk}-{self.params[0].pk}': 'NORMAL',
+            f'show-{sample.pk}-{self.params[0].pk}': '1',
+            f'show-{sample.pk}-{comment.pk}': '1',
+        })
+        self.assertEqual(saved.status_code, 302)
+        row = ResultValue.objects.get(result__sample=sample, parameter=comment)
+        self.assertIn('<sup>3</sup>', row.value)
+        self.assertIn('&lt;', row.value)
+        self.assertNotIn('script', row.value.lower())
+        again = self.screen.get(f'/laboratory/?stage=entry&esel={sample.pk}&emulti={sample.pk}')
+        self.assertContains(again, '<sup>3</sup>')
+
     def test_multi_save_stores_values_and_html_note(self):
         a, b = self.samples[0], self.samples[1]
         pa, pb = self.params[0], self.params[1]

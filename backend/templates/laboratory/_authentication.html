@@ -388,7 +388,7 @@
             {% else %}
             <tr>
               <td>{{ field.parameter.name }}{% if field.is_required %} <span class="au-mandatory">*</span>{% endif %}</td>
-              <td><span class="{% if field.is_abnormal %}au-abnormal{% endif %}">{{ field.saved_value|default:"—" }}</span></td>
+              <td><span class="{% if field.is_abnormal %}au-abnormal{% endif %}">{% if field.value_html %}{{ field.value_html|safe }}{% else %}{{ field.saved_value|default:"—" }}{% endif %}</span></td>
               <td>{{ field.unit }}</td>
               <td class="ref-range">{% if field.show_reference_range %}{{ field.reference_text|safe }}{% endif %}</td>
               <td>{{ field.parameter.method_name|default:"—" }}</td>

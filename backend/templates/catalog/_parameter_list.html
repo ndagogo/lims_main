@@ -1,0 +1,49 @@
+<div class="card p-4 mb-4" id="parameters-list">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+      <h2 class="h5 mb-1">{% if selected_test %}Parameters on {{ selected_test.name }}{% else %}Parameters list{% endif %}</h2>
+      <p class="small muted mb-0">{% if selected_test %}These catalogue parameters are mapped to this test. Open a name to edit it.{% else %}Open a name to edit that parameter.{% endif %}</p>
+    </div>
+  </div>
+  <form method="get" class="row g-2 align-items-end mb-3">
+    {% if selected_test %}<input type="hidden" name="test" value="{{ selected_test.pk }}">{% endif %}
+    {% if editing %}<input type="hidden" name="parameter" value="{{ editing.pk }}">{% endif %}
+    <div class="col-md-9">
+      <label class="form-label" for="parameter-search">Search</label>
+      <input class="form-control" id="parameter-search" name="q" value="{{ query }}" placeholder="Parameter name, code, or a test it is mapped to">
+    </div>
+    <div class="col-md-3">
+      <button class="btn btn-outline-dark w-100" type="submit">Search</button>
+    </div>
+  </form>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0 param-table">
+      <thead>
+        <tr><th>Code</th><th>Parameter</th><th>Formats</th><th>Type</th><th>Unit</th><th>Decimals</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for row in directory %}
+        <tr>
+          <td class="fw-semibold font-monospace">{{ row.code }}</td>
+          <td><a href="?{% if selected_test %}test={{ selected_test.pk }}&amp;{% endif %}parameter={{ row.pk }}">{{ row.name }}</a></td>
+          <td class="small">{% for code in row.format_test_codes %}{{ code }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+          <td class="small">{{ row.get_result_type_display }}</td>
+          <td>{{ row.unit|default:"—" }}</td>
+          <td>{{ row.decimal_places|default_if_none:"—" }}</td>
+          <td class="text-end">
+            <form method="post" class="m-0" onsubmit="return confirm('Remove {{ row.code }}?');">{% csrf_token %}
+              <input type="hidden" name="action" value="delete_parameter">
+              <input type="hidden" name="parameter" value="{{ row.pk }}">
+              {% if selected_test %}<input type="hidden" name="test" value="{{ selected_test.pk }}">{% endif %}
+              <button class="btn btn-sm btn-outline-danger" type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="muted">{% if query %}No parameters match that search.{% elif selected_test %}No parameters are mapped to this test yet.{% else %}No parameters yet. Save the first catalogue field.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="mt-2">{% include "includes/pagination.html" with page=directory %}</div>
+</div>

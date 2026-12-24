@@ -28,6 +28,9 @@
         {% if card.last_status %}<span class="small muted">{{ card.last_status }}{% if card.last_balance %} · balance {{ card.last_balance }}{% endif %}{% if card.last_checked_at %} · {{ card.last_checked_at }}{% endif %}</span>{% endif %}
       </div>
       <p class="small muted">{{ card.help }}</p>
+      {% if card.organisation_account_missing %}
+      <p class="small text-danger">This centre is set to use the organisation account, and that account is not saved yet. Saving the credentials on this page will store them as the organisation account. You can also choose Organisation default at the top and save them there.</p>
+      {% endif %}
       <div class="row g-3">
         <div class="col-md-3">
           <label class="form-label">Provider</label>

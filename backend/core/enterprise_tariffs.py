@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -52,6 +53,123 @@ def _date(post, name):
         return date.fromisoformat(raw)
     except ValueError as exc:
         raise ValidationError(f'{name.replace("_", " ").title()} must be a valid date.') from exc
+
+
+def _editor_url(tariff, request, **overrides):
+    query = overrides.get('q', _text(request.POST, 'q') or _text(request.GET, 'q'))
+    group = overrides.get('group', request.POST.get('group') or request.GET.get('group') or '')
+    imaging = overrides.get(
+        'imaging',
+        request.POST.get('modality_type') or request.GET.get('imaging') or '',
+    )
+    params = {'mode': 'edit'}
+    if query:
+        params['q'] = query
+    elif group:
+        params['group'] = group
+    elif imaging:
+        params['imaging'] = imaging
+    return f'/enterprise/tariffs/{tariff.pk}/?{urlencode(params)}'
+
+
+def _price_row(item, price):
+    return {
+        'old_price': price.price if price else None,
+        'current_price': price.price if price else '',
+        'percentage': price.percentage if price else Decimal('0'),
+        'outsource': price.outsource_price if price else Decimal('0'),
+    }
+
+
+def _lab_rows(tariff, tests):
+    tests = list(tests)
+    price_map = {
+        row.test_id: row
+        for row in TestPrice.objects.filter(tariff=tariff, test__in=tests)
+    }
+    rows = []
+    for test in tests:
+        row = _price_row(test, price_map.get(test.pk))
+        row['test'] = test
+        rows.append(row)
+    return rows
+
+
+def _imaging_rows(tariff, procedures):
+    procedures = list(procedures)
+    price_map = {
+        row.procedure_id: row
+        for row in ImagingPrice.objects.filter(tariff=tariff, procedure__in=procedures)
+    }
+    rows = []
+    for procedure in procedures:
+        row = _price_row(procedure, price_map.get(procedure.pk))
+        row['procedure'] = procedure
+        rows.append(row)
+    return rows
+
+
+def _search_catalogue(query):
+    needle = query.casefold()
+    tests = Test.objects.filter(is_active=True).select_related('service_group').filter(
+        Q(name__icontains=query)
+        | Q(code__icontains=query)
+        | Q(department__icontains=query)
+        | Q(service_group__name__icontains=query)
+    ).order_by('name')
+    modality_codes = [
+        code for code, label in ImagingModality.MODALITY_TYPES
+        if needle in code.casefold() or needle in label.casefold()
+    ]
+    procedures = ImagingProcedure.objects.filter(is_active=True).filter(
+        Q(name__icontains=query)
+        | Q(code__icontains=query)
+        | Q(modality_type__icontains=query)
+        | Q(modality_type__in=modality_codes)
+    ).order_by('name')
+    return tests, procedures
+
+
+def _save_lab_prices(request, tariff, test_ids):
+    saved = 0
+    for test_id in test_ids:
+        test = Test.objects.filter(pk=test_id, is_active=True).first()
+        if test is None:
+            continue
+        TestPrice.objects.update_or_create(
+            tariff=tariff, test=test,
+            defaults={
+                'price': _decimal(request.POST, f'price_{test_id}'),
+                'outsource_price': _decimal(request.POST, f'outsource_{test_id}', '0'),
+                'percentage': _decimal(request.POST, f'percentage_{test_id}', '0'),
+            },
+        )
+        saved += 1
+    return saved
+
+
+def _save_imaging_prices(request, tariff, procedure_ids):
+    saved = 0
+    for procedure_id in procedure_ids:
+        procedure = ImagingProcedure.objects.filter(pk=procedure_id, is_active=True).first()
+        if procedure is None:
+            continue
+        ImagingPrice.objects.update_or_create(
+            tariff=tariff, procedure=procedure,
+            defaults={
+                'price': _decimal(request.POST, f'img_price_{procedure_id}'),
+                'outsource_price': _decimal(request.POST, f'img_outsource_{procedure_id}', '0'),
+                'percentage': _decimal(request.POST, f'img_percentage_{procedure_id}', '0'),
+            },
+        )
+        saved += 1
+    return saved
+
+
+def _bump_tariff(tariff, user):
+    tariff.modified_by = user
+    tariff.version = (tariff.version or 1) + 1
+    tariff.save(update_fields=['modified_by', 'version', 'updated_at'])
 
 
 def _log(tariff, action, actor, detail=None):
@@ -217,66 +335,47 @@ def tariff_editor(request, pk):
                 tariff.save()
                 _log(tariff, 'UPDATED', request.user, {'name': tariff.name})
                 messages.success(request, 'Tariff details saved.')
-                return redirect(f'/enterprise/tariffs/{tariff.pk}/?mode=edit')
+                return redirect(_editor_url(tariff, request, q='', group='', imaging=''))
             if action == 'save_prices':
                 selected = request.POST.getlist('selected_tests')
                 if not selected:
                     raise ValidationError('Select at least one test to update.')
-                saved = 0
                 with transaction.atomic():
-                    for test_id in selected:
-                        test = Test.objects.filter(pk=test_id, is_active=True).first()
-                        if test is None:
-                            continue
-                        price = _decimal(request.POST, f'price_{test_id}')
-                        outsource = _decimal(request.POST, f'outsource_{test_id}', '0')
-                        percentage = _decimal(request.POST, f'percentage_{test_id}', '0')
-                        TestPrice.objects.update_or_create(
-                            tariff=tariff, test=test,
-                            defaults={
-                                'price': price,
-                                'outsource_price': outsource,
-                                'percentage': percentage,
-                            },
-                        )
-                        saved += 1
-                    tariff.modified_by = request.user
-                    tariff.version = (tariff.version or 1) + 1
-                    tariff.save(update_fields=['modified_by', 'version', 'updated_at'])
+                    saved = _save_lab_prices(request, tariff, selected)
+                    _bump_tariff(tariff, request.user)
                     _log(tariff, 'PRICES_SAVED', request.user, {'count': saved, 'kind': 'laboratory'})
                 messages.success(request, f'Saved prices for {saved} laboratory test(s).')
-                suffix = f'&group={group_id}' if group_id else ''
-                return redirect(f'/enterprise/tariffs/{tariff.pk}/?mode=edit{suffix}')
+                return redirect(_editor_url(tariff, request))
             if action == 'save_imaging_prices':
                 selected = request.POST.getlist('selected_procedures')
-                modality = _text(request.POST, 'modality_type') or request.GET.get('imaging') or ''
                 if not selected:
                     raise ValidationError('Select at least one imaging procedure to update.')
-                saved = 0
                 with transaction.atomic():
-                    for procedure_id in selected:
-                        procedure = ImagingProcedure.objects.filter(pk=procedure_id, is_active=True).first()
-                        if procedure is None:
-                            continue
-                        price = _decimal(request.POST, f'img_price_{procedure_id}')
-                        outsource = _decimal(request.POST, f'img_outsource_{procedure_id}', '0')
-                        percentage = _decimal(request.POST, f'img_percentage_{procedure_id}', '0')
-                        ImagingPrice.objects.update_or_create(
-                            tariff=tariff, procedure=procedure,
-                            defaults={
-                                'price': price,
-                                'outsource_price': outsource,
-                                'percentage': percentage,
-                            },
-                        )
-                        saved += 1
-                    tariff.modified_by = request.user
-                    tariff.version = (tariff.version or 1) + 1
-                    tariff.save(update_fields=['modified_by', 'version', 'updated_at'])
+                    saved = _save_imaging_prices(request, tariff, selected)
+                    _bump_tariff(tariff, request.user)
                     _log(tariff, 'PRICES_SAVED', request.user, {'count': saved, 'kind': 'imaging'})
                 messages.success(request, f'Saved prices for {saved} imaging procedure(s).')
-                suffix = f'&imaging={modality}' if modality else ''
-                return redirect(f'/enterprise/tariffs/{tariff.pk}/?mode=edit{suffix}')
+                return redirect(_editor_url(tariff, request))
+            if action == 'save_search_prices':
+                selected_tests = request.POST.getlist('selected_tests')
+                selected_procedures = request.POST.getlist('selected_procedures')
+                if not selected_tests and not selected_procedures:
+                    raise ValidationError('Select at least one test or imaging procedure to update.')
+                with transaction.atomic():
+                    lab_saved = _save_lab_prices(request, tariff, selected_tests)
+                    imaging_saved = _save_imaging_prices(request, tariff, selected_procedures)
+                    _bump_tariff(tariff, request.user)
+                    _log(tariff, 'PRICES_SAVED', request.user, {
+                        'count': lab_saved + imaging_saved,
+                        'kind': 'search',
+                        'laboratory': lab_saved,
+                        'imaging': imaging_saved,
+                    })
+                messages.success(
+                    request,
+                    f'Saved prices for {lab_saved} laboratory test(s) and {imaging_saved} imaging procedure(s).',
+                )
+                return redirect(_editor_url(tariff, request))
             if action == 'apply_clone_prices':
                 source = get_object_or_404(Tariff, pk=request.POST.get('source_tariff'))
                 with transaction.atomic():
@@ -304,10 +403,10 @@ def tariff_editor(request, pk):
                     tariff.save()
                     _log(tariff, 'CLONED', request.user, {'from': source.code, 'applied_to_existing': True})
                 messages.success(request, f'Copied prices from {source.name}.')
-                return redirect(f'/enterprise/tariffs/{tariff.pk}/?mode=edit')
+                return redirect(_editor_url(tariff, request, q='', group='', imaging=''))
         except ValidationError as exc:
             messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
-            return redirect(f'/enterprise/tariffs/{tariff.pk}/?mode=edit')
+            return redirect(_editor_url(tariff, request))
         messages.error(request, 'Choose a tariff editor action.')
         return redirect(f'/enterprise/tariffs/{tariff.pk}/')
 
@@ -315,27 +414,21 @@ def tariff_editor(request, pk):
     imaging_modalities = list(ImagingModality.MODALITY_TYPES)
     selected_group = None
     selected_imaging = (request.GET.get('imaging') or '').strip().upper()
-    tests = Test.objects.none()
+    query = _text(request.GET, 'q')
     test_rows = []
     imaging_rows = []
-    if group_id:
+    search_lab_rows = []
+    search_imaging_rows = []
+    if query:
+        tests, procedures = _search_catalogue(query)
+        search_lab_rows = _lab_rows(tariff, tests)
+        search_imaging_rows = _imaging_rows(tariff, procedures)
+        selected_imaging = ''
+    elif group_id:
         selected_group = ServiceGroup.objects.filter(pk=group_id).first()
         if selected_group:
             tests = Test.objects.filter(is_active=True, service_group=selected_group).order_by('name')
-            price_map = {
-                row.test_id: row
-                for row in TestPrice.objects.filter(tariff=tariff, test__in=tests)
-            }
-            test_rows = [
-                {
-                    'test': test,
-                    'old_price': price_map[test.pk].price if test.pk in price_map else None,
-                    'current_price': price_map[test.pk].price if test.pk in price_map else '',
-                    'percentage': price_map[test.pk].percentage if test.pk in price_map else Decimal('0'),
-                    'outsource': price_map[test.pk].outsource_price if test.pk in price_map else Decimal('0'),
-                }
-                for test in tests
-            ]
+            test_rows = _lab_rows(tariff, tests)
     elif selected_imaging:
         valid = {code for code, _label in ImagingModality.MODALITY_TYPES}
         if selected_imaging not in valid:
@@ -344,20 +437,7 @@ def tariff_editor(request, pk):
             procedures = ImagingProcedure.objects.filter(
                 is_active=True, modality_type=selected_imaging,
             ).order_by('name')
-            price_map = {
-                row.procedure_id: row
-                for row in ImagingPrice.objects.filter(tariff=tariff, procedure__in=procedures)
-            }
-            imaging_rows = [
-                {
-                    'procedure': procedure,
-                    'old_price': price_map[procedure.pk].price if procedure.pk in price_map else None,
-                    'current_price': price_map[procedure.pk].price if procedure.pk in price_map else '',
-                    'percentage': price_map[procedure.pk].percentage if procedure.pk in price_map else Decimal('0'),
-                    'outsource': price_map[procedure.pk].outsource_price if procedure.pk in price_map else Decimal('0'),
-                }
-                for procedure in procedures
-            ]
+            imaging_rows = _imaging_rows(tariff, procedures)
     activities = TariffActivity.objects.filter(Q(tariff=tariff) | Q(tariff_code=tariff.code)).select_related('actor')[:40]
     return render(request, 'enterprise/tariff_editor.html', {
         'tariff': tariff,
@@ -368,6 +448,10 @@ def tariff_editor(request, pk):
         'selected_imaging': selected_imaging,
         'test_rows': test_rows,
         'imaging_rows': imaging_rows,
+        'query': query,
+        'search_lab_rows': search_lab_rows,
+        'search_imaging_rows': search_imaging_rows,
+        'search_count': len(search_lab_rows) + len(search_imaging_rows),
         'activities': activities,
         'all_tariffs': Tariff.objects.exclude(pk=tariff.pk).order_by('name'),
         'lab_count': TestPrice.objects.filter(tariff=tariff).count(),

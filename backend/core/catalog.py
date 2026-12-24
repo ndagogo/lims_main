@@ -12,8 +12,8 @@ from core.models import AuditEvent, Centre, CentreBank, CentrePhone
 from core.paging import PAGE_SIZES, paginate
 from laboratory.collection_catalog import refresh_tests_for_container, refresh_tests_for_specimen, sync_test_collection_labels
 from laboratory.models import (
-    Antibiotic, ContainerType, Organism, ReferenceRange, ResultTemplate, ResultTemplateField, SampleCodeConfig, ServiceGroup, SpecimenType, StatType,
-    Tariff, Test, TestInterpretation, TestParameter,
+    AnalyticalMethod, Antibiotic, ContainerType, Organism, ParameterGender, ReferenceRange, ResultTemplate, ResultTemplateField, SampleCodeConfig, ServiceGroup, SpecimenType, StatType,
+    Tariff, Test, TestInterpretation, TestParameter, UnitOfMeasure,
 )
 from laboratory.stat_catalog import clean_stat_color
 from patients.models import ClientType, OrganisationClient, PatientTitle, RegistrationChannel
@@ -111,6 +111,7 @@ def build_hub_context(request):
         'tariffs': Tariff.objects.count(),
         'tests': Test.objects.count(),
         'parameters': TestParameter.objects.count(),
+        'parameter_configurations': UnitOfMeasure.objects.count() + AnalyticalMethod.objects.count() + ParameterGender.objects.count(),
         'formats': ResultTemplate.objects.count(),
         'organisms': Organism.objects.count() + Antibiotic.objects.count(),
         'service_groups': ServiceGroup.objects.count(),
@@ -131,7 +132,8 @@ def build_hub_context(request):
         ('Client types', 'enterprise-client-types', 'client_types', 'bi-diagram-2', 'Credit, On Payment, Default, and custom types'),
         ('Patient titles', 'enterprise-patient-titles', 'patient_titles', 'bi-person-vcard', 'Mr, Mrs, Chief, Alhaji, and country-specific honorifics'),
         ('Laboratory tests', 'catalog-tests', 'tests', 'bi-droplet', 'Code, specimen, workflow, TAT, and outsourcing'),
-        ('Test parameters', 'catalog-parameters', 'parameters', 'bi-sliders', 'Units, format types, decimals, and analyser codes'),
+        ('Parameter setup', 'catalog-parameters', 'parameters', 'bi-sliders', 'Format types, decimals, ranges, and analyser codes'),
+        ('Parameters setup configurations', 'catalog-parameter-configurations', 'parameter_configurations', 'bi-sliders2', 'Units, methods, genders, and multiple values'),
         ('Test formats', 'catalog-formats', 'formats', 'bi-layout-text-window', 'How each test is arranged on the patient result'),
         ('Organisms and antibiotics', 'catalog-microbiology', 'organisms', 'bi-bug', 'Microbiology catalogue used on susceptibility reports'),
         ('Lab result templates', 'catalog-lab-templates', 'centres', 'bi-file-earmark-richtext', 'Centre letterhead, logo placement, and result preview'),

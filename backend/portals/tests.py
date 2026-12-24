@@ -13,6 +13,7 @@ from laboratory.models import LabOrder, LabResult, Sample, SampleCodeConfig, Ser
 from patients.models import Patient, Visit
 from billing.models import Invoice, Payment
 from portals.models import PortalRequest
+from radiology.models import ImagingModality, ImagingOrder, ImagingProcedure, RadiologyExam, RadiologyReport
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -129,6 +130,41 @@ class PatientPortalTests(TestCase):
         export = staff.get('/support/export/?fmt=csv')
         self.assertEqual(export.status_code, 200)
         self.assertIn(row.reference.encode(), export.content)
+
+    def test_approved_radiology_report_appears_on_the_patient_dashboard(self):
+        User = get_user_model()
+        author = User.objects.create_user('portal-rad', password='x')
+        modality = ImagingModality.objects.create(
+            centre=self.centre, code='US1', name='Ultrasound', modality_type='US',
+        )
+        procedure = ImagingProcedure.objects.create(
+            code='THYUS', name='THYROID ULTRASOUND', modality_type='US',
+        )
+        order = ImagingOrder.objects.create(
+            visit=self.visit, modality=modality, procedure=procedure, requested_by=author,
+        )
+        exam = RadiologyExam.objects.create(order=order, status='ACQUIRED', assigned_radiologist=author)
+        approved = RadiologyReport.objects.create(
+            exam=exam, author=author, status='APPROVED',
+            findings='Thyroid lobes are normal.', impression='No focal lesion.',
+        )
+        draft_order = ImagingOrder.objects.create(visit=self.visit, modality=modality, requested_by=author)
+        draft_exam = RadiologyExam.objects.create(order=draft_order, status='ACQUIRED', assigned_radiologist=author)
+        draft = RadiologyReport.objects.create(
+            exam=draft_exam, author=author, status='FINAL',
+            findings='Draft finding must stay hidden.', impression='Draft impression.',
+        )
+        self.assertEqual(self._login(self.adult).status_code, 302)
+        home = self.client.get('/portals/patient/')
+        self.assertContains(home, 'THYROID ULTRASOUND')
+        self.assertContains(home, f'/portals/patient/imaging/{approved.pk}/')
+        self.assertNotContains(home, 'Draft finding must stay hidden.')
+        self.assertNotContains(home, f'/portals/patient/imaging/{draft.pk}/')
+        view = self.client.get(f'/portals/patient/imaging/{approved.pk}/')
+        self.assertEqual(view.status_code, 200)
+        self.assertContains(view, 'Thyroid lobes are normal.')
+        hidden = self.client.get(f'/portals/patient/imaging/{draft.pk}/')
+        self.assertEqual(hidden.status_code, 404)
 
 
 class ImagingReportDisplayTests(SimpleTestCase):

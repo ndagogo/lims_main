@@ -410,12 +410,25 @@ def _draw_key_values(pdf, result, snap, *, y, margin, width, height, font, bold,
         value = (row.value if row else row_snap.get('value')) or ''
         if not name and not value:
             continue
-        ensure(16)
+        if '<' in value:
+            ensure(18)
+            pdf.setFont(bold, size)
+            pdf.drawString(margin, y, _fit(pdf, name, bold, size, usable * 0.4))
+            y = _draw_rich_result(
+                pdf, value, x=margin + usable * 0.42, y=y, width=usable * 0.55,
+                font=font, size=size, height=height, margin=margin, body_floor=body_floor,
+            )
+            y -= 4
+            continue
+        plain = _plain_result_text(value)
+        lines = _wrap_text(pdf, plain, font, size, usable * 0.55) or ['']
+        ensure(8 + (len(lines) * (size + 2)))
         pdf.setFont(bold, size)
         pdf.drawString(margin, y, _fit(pdf, name, bold, size, usable * 0.4))
         pdf.setFont(font, size)
-        pdf.drawString(margin + usable * 0.42, y, _fit(pdf, value, font, size, usable * 0.55))
-        y -= 16
+        for index, line in enumerate(lines):
+            pdf.drawString(margin + usable * 0.42, y - (index * (size + 2)), line)
+        y -= max(16, 4 + (len(lines) * (size + 2)))
     return y
 
 
@@ -479,6 +492,38 @@ def _draw_grid(pdf, result, snap, columns, profile, *, y, margin, width, height,
         name = row_snap.get('name') or (row.parameter.name if row else '')
         value = (row.value if row else row_snap.get('value')) or ''
         if subtitle and name and name.strip().lower() == subtitle.strip().lower() and not value.strip():
+            continue
+        result_type = (row_snap.get('result_type') or '').upper()
+        if not result_type and row is not None:
+            result_type = (getattr(row.parameter, 'result_type', '') or '').upper()
+        if result_type in ('TEXT', 'COMMENT') and value.strip():
+            name_column = by_role.get('NAME')
+            result_column = by_role.get('RESULT')
+            text_x = (result_column['x'] + 2) if result_column else margin
+            text_width = max(40, (width - margin) - text_x)
+            name_font = bold if row_snap.get('parameter_in_bold') else font
+            name_lines = (
+                _wrap_header(pdf, name, name_font, size, name_column['width'] - 6)
+                if name_column and name else []
+            )
+            ensure(18)
+            if name_lines:
+                pdf.setFont(name_font, size)
+                pdf.drawString(name_column['x'] + 2, y, name_lines[0])
+            y = _draw_rich_result(
+                pdf, value, x=text_x, y=y, width=text_width, font=font, size=size,
+                height=height, margin=margin, body_floor=body_floor,
+            )
+            for extra in name_lines[1:]:
+                ensure(size + 4)
+                pdf.setFont(name_font, size)
+                pdf.drawString(name_column['x'] + 2, y, extra)
+                y -= size + 2
+            y -= 8
+            pdf.setStrokeColorRGB(0.90, 0.89, 0.86)
+            pdf.setLineWidth(0.4)
+            pdf.line(margin, y + 4, width - margin, y + 4)
+            y -= 12
             continue
         flag = ((row.flag if row else row_snap.get('flag')) or '').upper()
         unit = row_snap.get('unit') or (row.parameter.unit if row else '')
@@ -699,6 +744,88 @@ def _row_method(row_snap, row):
     if not position and row is not None:
         position = (getattr(row.parameter, 'result_position', '') or '').upper()
     return method, position or 'BENEATH'
+
+
+def _plain_result_text(text):
+    """Turn a stored result into the wording that should print, including every line."""
+    from laboratory.services import range_print_lines
+
+    return '\n'.join(range_print_lines(text)).strip()
+
+
+def _draw_rich_result(pdf, html, *, x, y, width, font, size, height, margin, body_floor):
+    """Print a text or comment result, keeping superscripts, subscripts, and line breaks."""
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph
+    from laboratory.interpretation import to_reportlab_markup
+
+    def ensure(space):
+        nonlocal y
+        if y < body_floor + space:
+            pdf.showPage()
+            y = height - margin
+            pdf.setFont(font, size)
+
+    markup = to_reportlab_markup(html)
+    if not markup:
+        plain = _plain_result_text(html)
+        if not plain:
+            return y
+        markup = plain.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('\n', '<br/>')
+    style = ParagraphStyle(
+        'lab-rich-result',
+        fontName=font,
+        fontSize=size,
+        leading=size + 2,
+    )
+    for chunk in markup.split('<br/>'):
+        text = chunk.strip()
+        if not text:
+            ensure(8)
+            y -= 8
+            continue
+        para = Paragraph(text, style)
+        _used, block_h = para.wrap(max(40, width), 2000)
+        ensure(block_h + 2)
+        para.drawOn(pdf, x, y - block_h + size - 2)
+        y -= block_h + 1
+    return y
+
+
+def _wrap_text(pdf, text, font_name, font_size, max_width):
+    """Wrap result wording onto whole words. A word wider than the line is split, not cut with an ellipsis."""
+    lines = []
+    for paragraph in (text or '').split('\n'):
+        words = [word for word in paragraph.split() if word]
+        if not words:
+            if lines:
+                lines.append('')
+            continue
+        current = ''
+        for word in words:
+            pieces = [word]
+            if max_width > 0 and pdf.stringWidth(word, font_name, font_size) > max_width:
+                pieces = []
+                chunk = ''
+                for char in word:
+                    trial = chunk + char
+                    if chunk and pdf.stringWidth(trial, font_name, font_size) > max_width:
+                        pieces.append(chunk)
+                        chunk = char
+                    else:
+                        chunk = trial
+                if chunk:
+                    pieces.append(chunk)
+            for piece in pieces:
+                trial = f'{current} {piece}'.strip()
+                if not current or pdf.stringWidth(trial, font_name, font_size) <= max_width:
+                    current = trial
+                else:
+                    lines.append(current)
+                    current = piece
+        if current:
+            lines.append(current)
+    return lines
 
 
 def _wrap_header(pdf, text, font_name, font_size, max_width):

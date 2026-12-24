@@ -484,6 +484,38 @@ class ResultLedger(TimeStampedModel):
         return f'{self.kind} {self.service} {self.object_id}'
 
 
+class ResultVersionArchive(TimeStampedModel):
+    """Frozen copy of a released result kept when Modified Approval returns it."""
+
+    SERVICES = ResultLedger.SERVICES
+    ledger = models.OneToOneField(
+        ResultLedger, on_delete=models.CASCADE, related_name='version_archive',
+    )
+    service = models.CharField(max_length=20, choices=SERVICES, db_index=True)
+    visit = models.ForeignKey('patients.Visit', on_delete=models.PROTECT, related_name='result_version_archives')
+    object_type = models.CharField(max_length=40)
+    object_id = models.CharField(max_length=64, db_index=True)
+    version = models.PositiveIntegerField(default=1)
+    snapshot = models.JSONField(default=dict, blank=True)
+    pdf = models.FileField(
+        upload_to='result-versions/%Y/%m/', blank=True,
+        help_text='PDF copy of the result as it stood when it was returned for modification.',
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='result_version_archives',
+    )
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['service', 'object_id', '-version'], name='core_result_ver_obj_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.service} {self.object_id} v{self.version}'
+
+
 class OrganizationProfile(TimeStampedModel):
     """Singleton client/business identity for the deployed tenant (centres stay separate)."""
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)

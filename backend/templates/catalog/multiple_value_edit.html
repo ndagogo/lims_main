@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{% if value_set %}Edit multiple values{% else %}New multiple values{% endif %} | {{ org_short_name }}{% endblock %}
+{% block content %}
+{% include "catalog/_page_header.html" with eyebrow="LABORATORY" title="Parameter multiple values" subtitle="Create a value set, or update an existing one. Add each allowed result, then save." %}
+<div class="d-flex flex-wrap justify-content-end gap-2 mb-3">
+  <a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-multiple-values' %}">Grid view</a>
+  {% if value_set %}<a class="btn btn-outline-dark btn-sm" href="{% url 'catalog-multiple-value-new' %}">New set</a>{% endif %}
+</div>
+<div class="card p-4">
+  <form method="post" id="multiple-value-form">
+    {% csrf_token %}
+    <div class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label">Value code</label>
+        <input class="form-control" value="{{ preview_code }}" readonly>
+        <div class="form-text">{% if value_set %}This code stays with the set.{% else %}Assigned when the set is saved.{% endif %}</div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="value-name">Value name</label>
+        <input class="form-control" id="value-name" name="value_name" required value="{{ editor_name }}" placeholder="Positive Or Negative">
+      </div>
+      <div class="col-md-5">
+        <label class="form-label" for="value-desc">Value desc</label>
+        <input class="form-control" id="value-desc" name="value_desc" value="{{ editor_desc }}" placeholder="Positive Or Negative">
+      </div>
+      <div class="col-md-5">
+        <label class="form-label" for="enter-value">Enter value</label>
+        <div class="input-group mb-2">
+          <input class="form-control" id="enter-value" placeholder="Negative">
+          <button class="btn btn-outline-dark" type="button" id="add-value">Add new</button>
+        </div>
+        <select class="form-select" id="value-list" size="8" aria-label="Values in this set"></select>
+        <div id="value-inputs"></div>
+      </div>
+      <div class="col-md-3 d-flex flex-column gap-2">
+        <button class="btn btn-outline-danger" type="button" id="remove-value">Remove</button>
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mt-4">
+      <button class="btn btn-primary" type="submit">Save</button>
+      <a class="btn btn-outline-dark" href="{% if value_set %}{% url 'catalog-multiple-value-edit' value_set.pk %}{% else %}{% url 'catalog-multiple-value-new' %}{% endif %}">Clear</a>
+      <a class="btn btn-outline-dark" href="{% url 'catalog-multiple-values' %}">Grid view</a>
+    </div>
+  </form>
+</div>
+{{ editor_values|json_script:"multiple-value-initial" }}
+{% endblock %}
+{% block extra_js %}
+<script>
+(function () {
+  var values = [];
+  try { values = JSON.parse(document.getElementById('multiple-value-initial').textContent || '[]'); } catch (err) { values = []; }
+  var list = document.getElementById('value-list');
+  var inputs = document.getElementById('value-inputs');
+  var entry = document.getElementById('enter-value');
+  function render() {
+    list.innerHTML = '';
+    inputs.innerHTML = '';
+    values.forEach(function (value) {
+      var option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      list.appendChild(option);
+      var hidden = document.createElement('input');
+      hidden.type = 'hidden';
+      hidden.name = 'value';
+      hidden.value = value;
+      inputs.appendChild(hidden);
+    });
+  }
+  function addValue() {
+    var value = (entry.value || '').trim();
+    if (!value) return;
+    var exists = values.some(function (item) { return item.toLowerCase() === value.toLowerCase(); });
+    if (!exists) values.push(value);
+    entry.value = '';
+    render();
+    entry.focus();
+  }
+  document.getElementById('add-value').addEventListener('click', addValue);
+  entry.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      addValue();
+    }
+  });
+  document.getElementById('remove-value').addEventListener('click', function () {
+    var selected = list.value;
+    if (!selected) return;
+    values = values.filter(function (item) { return item !== selected; });
+    render();
+  });
+  document.getElementById('multiple-value-form').addEventListener('submit', function () {
+    addValue();
+  });
+  render();
+})();
+</script>
+{% endblock %}

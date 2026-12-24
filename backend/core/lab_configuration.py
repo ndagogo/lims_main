@@ -9,8 +9,11 @@ from core.catalog import _audit, _checked, _decimal_or_none, _parse_choices, _te
 from core.paging import PAGE_SIZES, paginate
 from laboratory.models import (
     AnalyticalMethod, ParameterGender, ParameterGroup, ParameterGroupField, ParameterHelpValue,
-    ReferenceBand, ReferenceRange, ResultTemplate, ResultTemplateField,
+    ParameterMultipleValueSet, ReferenceBand, ReferenceRange, ResultTemplate, ResultTemplateField,
     Test, TestParameter, UnitOfMeasure,
+)
+from laboratory.multiple_values import (
+    allocate_multiple_value_code, clean_multiple_values, preview_multiple_value_code,
 )
 from laboratory.parameter_codes import allocate_parameter_code
 from laboratory.services import sync_range_years
@@ -42,7 +45,7 @@ def build_parameters_context(request):
     edit_id = (request.GET.get('parameter') or '').strip()
     if edit_id:
         editing = (
-            TestParameter.objects.select_related('test', 'unit_of_measure', 'method')
+            TestParameter.objects.select_related('test', 'unit_of_measure', 'method', 'multiple_value_set')
             .prefetch_related('reference_ranges__gender')
             .filter(pk=edit_id)
             .first()
@@ -50,7 +53,14 @@ def build_parameters_context(request):
     copy_from = None
     copy_id = (request.GET.get('copy') or '').strip()
     if copy_id and editing is None:
-        copy_from = TestParameter.objects.select_related('test', 'method', 'unit_of_measure').filter(pk=copy_id).first()
+        copy_from = TestParameter.objects.select_related(
+            'test', 'method', 'unit_of_measure', 'multiple_value_set',
+        ).filter(pk=copy_id).first()
+    source = editing or copy_from
+    format_type = source.result_type if source else 'NUMBER'
+    if source and source.multiple_value_set_id and format_type != 'VALUE_SET':
+        format_type = 'VALUE_SET'
+    value_sets = list(ParameterMultipleValueSet.objects.filter(is_active=True).order_by('name', 'code'))
     units = UnitOfMeasure.objects.filter(is_active=True).order_by('name')
     methods = AnalyticalMethod.objects.filter(is_active=True).order_by('name')
     genders = ParameterGender.objects.filter(is_active=True).order_by('sort_order', 'name')
@@ -78,11 +88,15 @@ def build_parameters_context(request):
         ) if selected_test else [],
         'copy_from': copy_from,
         'units': units,
-        'all_units': UnitOfMeasure.objects.order_by('name'),
         'methods': methods,
-        'all_methods': AnalyticalMethod.objects.order_by('name'),
         'genders': genders,
-        'all_genders': ParameterGender.objects.order_by('sort_order', 'name'),
+        'multiple_value_sets': value_sets,
+        'multiple_value_sets_json': [
+            {'id': row.pk, 'values': [str(item) for item in (row.values or [])]}
+            for row in value_sets
+        ],
+        'selected_value_options': [str(item) for item in (source.choices or [])] if source else [],
+        'format_type': format_type,
         'age_units': ReferenceRange.AGE_UNITS,
         'range_operators': ReferenceRange.OPERATORS,
         'result_types': TestParameter.RESULT_TYPES,
@@ -93,7 +107,16 @@ def build_parameters_context(request):
     }
 
 
-def handle_parameters_post(request):
+def build_parameter_configurations_context(request):
+    return {
+        'all_units': UnitOfMeasure.objects.order_by('name'),
+        'all_methods': AnalyticalMethod.objects.order_by('name'),
+        'all_genders': ParameterGender.objects.order_by('sort_order', 'name'),
+        'multiple_value_count': ParameterMultipleValueSet.objects.filter(is_active=True).count(),
+    }
+
+
+def handle_parameter_configurations_post(request):
     action = request.POST.get('action')
     try:
         if action == 'save_unit':
@@ -103,7 +126,7 @@ def handle_parameters_post(request):
             unit.is_active = False
             unit.save(update_fields=['is_active', 'updated_at'])
             messages.success(request, f'{unit.symbol} is inactive.')
-            return redirect('catalog-parameters')
+            return redirect('catalog-parameter-configurations')
         if action == 'save_method':
             return _save_method(request)
         if action == 'deactivate_method':
@@ -111,7 +134,7 @@ def handle_parameters_post(request):
             method.is_active = False
             method.save(update_fields=['is_active', 'updated_at'])
             messages.success(request, f'{method.name} is inactive.')
-            return redirect('catalog-parameters')
+            return redirect('catalog-parameter-configurations')
         if action == 'save_gender':
             return _save_gender(request)
         if action == 'deactivate_gender':
@@ -119,7 +142,17 @@ def handle_parameters_post(request):
             gender.is_active = False
             gender.save(update_fields=['is_active', 'updated_at'])
             messages.success(request, f'{gender.name} is inactive.')
-            return redirect('catalog-parameters')
+            return redirect('catalog-parameter-configurations')
+    except ValidationError as exc:
+        messages.error(request, ' '.join(getattr(exc, 'messages', [str(exc)])))
+        return redirect('catalog-parameter-configurations')
+    messages.error(request, 'Choose a configuration action.')
+    return redirect('catalog-parameter-configurations')
+
+
+def handle_parameters_post(request):
+    action = request.POST.get('action')
+    try:
         if action == 'save_parameter':
             return _save_setup_parameter(request)
         if action == 'delete_parameter':
@@ -211,7 +244,7 @@ def _save_unit(request):
     unit = UnitOfMeasure.objects.create(code=code, name=name, symbol=symbol, is_active=True)
     _audit(request, 'UNIT_CREATED', unit, {'code': unit.code, 'symbol': unit.symbol})
     messages.success(request, f'Unit {unit.symbol} was added.')
-    return redirect('catalog-parameters')
+    return redirect('catalog-parameter-configurations')
 
 
 def _save_method(request):
@@ -228,7 +261,7 @@ def _save_method(request):
     method = AnalyticalMethod.objects.create(code=code, name=name[:120], is_active=True)
     _audit(request, 'ANALYTICAL_METHOD_CREATED', method, {'code': method.code, 'name': method.name})
     messages.success(request, f'Method {method.name} was added.')
-    return redirect('catalog-parameters')
+    return redirect('catalog-parameter-configurations')
 
 
 def _save_gender(request):
@@ -252,7 +285,7 @@ def _save_gender(request):
     )
     _audit(request, 'PARAMETER_GENDER_CREATED', gender, {'code': gender.code, 'name': gender.name})
     messages.success(request, f'Gender option {gender.name} was added.')
-    return redirect('catalog-parameters')
+    return redirect('catalog-parameter-configurations')
 
 
 def _parameter_redirect(param):
@@ -355,6 +388,22 @@ def _save_setup_parameter(request):
     except (TypeError, ValueError) as exc:
         raise ValidationError('Sequence must be a whole number.') from exc
     choices = _parse_choices(request.POST.get('choices'))
+    value_set = None
+    if result_type == 'VALUE_SET':
+        set_id = (request.POST.get('multiple_value_set') or '').strip()
+        value_set = ParameterMultipleValueSet.objects.filter(pk=set_id, is_active=True).first() if set_id else None
+        if value_set is None:
+            raise ValidationError('Choose the multiple value set for this parameter.')
+        allowed = [str(item) for item in (value_set.values or [])]
+        if not allowed:
+            raise ValidationError('That multiple value set has no options yet.')
+        if request.POST.get('value_set_options_submitted'):
+            picked = {str(item) for item in request.POST.getlist('value_set_option')}
+            choices = [item for item in allowed if item in picked]
+            if not choices:
+                raise ValidationError('Select at least one option from the multiple value set.')
+        else:
+            choices = allowed
     param_id = (request.POST.get('parameter') or '').strip()
     fields = dict(
         name=name,
@@ -369,6 +418,7 @@ def _save_setup_parameter(request):
         method_name=method_name,
         decimal_places=decimal_places,
         display_order=display_order,
+        multiple_value_set=value_set,
         choices=choices,
         calculation=_text(request.POST, 'calculation'),
         section_code=_text(request.POST, 'section_code').upper(),
@@ -723,3 +773,81 @@ def _save_kit_field(request):
     )
     messages.success(request, f'{name} added to {group.name}.')
     return redirect(f'/catalog/parameters/?test={group.test_id}')
+
+
+ALPHABET = list('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+
+
+def build_multiple_values_context(request):
+    name = _text(request.GET, 'name')
+    code = _text(request.GET, 'code')
+    description = _text(request.GET, 'description')
+    values = _text(request.GET, 'values')
+    letter = _text(request.GET, 'letter').upper()[:1]
+    rows = ParameterMultipleValueSet.objects.filter(is_active=True).order_by('name', 'code')
+    if name:
+        rows = rows.filter(name__icontains=name)
+    if code:
+        rows = rows.filter(code__icontains=code)
+    if description:
+        rows = rows.filter(description__icontains=description)
+    if letter:
+        rows = rows.filter(name__istartswith=letter)
+    matched = list(rows)
+    if values:
+        needle = values.casefold()
+        matched = [row for row in matched if needle in row.values_text().casefold()]
+    return {
+        'directory': paginate(request, matched, 'page', default_per=25),
+        'page_sizes': PAGE_SIZES,
+        'name': name,
+        'code': code,
+        'description': description,
+        'values': values,
+        'letter': letter,
+        'alphabet': ALPHABET,
+        'record_count': len(matched),
+    }
+
+
+def build_multiple_value_editor_context(request, value_set=None):
+    posted = request.method == 'POST'
+    return {
+        'value_set': value_set,
+        'preview_code': value_set.code if value_set else preview_multiple_value_code(),
+        'editor_values': (
+            clean_multiple_values(request.POST.getlist('value'))
+            if posted else list(value_set.values or []) if value_set else []
+        ),
+        'editor_name': _text(request.POST, 'value_name') if posted else (value_set.name if value_set else ''),
+        'editor_desc': _text(request.POST, 'value_desc') if posted else (value_set.description if value_set else ''),
+    }
+
+
+def save_multiple_value_set(request, value_set=None):
+    name = _text(request.POST, 'value_name')
+    description = _text(request.POST, 'value_desc')
+    values = clean_multiple_values(request.POST.getlist('value'))
+    if not name:
+        raise ValidationError('Enter the value name.')
+    if not values:
+        raise ValidationError('Add at least one value.')
+    duplicate = ParameterMultipleValueSet.objects.filter(name__iexact=name, is_active=True)
+    if value_set:
+        duplicate = duplicate.exclude(pk=value_set.pk)
+    if duplicate.exists():
+        raise ValidationError(f'{name} is already a multiple-value set.')
+    if value_set is None:
+        value_set = ParameterMultipleValueSet(code=allocate_multiple_value_code())
+        action = 'MULTIPLE_VALUE_SET_CREATED'
+    else:
+        action = 'MULTIPLE_VALUE_SET_UPDATED'
+    value_set.name = name[:120]
+    value_set.description = description[:255]
+    value_set.values = values
+    value_set.is_active = True
+    value_set.save()
+    value_set.parameters.update(choices=values)
+    _audit(request, action, value_set, {'code': value_set.code, 'name': value_set.name, 'values': values})
+    messages.success(request, f'{value_set.code} — {value_set.name} was saved.')
+    return value_set
